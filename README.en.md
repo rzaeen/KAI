@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/version-0.1.0-00C2FF?style=for-the-badge" alt="Version 0.1.0" />
   <img src="https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge" alt="Apache 2.0 license" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/tests-130_pytest_%C2%B7_30_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-185_pytest_%C2%B7_30_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="Tests" />
   <img src="https://img.shields.io/badge/interface-Arabic_first-00C2FF?style=for-the-badge" alt="Arabic-first" />
 </p>
 
@@ -40,7 +40,7 @@
 | **Arabic-first** | Full RTL layout, bundled Arabic fonts, and instant Arabic/English switching without reload. |
 | **Local-first** | Works with Ollama with no API key and no internet. Cloud providers are fully optional. |
 | **Secure by default** | Reads run automatically; writes and command execution need approval; destructive commands are hard-denied; the workspace is jailed. |
-| **Extensible** | 9 independent Python packages, `SKILL.md` skills, a tool registry, subagents, and a built-in scheduler. |
+| **Extensible** | 10 independent Python packages, `SKILL.md` skills, a tool registry, subagents, and a built-in scheduler. |
 | **Real desktop app** | React + TypeScript + Tailwind interface inside a lightweight Tauri 2 shell. |
 
 ## What works in v0.1.0
@@ -58,9 +58,10 @@
 | Gateway: FastAPI REST + WebSocket streaming and approval cards, localhost by default, optional bearer token for LAN use | ✅ |
 | UI: chat, history, per-chat drafts, pinned chats, local message queue, tasks, skills, memory, models, tools, settings, system health | ✅ |
 | Desktop shell: Tauri 2 with a Windows NSIS installer | ✅ |
-| CLI: `kai serve`, `kai chat`, `kai doctor`, `kai models`, `kai version` | ✅ |
-| Tests: pytest, Vitest, Playwright E2E, GitHub Actions CI | ✅ 130 pytest (plus 2 live Ollama tests when enabled) · 30 Vitest · 9 E2E |
-| Messaging bots, vector memory, voice, installers for every OS | ⏳ later releases, see [ROADMAP.md](ROADMAP.md) |
+| CLI: `kai serve`, `kai chat`, `kai telegram`, `kai doctor`, `kai models`, `kai version` | ✅ |
+| Native Telegram bridge: long polling with no webhook, user/chat allowlist, an independent session per chat, `/start` `/help` `/new` commands, and inline-button approvals bound to the requesting user | ✅ (needs a BotFather token — [docs/TELEGRAM.md](docs/TELEGRAM.md)) |
+| Tests: pytest, Vitest, Playwright E2E, GitHub Actions CI | ✅ 185 pytest (plus 2 live Ollama tests when enabled) · 30 Vitest · 9 E2E |
+| Discord, vector memory, voice, installers for every OS | ⏳ later releases, see [ROADMAP.md](ROADMAP.md) |
 
 ## App screenshots
 
@@ -88,7 +89,7 @@ python -m venv .venv
 # Linux / macOS: source .venv/bin/activate
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory \
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents \
-            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-api
+            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api
 
 # 2) Build the web UI (served by the gateway afterwards)
 cd apps/web && npm install && npm run build && cd ../..
@@ -143,11 +144,24 @@ API keys are stored only in the KAI data folder (`%APPDATA%\KAI` on Windows, `~/
 |---|---|
 | `kai serve [--host 127.0.0.1] [--port 8765] [--open]` | Run the gateway and web UI |
 | `kai chat [--model provider:model] [--session ID] [--no-agent] [--skill NAME]` | Chat from the terminal |
-| `kai doctor [--json]` | Check installation, database, and Ollama |
+| `kai telegram [--allow-user ID] [--allow-chat ID] [--config PATH] [--poll-timeout N] [--approval-timeout N] [--once]` | Run the Telegram bridge (long polling) |
+| `kai doctor [--json]` | Check installation, database, Ollama, and Telegram config status |
 | `kai models [list \| active provider:model \| test provider]` | Manage models and providers |
 | `kai version` | Print the version |
 
 Global options: `--data-dir PATH` and `--workspace PATH`.
+
+### Telegram (chat bot)
+
+The native Telegram bridge lets you talk to KAI from Telegram on your machine over long polling (no webhook or public server):
+
+```bash
+pip install -e packages/kai-telegram   # if not installed
+export KAI_TELEGRAM_TOKEN="123456789:ABCdef..."   # from BotFather (or put it in <data_dir>/telegram.json)
+kai telegram --allow-user 123456789
+```
+
+The bot answers nobody outside its allowlist (`--allow-user` / `--allow-chat` or `KAI_TELEGRAM_ALLOWED_USERS` / `KAI_TELEGRAM_ALLOWED_CHATS`), and every write, execute or dangerous action needs your explicit inline-button approval bound to your account. Stop with `Ctrl+C`. Full guide (BotFather, security, commands, limits): [docs/TELEGRAM.md](docs/TELEGRAM.md).
 
 ## Architecture
 
@@ -244,7 +258,7 @@ Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.m
 
 ## Roadmap
 
-Coming in `v0.2.0`: task-aware model routing, reviewed memory with written reasons and token limits, DAG task graphs and persistent goals, an evidence ledger before claiming done, containerized execution, and conversation export. Later releases add integrations (Telegram, Discord, MCP) and desktop installers for every platform. See [ROADMAP.md](ROADMAP.md).
+Coming in `v0.2.0`: task-aware model routing, reviewed memory with written reasons and token limits, DAG task graphs and persistent goals, an evidence ledger before claiming done, containerized execution, and conversation export. Later releases add integrations (Discord, MCP); the Telegram bridge is available now and desktop installers for every platform. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

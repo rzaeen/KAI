@@ -25,40 +25,57 @@ class ContextManager:
         self.reserve_output = reserve_output
 
     def fit(self, messages: list[Message], *, system: str = "", extra: str = "") -> list[Message]:
-        """Keep the newest messages within budget, starting at a user turn.
+        """Keep the newest messages that fit the budget, starting at a user turn.
 
-        The kept slice never starts with a tool result or an assistant tool-call
-        turn without its user message (providers reject orphan tool messages).
-        If even the last turn does not fit, the last user message is returned
-        alone, truncated if it alone exceeds the budget.
+        Earlier turns are preserved while they fit. The kept slice never starts
+        with a tool result or an assistant turn without its user message (providers
+        reject orphan tool messages); if a boundary would create one, the slice is
+        advanced to the next user message, or falls back to just the newest user
+        message (truncated if it alone exceeds the budget).
         """
         budget = max(200, self.max_context_tokens - self.reserve_output - estimate_tokens(system) - estimate_tokens(extra))
         if not messages:
             return []
 
-        # The suffix can only begin at a user message; find the newest one.
-        last_user_idx = 0
+        last_user_idx: int | None = None
         for i in range(len(messages) - 1, -1, -1):
             if messages[i].role == "user":
                 last_user_idx = i
                 break
+        if last_user_idx is None:
+            return []
 
+        def fallback() -> list[Message]:
+            message = messages[last_user_idx]
+            text_budget = budget * 3
+            if len(message.content or "") > text_budget:
+                return [Message(role="user", content=(message.content or "")[: max(1, text_budget)])]
+            return [message]
+
+        # newest suffix that fits (may start mid-turn; fixed below)
         kept_rev: list[Message] = []
         used = 0
-        for i in range(len(messages) - 1, last_user_idx - 1, -1):
-            m = messages[i]
-            cost = message_tokens(m)
+        for i in range(len(messages) - 1, -1, -1):
+            cost = message_tokens(messages[i])
             if kept_rev and used + cost > budget:
                 break
-            kept_rev.append(m)
+            kept_rev.append(messages[i])
             used += cost
         kept = list(reversed(kept_rev))
+        if not kept:
+            return fallback()
 
-        if not kept or kept[0].role != "user":
-            # Nothing valid fit: never send an orphan tool/assistant message.
-            fallback = messages[last_user_idx]
-            text_budget = budget * 3
-            if fallback.role == "user" and len(fallback.content) > text_budget:
-                return [Message(role="user", content=fallback.content[: max(1, text_budget)])]
-            return [fallback]
+        if kept[0].role != "user":
+            first_kept = len(messages) - len(kept)
+            start = first_kept
+            while start < len(messages) and messages[start].role != "user":
+                start += 1
+            if start < len(messages):
+                kept = messages[start:]
+            else:
+                # no user turn survived inside the kept suffix: keep the newest
+                # user turn together with its assistant/tool chain, or just the user
+                kept = messages[last_user_idx:]
+                if sum(message_tokens(m) for m in kept) > budget:
+                    return fallback()
         return kept

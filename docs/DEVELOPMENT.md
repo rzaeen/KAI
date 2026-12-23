@@ -3,7 +3,7 @@
 ## Repository layout
 
 - `packages/` — Python packages, one folder per package, each with its own `pyproject.toml`. Editable installs:
-  `pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-api`
+  `pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api`
 - `apps/web` — frontend. `npm run dev` starts Vite on :5173 and proxies `/api` and `/ws` to `127.0.0.1:8765`. `npm run build` writes `dist/`, which the gateway serves automatically.
 - `apps/desktop` — Tauri shell. `npm run build` bundles the web dist and produces an installer under `src-tauri/target/release/bundle/`.
 - `tests/` — `unit/`, `integration/`, `security/`, `e2e/`.

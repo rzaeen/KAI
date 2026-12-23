@@ -23,7 +23,7 @@
   <img src="https://img.shields.io/badge/version-0.1.0-00C2FF?style=for-the-badge" alt="الإصدار 0.1.0" />
   <img src="https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge" alt="رخصة Apache 2.0" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/tests-130_pytest_%C2%B7_30_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="الاختبارات" />
+  <img src="https://img.shields.io/badge/tests-185_pytest_%C2%B7_30_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="الاختبارات" />
   <img src="https://img.shields.io/badge/interface-Arabic_first-00C2FF?style=for-the-badge" alt="عربي أولاً" />
 </p>
 
@@ -40,7 +40,7 @@
 | **عربي أولاً** | واجهة RTL كاملة، خطوط عربية مضمّنة، وتبديل فوري بين العربية والإنجليزية دون إعادة تحميل. |
 | **محلي أولاً** | يعمل مع Ollama بلا مفتاح API وبلا إنترنت. المزودون السحابيون اختياريون بالكامل. |
 | **آمن افتراضياً** | القراءة تلقائية، الكتابة والتشغيل يحتاجان موافقة، الأوامر المدمّرة مرفوضة صلبة، ومجلد العمل محمي. |
-| **قابل للتوسعة** | 9 حزم Python مستقلة، مهارات `SKILL.md`، أدوات مسجّلة، وكلاء فرعيون، ومجدول مهام مدمج. |
+| **قابل للتوسعة** | 10 حزم Python مستقلة، مهارات `SKILL.md`، أدوات مسجّلة، وكلاء فرعيون، ومجدول مهام مدمج. |
 | **سطح مكتب حقيقي** | واجهة React + TypeScript + Tailwind داخل غلاف Tauri 2 خفيف. |
 
 ## ما يعمل في v0.1.0
@@ -58,9 +58,10 @@
 | البوابة: FastAPI REST + WebSocket للبث وبطاقات الموافقة، محلية افتراضياً، ورمز حامل اختياري للشبكة المحلية | ✅ |
 | الواجهة: محادثة، سجل، مسودات لكل محادثة، محادثات مثبتة، طابور رسائل محلي، مهام، مهارات، ذاكرة، نماذج، أدوات، إعدادات، وصحة النظام | ✅ |
 | هيكل سطح المكتب: Tauri 2 مع مُثبّت Windows NSIS | ✅ |
-| سطر الأوامر: `kai serve`، `kai chat`، `kai doctor`، `kai models`، `kai version` | ✅ |
-| الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 130 pytest (واختبارا Ollama حيّان عند تفعيلهما) · 30 Vitest · 9 E2E |
-| بوتات المراسلة، الذاكرة المتجهية، الصوت، وحزم لكل الأنظمة | ⏳ إصدارات لاحقة، انظر [ROADMAP.md](ROADMAP.md) |
+| سطر الأوامر: `kai serve`، `kai chat`، `kai telegram`، `kai doctor`، `kai models`، `kai version` | ✅ |
+| جسر تلغرام الأصلي: long polling بلا webhook، قائمة سماح للمستخدمين/المحادثات، جلسة مستقلة لكل محادثة، وأوامر `/start` و`/help` و`/new`، وموافقات بأزرار Inline مربوطة بصاحب الطلب | ✅ (يحتاج توكن BotFather — [docs/TELEGRAM.md](docs/TELEGRAM.md)) |
+| الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 185 pytest (واختبارا Ollama حيّان عند تفعيلهما) · 30 Vitest · 9 E2E |
+| Discord، الذاكرة المتجهية، الصوت، وحزم لكل الأنظمة | ⏳ إصدارات لاحقة، انظر [ROADMAP.md](ROADMAP.md) |
 
 ## لقطات من التطبيق
 
@@ -88,7 +89,7 @@ python -m venv .venv
 # لينكس / ماك: source .venv/bin/activate
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory \
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents \
-            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-api
+            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api
 
 # 2) بناء الواجهة (تقدمها البوابة بعد ذلك)
 cd apps/web && npm install && npm run build && cd ../..
@@ -143,11 +144,24 @@ kai chat                    # محادثة من الطرفية مع بطاقات
 |---|---|
 | `kai serve [--host 127.0.0.1] [--port 8765] [--open]` | تشغيل البوابة والواجهة |
 | `kai chat [--model provider:model] [--session ID] [--no-agent] [--skill NAME]` | محادثة من الطرفية |
-| `kai doctor [--json]` | فحص التثبيت وقاعدة البيانات وOllama |
+| `kai telegram [--allow-user ID] [--allow-chat ID] [--config PATH] [--poll-timeout N] [--approval-timeout N] [--once]` | تشغيل جسر تلغرام (long polling) |
+| `kai doctor [--json]` | فحص التثبيت وقاعدة البيانات وOllama وحالة إعداد تلغرام |
 | `kai models [list \| active provider:model \| test provider]` | إدارة النماذج والمزودين |
 | `kai version` | عرض الإصدار |
 
 خيارات عامة: `--data-dir PATH` و`--workspace PATH`.
+
+### تلغرام (بوت محادثة)
+
+يتيح جسر تلغرام الأصلي التحدث مع KAI من تلغرام على جهازك عبر long polling (بلا webhook أو خادم عام):
+
+```bash
+pip install -e packages/kai-telegram   # إن لم تكن مثبتة
+export KAI_TELEGRAM_TOKEN="123456789:ABCdef..."   # من BotFather (أو ضعه في <data_dir>/telegram.json)
+kai telegram --allow-user 123456789
+```
+
+لا يستجيب البوت لأي شخص غير موجود في قائمة السماح (`--allow-user` / `--allow-chat` أو `KAI_TELEGRAM_ALLOWED_USERS` / `KAI_TELEGRAM_ALLOWED_CHATS`)، وأي كتابة أو تشغيل أو حذف يتطلب موافقتك الصريحة بأزرار Inline مربوطة بحسابك. الإيقاف بـ `Ctrl+C`. الدليل الكامل (BotFather، الصلاحيات، الأوامر، الحدود): [docs/TELEGRAM.md](docs/TELEGRAM.md).
 
 ## المعمارية
 
@@ -244,7 +258,7 @@ npm run build             # المُثبّت في src-tauri/target/release/bundl
 
 ## خارطة الطريق
 
-قادم في `v0.2.0`: توجيه النماذج حسب نوع المهمة، مراجعة الذاكرة بأسباب مكتوبة وحدود رموز، مخططات مهام DAG وأهداف مستمرة، سجل أدلة قبل إعلان الإنجاز، عزل التنفيذ في حاويات، وتصدير المحادثات. ثم التكاملات (Telegram وDiscord وMCP) وحزم سطح المكتب لكل نظام. التفاصيل في [ROADMAP.md](ROADMAP.md).
+قادم في `v0.2.0`: توجيه النماذج حسب نوع المهمة، مراجعة الذاكرة بأسباب مكتوبة وحدود رموز، مخططات مهام DAG وأهداف مستمرة، سجل أدلة قبل إعلان الإنجاز، عزل التنفيذ في حاويات، وتصدير المحادثات. ثم التكاملات (Discord وMCP) — جسر تلغرام متاح الآن وحزم سطح المكتب لكل نظام. التفاصيل في [ROADMAP.md](ROADMAP.md).
 
 ## المساهمة
 

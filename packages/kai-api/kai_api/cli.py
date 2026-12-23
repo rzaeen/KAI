@@ -1,4 +1,4 @@
-"""KAI command line interface: serve, chat, doctor, models, version."""
+"""KAI command line interface: serve, chat, telegram, doctor, models, version."""
 from __future__ import annotations
 
 import argparse
@@ -42,6 +42,20 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         add("memory_db", False, str(e))
     add("tools", len(container.tools.names()) > 0, ", ".join(container.tools.names()))
     add("skills", len(container.skills.names()) > 0, ", ".join(container.skills.names()) + (f" (errors: {container.skills.errors})" if container.skills.errors else ""))
+    try:
+        from kai_telegram import config_summary
+        tg = config_summary(container.data_dir)
+        if tg.get("configured"):
+            detail = f"configured (allowed users: {tg.get('allowed_users', 0)}, chats: {tg.get('allowed_chats', 0)})"
+            if tg.get("allowlist_empty"):
+                detail += " — allowlist empty, the bot ignores everyone"
+            add("telegram", not tg.get("allowlist_empty"), detail)
+        else:
+            add("telegram", False, "not configured (optional) — " + str(tg.get("error") or ""))
+    except ImportError:
+        add("telegram", False, "not configured (optional) — kai-telegram package not installed")
+    except Exception as e:
+        add("telegram", False, f"telegram config error ({type(e).__name__})")
 
     async def check_ollama() -> None:
         res = await container.test_provider("ollama")
@@ -184,6 +198,65 @@ def cmd_chat(args: argparse.Namespace) -> int:
     return asyncio.run(main())
 
 
+def cmd_telegram(args: argparse.Namespace) -> int:
+    """Run the native Telegram bridge (long polling). The token is never printed."""
+    try:
+        from kai_telegram import TelegramConfigError, TelegramFatalError, load_config, run_bridge
+    except ImportError:
+        print("kai-telegram is not installed. Install it with: pip install -e packages/kai-telegram", file=sys.stderr)
+        return 2
+    from .container import AppContainer
+
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=True)
+    rc = 0
+    try:
+        try:
+            cfg = load_config(
+                container.data_dir,
+                config_path=args.config,
+                allow_users=args.allow_user or [],
+                allow_chats=args.allow_chat or [],
+                poll_timeout=args.poll_timeout,
+                approval_timeout=args.approval_timeout,
+            )
+        except TelegramConfigError as exc:
+            print(f"Telegram: {exc}", file=sys.stderr)
+            return 2
+        if cfg.allowlist_empty:
+            print(
+                "Telegram: warning — allowlist is empty; the bot will ignore every message. "
+                "Add --allow-user <numeric id> or set KAI_TELEGRAM_ALLOWED_USERS.",
+                file=sys.stderr,
+            )
+        print(f"KAI {KAI_VERSION} — Telegram bridge ({'one poll' if args.once else 'long polling'})")
+        print(f"Allowlist: {len(cfg.allowed_users)} user(s), {len(cfg.allowed_chats)} chat(s). Press Ctrl+C to stop.")
+
+        async def main() -> int:
+            await container.startup()
+            try:
+                await run_bridge(container, cfg, once=args.once)
+            except KeyboardInterrupt:
+                return 0
+            except TelegramFatalError as exc:
+                print(f"Telegram: fatal error: {exc.message}", file=sys.stderr)
+                return 1
+            except Exception as exc:
+                print(f"Telegram: stopped with error: {type(exc).__name__}", file=sys.stderr)
+                return 1
+            return 0
+
+        try:
+            rc = asyncio.run(main())
+        except KeyboardInterrupt:
+            rc = 0
+    finally:
+        try:
+            asyncio.run(container.shutdown())
+        except Exception:
+            pass
+    return rc
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
@@ -215,6 +288,22 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--no-agent", action="store_true", help="disable tools")
     c.add_argument("--skill", action="append", default=None, help="activate a skill by name (repeatable)")
     c.set_defaults(func=cmd_chat)
+
+    t = sub.add_parser(
+        "telegram",
+        help="run the native Telegram bot bridge (long polling; token from KAI_TELEGRAM_TOKEN or telegram.json)",
+        description="Run the native Telegram bot bridge using long polling (no public webhook).",
+        epilog='Token: set KAI_TELEGRAM_TOKEN (preferred) or put "token" in <data-dir>/telegram.json. '
+               "Never pass the token as a command-line argument. An empty allowlist refuses everyone; "
+               "add --allow-user / --allow-chat or KAI_TELEGRAM_ALLOWED_USERS / KAI_TELEGRAM_ALLOWED_CHATS.",
+    )
+    t.add_argument("--config", default=None, help="path to telegram.json (default: <data-dir>/telegram.json)")
+    t.add_argument("--allow-user", action="append", type=int, default=None, help="allowed Telegram user id (repeatable)")
+    t.add_argument("--allow-chat", action="append", type=int, default=None, help="allowed Telegram chat id (repeatable)")
+    t.add_argument("--poll-timeout", type=float, default=None, help="long-polling timeout in seconds (default: 30)")
+    t.add_argument("--approval-timeout", type=float, default=None, help="tool approval timeout in seconds (default: 300)")
+    t.add_argument("--once", action="store_true", help="poll one batch of updates, handle them, then exit")
+    t.set_defaults(func=cmd_telegram)
 
     s = sub.add_parser("serve", help="run the gateway and desktop web UI")
     s.add_argument("--host", default="127.0.0.1")

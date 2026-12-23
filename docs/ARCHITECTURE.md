@@ -12,7 +12,7 @@ flowchart TB
     end
     subgraph Edge["Edge"]
         GW["kai-gateway — FastAPI REST + WebSocket"]
-        CLI["kai-api CLI (serve / chat / doctor / models)"]
+        CLI["kai-api CLI (serve / chat / telegram / doctor / models)"]
     end
     subgraph Engine["Engine"]
         CT["kai-api AppContainer (composition root)"]
@@ -39,6 +39,8 @@ flowchart TB
     AGENTS --> CORE
     CT --> SCHED
     SCHED --> CT
+    CLI --> TG["kai-telegram — Telegram Bot API bridge (long polling)"]
+    TG --> CT
 ```
 
 ## 2. Packages
@@ -53,6 +55,7 @@ flowchart TB
 | `kai-agents` | `kai_agents` | Parallel subagent delegation with limits | `DelegationManager`, `DelegationLimits`, `DelegateTaskTool` |
 | `kai-scheduler` | `kai_scheduler` | SQLite job store, schedule computation, async tick loop | `Scheduler`, `SchedulerStore`, `compute_next`, `validate_schedule` |
 | `kai-gateway` | `kai_gateway` | FastAPI application: REST resources, chat WebSocket, notifications, static web app | `create_app(container, token=..., web_dist=...)` |
+| `kai-telegram` | `kai_telegram` | Native Telegram Bot API bridge: long polling, allowlist, per-chat sessions, inline-button approvals, secret/path redaction | `TelegramBridge`, `TelegramClient`, `load_config`, `run_bridge` |
 | `kai-api` | `kai_api` | Composition root `AppContainer`, uvicorn runner, CLI | `AppContainer`, `serve`, `kai` console script |
 
 Each package has its own `pyproject.toml`, version `0.1.0`, Apache-2.0 license.
@@ -208,6 +211,6 @@ After the first release-gate pass, two workstreams hardened the backend and the 
 - Browser tool requires `pip install playwright && playwright install chromium`; without it the tool returns a clear error.
 - Scheduler runs only while the KAI gateway/CLI process is running.
 - Desktop shell requires the engine started separately; single-user local model, no accounts.
-- No messaging platform integrations (Telegram/Discord/...) yet; the gateway API is ready for them.
+- Messaging: the native Telegram bridge (`packages/kai-telegram`, `kai telegram`) is available (long polling, allowlist, per-chat sessions, inline approvals; see `docs/TELEGRAM.md`). Discord and other platforms are not implemented yet. The Telegram bridge is text-only (no media download/send) and supports one bot per process.
 - Review notes left open by KAI-Core (`research/KAI_CORE_REVIEW.md` §4): the browser tool uses one global page shared across sessions; `http_request` allows any http(s) host including private network addresses (gated only by the execute approval); the permission audit list grows without a cap in long-running servers; scheduled-task sessions are visible in chat history by design; Ollama `num_ctx` is manual via `extra.num_ctx`; `MemoryStore.stats()["sessions"]` counts hidden subagent sessions too; the scheduler is designed for a single gateway process.
 - Desktop UI uses bundled Cairo/Inter fonts rather than the IBM Plex Sans Arabic mentioned in the early design spec (to avoid a new network font dependency).

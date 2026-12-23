@@ -14,6 +14,7 @@ The roadmap lists planned work; everything marked ✅ shipped in **v0.1.0** and 
 - ✅ Subagent delegation with limits
 - ✅ Scheduler (once / interval / cron) with pause, resume and history
 - ✅ FastAPI REST + WebSocket gateway and CLI (`serve`, `chat`, `doctor`, `models`, `version`)
+- ✅ Native Telegram bridge (`packages/kai-telegram`, `kai telegram`): long polling via httpx with no webhook, user/chat allowlist (default deny), per-chat KAI sessions saved in the shared memory store, `/start` `/help` `/new`, owner-bound inline-button tool approvals with timeout = reject, long-message chunking, and token/path/secret redaction (`docs/TELEGRAM.md`)
 - ✅ Arabic-first React/TypeScript UI with RTL/LTR, dark/light, all main panels
 - ✅ Tauri 2 desktop shell with NSIS bundle configuration
 - ✅ pytest, Vitest, Playwright E2E, GitHub Actions CI
@@ -33,7 +34,7 @@ Planned after studying oh-my-hermes (`b73bc07b`, MIT) as a conceptual reference 
 
 ## v0.3.0 — Integrations
 
-- ⏳ Telegram and Discord gateways built on `kai-gateway`
+- ⏳ Discord gateway built on `kai-gateway` (Telegram shipped as the native `kai-telegram` bridge)
 - ⏳ MCP client and MCP server for shared memory
 - ⏳ Webhook routines
 - ⏳ LSP-backed code tools (definitions, references, rename) as an optional tool pack

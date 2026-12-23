@@ -18,7 +18,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory \
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents \
-            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-api
+            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api
 pip install pytest pytest-asyncio ruff
 cd apps/web && npm install && cd ../..
 ```

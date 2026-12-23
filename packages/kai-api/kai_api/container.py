@@ -84,6 +84,9 @@ class AppContainer:
 
         self.tools = create_default_registry(str(self.workspace))
         self._approval_cb_var: contextvars.ContextVar[Any] = contextvars.ContextVar("kai_approval_cb", default=None)
+        self._auto_approve_var: contextvars.ContextVar[Any] = contextvars.ContextVar(
+            "kai_auto_approve_override", default=None
+        )
         self.delegation = DelegationManager(self._run_subagent, DelegationLimits(max_parallel=3, max_tasks=6, timeout_seconds=120))
         self.tools.register(DelegateTaskTool(self.delegation))
         self._revoked_skills_explicit = (
@@ -220,20 +223,27 @@ class AppContainer:
         self.scheduler_store.close()
 
     # -- agent runs ----------------------------------------------------------
-    def _permissions(self, approval_callback: Any = None) -> PermissionEngine:
+    def _permissions(self, approval_callback: Any = None,
+                     auto_approve: set[str] | None = None) -> PermissionEngine:
+        if auto_approve is not None:
+            auto_set = set(auto_approve)
+        else:
+            override = self._auto_approve_var.get()
+            auto_set = set(override) if override is not None else set(self.settings.get("auto_approve") or [])
         return PermissionEngine(
             workspace=str(self.workspace),
-            auto_approve=set(self.settings.get("auto_approve") or []),
+            auto_approve=auto_set,
             approval_callback=approval_callback,
         )
 
     def make_loop(self, *, approval_callback: Any = None, max_steps: int | None = None,
-                  max_seconds: float | None = None, skills: SkillsRegistry | None = None) -> AgentLoop:
+                  max_seconds: float | None = None, skills: SkillsRegistry | None = None,
+                  auto_approve: set[str] | None = None) -> AgentLoop:
         return AgentLoop(
             router=self.router,
             tools=self.tools,
             memory=self.memory,
-            permissions=self._permissions(approval_callback),
+            permissions=self._permissions(approval_callback, auto_approve),
             context=ContextManager(max_context_tokens=int(self.settings.get("max_context_tokens", 24000))),
             workspace=str(self.workspace),
             allowed_roots=[str(r) for r in (self.settings.get("allowed_roots") or [])],
@@ -256,17 +266,19 @@ class AppContainer:
     async def run_chat(
         self, session_id: str, text: str, *, approval_callback: Any = None, model: str | None = None,
         agent_mode: bool = True, cancel_event: asyncio.Event | None = None,
-        skill_names: list[str] | None = None,
+        skill_names: list[str] | None = None, auto_approve: set[str] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         token = self._approval_cb_var.set(approval_callback)
+        auto_token = self._auto_approve_var.set(auto_approve)
         try:
-            loop = self.make_loop(approval_callback=approval_callback)
+            loop = self.make_loop(approval_callback=approval_callback, auto_approve=auto_approve)
             async for ev in loop.run(
                 session_id, text, model_ref=self._model_ref(model), agent_mode=agent_mode,
                 cancel_event=cancel_event, skill_names=skill_names,
             ):
                 yield ev
         finally:
+            self._auto_approve_var.reset(auto_token)
             self._approval_cb_var.reset(token)
 
     async def chat_once(self, session_id: str, text: str, *, model: str | None = None, agent_mode: bool = True,

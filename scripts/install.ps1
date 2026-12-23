@@ -12,7 +12,7 @@ $Py = ".\.venv\Scripts\python.exe"
 Write-Host "Installing KAI packages ..."
 & $Py -m pip install -q -e packages/kai-core -e packages/kai-models -e packages/kai-memory `
     -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents `
-    -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-api
+    -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api
 & $Py -m pip install -q pytest pytest-asyncio python-multipart
 
 if (Get-Command npm -ErrorAction SilentlyContinue) {

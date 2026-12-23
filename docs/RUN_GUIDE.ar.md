@@ -127,7 +127,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 ```powershell
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory `
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents `
-            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-api
+            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api
 ```
 
 ### 4.3 بناء واجهة الويب
@@ -151,6 +151,17 @@ kai serve --open
 .\scripts\install.ps1
 .\scripts\dev.ps1
 ```
+
+### 4.5 بوت تلغرام (اختياري)
+
+للتحدث مع KAI من تلغرام على جهازك، أنشئ بوتًا عبر [@BotFather](https://t.me/BotFather) ثم شغّل الجسر:
+
+```powershell
+$env:KAI_TELEGRAM_TOKEN = "123456789:ABCdef..."
+kai telegram --allow-user 123456789
+```
+
+البوت لا يستجيب لأي شخص خارج قائمة السماح، وأي كتابة أو أمر يتطلب موافقتك بأزرار الموافقة/الرفض داخل تلغرام. الدليل الكامل: [TELEGRAM.md](TELEGRAM.md).
 
 ---
 
@@ -198,6 +209,7 @@ kai doctor                  # فحص التثبيت وقاعدة البيانا�
 kai models list             # النماذج المتاحة
 kai models active ollama:qwen2.5:3b   # تعيين النموذج النشط
 kai chat                    # محادثة من الطرفية
+kai telegram --allow-user ID # تشغيل بوت تلغرام (يحتاج KAI_TELEGRAM_TOKEN)
 kai serve --open            # تشغيل الخادم وفتح الواجهة
 ```
 

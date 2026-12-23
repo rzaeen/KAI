@@ -62,6 +62,30 @@ def test_context_fit_never_returns_orphan_tool_message():
     assert fitted[0].role == "user" and "اقرأ" in fitted[0].content
 
 
+def test_context_fit_keeps_earlier_turns_when_budget_allows():
+    cm = ContextManager(max_context_tokens=1000, reserve_output=200)
+    msgs = [
+        Message(role="user", content="الأولى"),
+        Message(role="assistant", content="رد 1"),
+        Message(role="user", content="تكملة"),
+    ]
+    fitted = cm.fit(msgs, system="s" * 300)
+    assert [(m.role, m.content) for m in fitted] == [
+        ("user", "الأولى"), ("assistant", "رد 1"), ("user", "تكملة"),
+    ]
+
+
+def test_context_fit_advances_mid_turn_boundary_to_next_user():
+    cm = ContextManager(max_context_tokens=600, reserve_output=200)
+    msgs = [
+        Message(role="user", content="قديم " * 200),
+        Message(role="assistant", content="رد قديم"),
+        Message(role="user", content="جديد"),
+    ]
+    fitted = cm.fit(msgs, system="s" * 300)
+    assert [(m.role, m.content) for m in fitted] == [("user", "جديد")]
+
+
 def test_budget_remaining_seconds():
     from kai_core import RunBudget
 
