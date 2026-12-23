@@ -18,7 +18,7 @@ python -m venv .venv
 # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory \
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents \
-            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api
+            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-channels -e packages/kai-api
 pip install pytest pytest-asyncio ruff
 cd apps/web && npm install && cd ../..
 ```
@@ -52,13 +52,16 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for a deeper guide.
 
 ### A skill
 
-Create `packages/kai-skills/kai_skills/builtin_skills/<name>/SKILL.md`:
+Built-in skills live under `packages/kai-skills/kai_skills/builtin_skills/<category>/<name>/SKILL.md` (the five core skills stay at `<name>/SKILL.md`). Create the folder with its `SKILL.md`:
 
 ```markdown
 ---
 name: my-skill
 version: 1.0.0
+category: writing
 description: One line description
+tags: [writing]
+triggers: ["عبارة إطلاق"]
 author: Your Name
 license: Apache-2.0
 tools: [file_manager]
@@ -69,7 +72,9 @@ dependencies: []
 Clear, step-by-step guidance for the agent.
 ```
 
-Users can also create skills from **Skills → Create skill** in the UI or `POST /api/skills`.
+Optional support folders (`references/`, `templates/`, `assets/`, `scripts/`) stay inside the skill directory. A skill can only narrow tools, never grant permissions. Run `python -m pytest tests/unit/test_builtin_skills_library.py tests/unit/test_skill_loader_v2.py -q` after adding one.
+
+Users can create skills from **Skills → Create skill** in the UI or `POST /api/skills`, and install/manage packages with `kai skills list|install|enable|disable|catalog` (see [docs/SKILLS.md](docs/SKILLS.md)).
 
 ### A language
 

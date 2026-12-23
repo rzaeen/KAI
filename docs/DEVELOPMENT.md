@@ -3,11 +3,11 @@
 ## Repository layout
 
 - `packages/` — Python packages, one folder per package, each with its own `pyproject.toml`. Editable installs:
-  `pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api`
+  `pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-channels -e packages/kai-api`
 - `apps/web` — frontend. `npm run dev` starts Vite on :5173 and proxies `/api` and `/ws` to `127.0.0.1:8765`. `npm run build` writes `dist/`, which the gateway serves automatically.
 - `apps/desktop` — Tauri shell. `npm run build` bundles the web dist and produces an installer under `src-tauri/target/release/bundle/`.
 - `tests/` — `unit/`, `integration/`, `security/`, `e2e/`.
-- `research/` — Hermes Agent study. The upstream clone (`research/hermes-agent/`) is git-ignored and never shipped.
+- `research/` — Hermes Agent and oh-my-hermes study. Upstream clones (`research/hermes-agent/`, `research/oh-my-hermes/`) are git-ignored and never shipped.
 - `.devdata/` — optional local development data folder (git-ignored).
 
 ## Running the stack during development
@@ -28,23 +28,25 @@ cd apps/web && npm run dev     # open http://127.0.0.1:5173
 
 | Layer | Tool | What it covers |
 |---|---|---|
-| Unit | pytest | core types/permissions/context/budget/router; providers with `httpx.MockTransport`; memory FTS + secrets; builtin tools; skills; delegation; scheduler; agent loop with `ScriptedProvider` |
-| Integration | pytest + FastAPI `TestClient` | REST + WebSocket flows: chat, tool calls, approval grant/reject, models/providers, memory, skills, tasks, uploads, settings |
-| Security | pytest | workspace escape variants, hard deny-list never prompts, dangerous always needs approval, auth token, secret masking, skill fencing |
+| Unit | pytest | core types/permissions/context/budget/router; providers with `httpx.MockTransport`; memory FTS + secrets; builtin tools; skills (loader v2, package/lock, builtin library, revocation); channels (config store, Telegram adapter lifecycle, pending requests); delegation; scheduler; agent loop with `ScriptedProvider` |
+| Integration | pytest + FastAPI `TestClient` | REST + WebSocket flows: chat, tool calls, approval grant/reject, models/providers, memory, skills catalog/install/enable/disable, `/api/connections` save/test/allow/delete for Telegram and upcoming channels, tasks, uploads, settings |
+| Security | pytest | workspace escape variants, hard deny-list never prompts, dangerous always needs approval, auth token, secret masking, skill fencing, skill package zip-slip/scanner, token never leaked by connections API |
 | Live model | pytest (opt-in) | `KAI_TEST_OLLAMA=1` real Ollama streaming and a real tool call |
-| Frontend | Vitest + Testing Library (jsdom) | i18n dictionary parity + RTL/LTR switch, message conversion, API client, ChatView (welcome, markdown, Enter send, approval card, stop, tool chips), Sidebar navigation |
+| Frontend | Vitest + Testing Library (jsdom) | 50 tests: i18n dictionary parity + RTL/LTR switch, message conversion, API client, ChatView (welcome, markdown, Enter send, approval card, stop, tool chips), Sidebar navigation, SkillsPanel (8), ConnectionsPanel (12) |
 | E2E | Playwright (Chromium) | Real browser against a real gateway process with a scripted model: RTL welcome, chat streaming, tool approval, file creation, panels, language switch |
 
 Run:
 
 ```bash
-python -m pytest                                    # 90 tests, 2 skipped (live Ollama)
+python -m pytest                                    # 272 passed, 2 skipped (live Ollama)
 KAI_TEST_OLLAMA=1 KAI_TEST_MODEL=qwen2.5:3b python -m pytest tests/integration/test_ollama_live.py
-cd apps/web && npm test
+cd apps/web && npm test                              # 50 Vitest tests
 python -m pytest tests/e2e -m e2e                   # requires: pip install playwright && playwright install chromium
 ```
 
-Note: `tests/e2e` is marked and excluded from the default run through `pytest.ini`? No — default `pytest` collects it; Playwright tests skip automatically when `playwright` is not importable, and are marked `@pytest.mark.e2e`.
+Note: `tests/e2e` is marked `@pytest.mark.e2e`; those tests skip automatically when Playwright is not importable. The two live Ollama tests are skipped unless `KAI_TEST_OLLAMA=1` is set.
+
+Skills can be exercised from the CLI without a model: `kai skills list`, `kai skills catalog`, `kai skills show <name>`, `kai skills install <path|owner/repo@commit>`, `kai skills disable|enable|uninstall <name>`. Channel connections can be tested through the gateway REST API (`/api/connections`) or the app's Connections panel; set `KAI_DATA_DIR` to a scratch folder if you run `kai serve` against `./.devdata`.
 
 ## Adding a database/schema change
 

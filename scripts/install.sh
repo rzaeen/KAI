@@ -14,7 +14,7 @@ PY=".venv/bin/python"
 echo "Installing KAI packages ..."
 "$PY" -m pip install -q -e packages/kai-core -e packages/kai-models -e packages/kai-memory \
   -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents \
-  -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api
+  -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-channels -e packages/kai-api
 "$PY" -m pip install -q pytest pytest-asyncio python-multipart
 
 if command -v npm >/dev/null 2>&1; then

@@ -127,7 +127,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 ```powershell
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory `
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents `
-            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-api
+            -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram `
+            -e packages/kai-channels -e packages/kai-api
 ```
 
 ### 4.3 بناء واجهة الويب
@@ -154,7 +155,7 @@ kai serve --open
 
 ### 4.5 بوت تلغرام (اختياري)
 
-للتحدث مع KAI من تلغرام على جهازك، أنشئ بوتًا عبر [@BotFather](https://t.me/BotFather) ثم شغّل الجسر:
+للتحدث مع KAI من تلغرام على جهازك، أنشئ بوتًا عبر [@BotFather](https://t.me/BotFather) ثم استخدم قسم **الربط** داخل التطبيق (الخطوات في 4.6) أو شغّل الجسر من الطرفية:
 
 ```powershell
 $env:KAI_TELEGRAM_TOKEN = "123456789:ABCdef..."
@@ -162,6 +163,19 @@ kai telegram --allow-user 123456789
 ```
 
 البوت لا يستجيب لأي شخص خارج قائمة السماح، وأي كتابة أو أمر يتطلب موافقتك بأزرار الموافقة/الرفض داخل تلغرام. الدليل الكامل: [TELEGRAM.md](TELEGRAM.md).
+
+### 4.6 ربط تلغرام من داخل التطبيق (قسم «الربط والتكاملات»)
+
+لم تعد بحاجة لطرفية ثانية: يمكنك إدارة البوت من التطبيق مباشرة.
+
+1. شغّل الخادم: `kai serve --open` (أو `kai serve` مع تطبيق سطح المكتب).
+2. من القائمة الجانبية افتح **الربط**، ثم بطاقة **تلغرام**.
+3. الصق توكن BotFather في حقل التوكن (يُخفى ولا يُعاد عرضه أبداً بعد الحفظ)، وأدخل معرّف حسابك في «معرّفات المستخدمين المسموحين». **إن تركت القائمة فارغة فلن يرد البوت على أحد**.
+4. اضغط **اختبار الاتصال** للتأكد من صحة التوكن (يرجع اسم البوت و`@username`)، ثم فعّل مفتاح **التشغيل** واحفظ.
+5. ما دام `kai serve` يعمل والقناة مفعّلة (`enabled=true`) مع توكن محفوظ، يعمل الجسر تلقائياً ويتوقف عند إغلاق الخادم.
+6. إذا راسل البوت حساب غير مسموح، يظهر طلبه في «طلبات تحتاج سماحاً» مع زر **«سماح»**؛ اضغطه لإضافة الحساب إلى القائمة. زر **«قطع الاتصال»** يوقف البوت ويمسح التوكن المحفوظ بعد تأكيد.
+
+لا تشغّل `kai telegram` في الطرفية بنفس التوكن في الوقت نفسه (تعارض polling). القنوات الأخرى (Discord وWhatsApp وغيرها) تظهر كبطاقات «قريباً» فقط ولا تعمل بعد. التفاصيل الكاملة: [CONNECTIONS.md](CONNECTIONS.md).
 
 ---
 
@@ -173,7 +187,8 @@ kai telegram --allow-user 123456789
 | **سجل المحادثات** | العودة إلى المحادثات السابقة أو تثبيتها |
 | **وضع الوكيل** | السماح لـKAI باستخدام الأدوات لتنفيذ المهام |
 | **المهام** | جدولة مهام متكررة أو تنفيذها الآن |
-| **المهارات** | عرض المهارات المدمجة وإنشاء مهارات جديدة |
+| **المهارات** | عرض 23 مهارة مدمجة وإنشاء مهارات جديدة وتفاصيلها ومهاراتها المسحوبة |
+| **الربط** | بطاقة تلغرام (توكن مخفي، قائمة سماح، اختبار الاتصال، تشغيل/إيقاف، الطلبات المعلقة وزر «سماح»، قطع الاتصال) وبطاقات القنوات القادمة «قريباً» |
 | **الذاكرة** | الحقائق والتفضيلات التي يتذكرها KAI |
 | **النماذج** | النماذج المحلية والسحابية والمزودون |
 | **الأدوات** | الأدوات المتاحة وصلاحياتها |
@@ -210,6 +225,13 @@ kai models list             # النماذج المتاحة
 kai models active ollama:qwen2.5:3b   # تعيين النموذج النشط
 kai chat                    # محادثة من الطرفية
 kai telegram --allow-user ID # تشغيل بوت تلغرام (يحتاج KAI_TELEGRAM_TOKEN)
+kai skills list             # عرض المهارات المفعّلة والمعطّلة
+kai skills catalog          # الكتالوج الكامل للمهارات
+kai skills show research    # تفاصيل مهارة ونص تعليماتها
+kai skills disable NAME     # تعطيل مهارة (قابل للعكس)
+kai skills enable NAME      # تمكين مهارة معطّلة
+kai skills install ./my-skill   # تثبيت مهارة من مجلد أو ZIP
+kai skills install owner/repo@COMMIT --source github
 kai serve --open            # تشغيل الخادم وفتح الواجهة
 ```
 
@@ -245,6 +267,8 @@ kai --data-dir "D:\KAI-Data" --workspace "D:\KAI-Workspace" serve
 ## 10) ملفات مفيدة
 
 - [README.md](../README.md): نظرة شاملة على المشروع
+- [docs/CONNECTIONS.md](CONNECTIONS.md): قسم الربط والتكاملات وتلغرام من داخل التطبيق
+- [docs/SKILLS.md](SKILLS.md): دليل المهارات والكتالوج والمثبّت الآمن
 - [docs/ARCHITECTURE.md](ARCHITECTURE.md): المعمارية والقرارات التقنية
 - [docs/DEVELOPMENT.md](DEVELOPMENT.md): دليل التطوير والاختبارات
 - [ROADMAP.md](../ROADMAP.md): خارطة الطريق

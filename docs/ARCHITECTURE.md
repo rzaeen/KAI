@@ -2,7 +2,7 @@
 
 KAI is split into small, independently installable Python packages, one gateway, and a web/desktop frontend. Dependencies point inwards: `kai_core` knows nothing about providers, tools, databases or HTTP; everything else depends on it through protocols and plain dataclasses.
 
-Feature guides: [Skills](SKILLS.md) · [Bots](BOTS.md) · [Connections](CONNECTIONS.md). They mark every capability as available now (✅), in progress/being integrated (🚧) or planned (⏳).
+Feature guides: [Skills](SKILLS.md) · [Bots](BOTS.md) · [Connections](CONNECTIONS.md). They mark every capability as available now (✅) or planned (⏳). The v0.1.0 tag is the release baseline; connections, channels and skills P0 described here are additions merged after it and are available in the current tree.
 
 ## 1. Components
 
@@ -24,7 +24,8 @@ flowchart TB
         MODELS["kai-models — Ollama, OpenAI-compatible, Anthropic, ProviderStore"]
         TOOLS["kai-tools — ToolRegistry + 8 builtin tools"]
         MEM["kai-memory — SQLite + FTS5"]
-        SKILLS["kai-skills — SKILL.md registry"]
+        SKILLS["kai-skills — SKILL.md registry, catalog, installer, index"]
+        CH["kai-channels — channel registry, config store, Telegram lifecycle"]
         AGENTS["kai-agents — DelegationManager"]
         SCHED["kai-scheduler — jobs + asyncio loop"]
     end
@@ -41,11 +42,13 @@ flowchart TB
     AGENTS --> CORE
     CT --> SCHED
     SCHED --> CT
-    CLI --> TG["kai-telegram — Telegram Bot API bridge (long polling)"]
+    CT --> CH
+    CH --> TG["kai-telegram — Telegram Bot API bridge (long polling)"]
     TG --> CT
+    CLI --> TG
 ```
 
-**In progress (backend not merged yet):** `packages/kai-channels` and `/api/connections` will let the gateway manage the Telegram bridge inside `kai serve`. The `ConnectionsPanel` UI is already in the app (`8e108c4`: Connections sidebar entry, Telegram card, coming-soon channel cards, 12 Vitest tests), but it cannot load live data until the backend lands and currently shows an error state with retry; the only working messaging path today is the `kai telegram` CLI bridge. See [CONNECTIONS.md](CONNECTIONS.md).
+**Connections are available now:** `kai-channels` is owned by `AppContainer` and exposed by the gateway at `/api/connections`; the app's `ConnectionsPanel` works live against it. When `kai serve` starts, the channel manager starts the Telegram adapter automatically if `enabled=true` and a token is saved, and stops it on shutdown. The same `kai-telegram` bridge remains available from the terminal via `kai telegram` (do not run both with the same token). Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams are registered only as coming-soon placeholders. See [CONNECTIONS.md](CONNECTIONS.md).
 
 ## 2. Packages
 
@@ -55,12 +58,12 @@ flowchart TB
 | `kai-models` | `kai_models` | Provider adapters over `httpx` with streaming; settings/keys store | `OllamaProvider`, `OpenAICompatProvider`, `AnthropicProvider`, `ProviderStore`, `build_providers` |
 | `kai-memory` | `kai_memory` | SQLite + FTS5 store for sessions, messages, memories, summaries; secret detection | `MemoryStore`, `contains_secret`, `redact_secrets` |
 | `kai-tools` | `kai_tools` | `ToolRegistry` and builtin tool implementations | `create_default_registry`, `ToolRegistry`, builtin tool classes |
-| `kai-skills` | `kai_skills` | Discover/validate/create/delete skills from `SKILL.md` | `SkillsRegistry`, `Skill`, `validate_skill`, `builtin_skills_dir` |
+| `kai-skills` | `kai_skills` | Loader v2 (categories, support folders), index builder, revocation/disable lists, catalog, safe package installer/lock, static scanner, 23 built-in skills | `SkillsRegistry`, `Skill`, `validate_skill`, `SkillPackageManager`, `scan_skill_files`, `build_skill_index`, `builtin_skills_dir` |
 | `kai-agents` | `kai_agents` | Parallel subagent delegation with limits | `DelegationManager`, `DelegationLimits`, `DelegateTaskTool` |
 | `kai-scheduler` | `kai_scheduler` | SQLite job store, schedule computation, async tick loop | `Scheduler`, `SchedulerStore`, `compute_next`, `validate_schedule` |
 | `kai-gateway` | `kai_gateway` | FastAPI application: REST resources, chat WebSocket, notifications, static web app | `create_app(container, token=..., web_dist=...)` |
 | `kai-telegram` | `kai_telegram` | Native Telegram Bot API bridge: long polling, allowlist, per-chat sessions, inline-button approvals, secret/path redaction | `TelegramBridge`, `TelegramClient`, `load_config`, `run_bridge` |
-| `kai-channels` 🚧 | `kai_channels` | In progress, not merged yet: connection registry/config, `/api/connections` service, channel bridge lifecycle inside `kai serve` (design: [CONNECTIONS.md](CONNECTIONS.md)) | not present in the current tree |
+| `kai-channels` | `kai_channels` | Unified channel layer: adapter protocol, registry with 8 coming-soon placeholders, atomic Telegram config store (`telegram.json`), `ChannelManager` lifecycle inside `kai serve`, `TelegramAdapter` (status, test `getMe`, allow, pending requests, delete) | `ChannelAdapter`, `ChannelRegistry`, `ChannelManager`, `ChannelConfigStore`, `TelegramAdapter`, `PLANNED_CHANNELS` |
 | `kai-api` | `kai_api` | Composition root `AppContainer`, uvicorn runner, CLI | `AppContainer`, `serve`, `kai` console script |
 
 Each package has its own `pyproject.toml`, version `0.1.0`, Apache-2.0 license.
@@ -71,7 +74,7 @@ Each package has its own `pyproject.toml`, version `0.1.0`, Apache-2.0 license.
 
 1. Resolve `provider:model` through `ModelRouter` (explicit reference or active selection).
 2. Ensure the session exists and store the user message (redacting secrets).
-3. Load history, build the system prompt: identity, safety rules, time, workspace, available tools, relevant memories (FTS5 search), active skill instructions.
+3. Load history, build the system prompt: identity, safety rules, time, workspace, available tools, relevant memories (FTS5 search), the lightweight skills index (built from enabled skills, ~1200-token budget; emits `skill_index`), and explicitly activated skill instructions (`--skill` / `skill_names`, emits `skill_loaded`).
 4. Bounded loop (`RunBudget`: `max_steps`, `max_seconds`, `max_tool_calls`, `max_tokens`):
    1. Fit history to the context window (`ContextManager`, keeps newest user/assistant/tool groups; drops orphan tool results).
    2. Stream from the provider; forward `token` events.
@@ -94,6 +97,8 @@ Events over WebSocket:
 | `usage` | `{prompt_tokens, completion_tokens, total_tokens}` |
 | `error` | `code`, `message` |
 | `cancelled` | `session_id` (client sends `{"type":"cancel"}`) |
+| `skill_index` | `count`, `tokens` — emitted when the automatic skills index is injected |
+| `skill_loaded` | `name`, `version`, `category`, `source`, `chars`, `truncated` — one per explicitly activated skill |
 | `done` | `content`, `session_id`, `usage`, `steps`, `run_id` |
 
 Client → server messages: `user_message {session_id?, text, agent_mode, model?, skill_names?}`, `approval_response`, `cancel`, `ping`.
@@ -142,13 +147,15 @@ Limitations documented for v0.1.0: execution isolation is process-level (timeout
 `summaries(id PK, session_id, content, created_at)`
 FTS5 virtual tables `messages_fts(content, session_id UNINDEXED, role UNINDEXED)` and `memories_fts(content, kind UNINDEXED, tags UNINDEXED)` with `unicode61`, kept in sync by SQL triggers. Queries are tokenized safely into quoted terms; AND first, OR fallback for natural-language memory recall; LIKE fallback if FTS has no match.
 
-Storage directory (`<data_dir>`): `kai.db`, `scheduler.db`, `providers.json`, `settings.json`, `skills/` (user skills), `workspace/` (agent files; `uploads/` for attachments). Default on Windows `%APPDATA%\KAI`, elsewhere `~/.kai`; override with `KAI_DATA_DIR`. The repository never contains data files.
+Storage directory (`<data_dir>`): `kai.db`, `scheduler.db`, `providers.json`, `settings.json`, `skills/` (user/installed skills in `<name>/` or `<category>/<name>/`), `skills_lock.json` (managed installs), `disabled_skills.json` (reversible disable list), `revoked_skills.json` (optional revocation list), `telegram.json` (channel config; token stored with restrictive permissions and never returned by APIs), `telegram_state.json` (Telegram polling offset and per-chat session map), `workspace/` (agent files; `uploads/` for attachments). Default on Windows `%APPDATA%\KAI`, elsewhere `~/.kai`; override with `KAI_DATA_DIR`. The repository never contains data files.
 
 ## 7. Skills
 
-`SKILL.md` = YAML frontmatter (`name`, `version`, `description`, `author`, `license`, `tools`, `dependencies`) + markdown instructions. Validation: name pattern, semver, description length, instructions length, allowed tool names, directory containment. Built-in skills ship inside `kai_skills/builtin_skills` and cannot be deleted or shadowed by user skills. When active skills declare tools, the union of their tool allowlists is the only tool set offered to the model; a skill without `tools` does not restrict. Skills never carry permissions of their own.
+`SKILL.md` = YAML frontmatter (`name`, `version`, `description`; optional `tools`, `dependencies`, `category`, `tags`, `triggers`, `platforms`, `related_skills`, `requires_tools`, `author`, `license`, `source`) + markdown instructions. The loader v2 discovers both `<name>/SKILL.md` and `<category>/<name>/SKILL.md` under `builtin_skills/` and the user skills dir, and safely lists support folders `references/`, `templates/`, `assets/`, `scripts/` (no symlinks, no escapes, 1 MB/file, 5 MB and 200 files total). Validation checks name, semver, description/instructions length, known tool names, optional list bounds and directory containment. Built-in skills (23: 5 core + 18 original Arabic-first skills in 6 categories) ship inside `kai_skills/builtin_skills` and cannot be deleted or shadowed by user skills.
 
-Current release limits: the loader discovers only top-level `*/SKILL.md`, skills are injected only when explicitly named (`--skill` / `skill_names`, each truncated to 4000 characters), and there is no catalog, installer, auto-routing, `skills_list`/`skill_view` tool or support-folder loading yet. The P0/P1 upgrade (categories and support folders, progressive-disclosure index, safe installer/scanner/lock file/disable list, on-demand tools, deterministic Arabic/English router) is designed in [SKILLS.md](SKILLS.md) and is in progress/planned, not merged. Skills also have a KAI-native local revocation list (`revoked_skills.json`, see `SKILLS.md`).
+Every turn the agent injects a deterministic, budgeted skills index (`index.py`, default 1200 tokens; sorted, short descriptions capped at 100 chars; degrades full → compact → names by category → trimmed names). Disabled, revoked or invalid skills are excluded from the index and from loading. Explicitly activated skills (`--skill` / `skill_names`) inject their full instructions (each truncated to 4000 chars), emit `skill_loaded`, and narrow the offered tool set to the union of their declared `tools` (a skill without `tools` does not restrict). Skills never carry permissions of their own.
+
+The P0 management surface is available: catalog (`GET /api/skills/catalog`), install (`POST /api/skills/install`) from local folder/zip or GitHub `owner/repo@commit` (branch/tag only with explicit `allow_branch`), update, enable/disable via `disabled_skills.json`, file listing, a lock file (`skills_lock.json`), and a static safety scanner that refuses `dangerous` packages by default. The CLI exposes `kai skills list|show|catalog|install|update|enable|disable|uninstall`. Skills also have a KAI-native local revocation list (`revoked_skills.json`). Planned for P1 (not implemented): `skills_list`/`skill_view` read-only tools, on-demand reference loading, a deterministic Arabic/English skill router, and catalog/install/disable controls in the web panel — see [SKILLS.md](SKILLS.md).
 
 ## 8. Subagents
 
@@ -160,9 +167,9 @@ Current release limits: the loader discovers only top-level `*/SKILL.md`, skills
 
 ## 10. Gateway REST surface
 
-`/api/health`, `/api/system`, `/api/sessions` (+ `/{id}` GET/PATCH/DELETE), `/api/search?q=`, `/api/chat` (non-streaming), `/api/memories` (+ search, PUT/DELETE), `/api/models`, `/api/models/active`, `/api/providers` (POST upsert, DELETE, POST `/{id}/test`), `/api/skills` (GET, POST, `/{name}` GET/DELETE), `/api/tools`, `/api/tasks` (GET/POST, pause/resume/run-now/DELETE, runs), `/api/notifications`, `/api/settings` (GET/PUT), `/api/upload`, `WS /ws/chat`, `WS /ws/notifications`. When `apps/web/dist` exists it is mounted at `/`.
+`/api/health`, `/api/system`, `/api/sessions` (+ `/{id}` GET/PATCH/DELETE), `/api/search?q=`, `/api/chat` (non-streaming), `/api/memories` (+ search, PUT/DELETE), `/api/models`, `/api/models/active`, `/api/providers` (POST upsert, DELETE, POST `/{id}/test`), `/api/skills` (GET list, POST create), `/api/skills/catalog` (GET), `/api/skills/install` (POST), `/api/skills/{name}` (GET/DELETE), `/api/skills/{name}/files` (GET), `/api/skills/{name}/update` (POST), `/api/skills/{name}/enable` and `/disable` (POST), `/api/connections` (GET), `/api/connections/{channel}` (PUT, DELETE), `/api/connections/{channel}/test` (POST), `/api/connections/{channel}/allow` (POST), `/api/tools`, `/api/tasks` (GET/POST, pause/resume/run-now/DELETE, runs), `/api/notifications`, `/api/settings` (GET/PUT), `/api/upload`, `WS /ws/chat`, `WS /ws/notifications`. When `apps/web/dist` exists it is mounted at `/`.
 
-In progress, not merged yet: `/api/connections` (`GET`, `GET/PUT/DELETE /{id}`, `POST /{id}/test`, `POST /{id}/allow`) for the connections section; tokens are write-only and never returned. The merged `ConnectionsPanel` UI already calls these routes, so it shows a load error with retry until the backend is integrated. Contract and status: [CONNECTIONS.md](CONNECTIONS.md).
+Connections API details: channel tokens are write-only and never returned in any response or error; `GET /api/connections` lists Telegram plus the eight coming-soon placeholders; `POST /{channel}/test` returns `{ok, bot_username, bot_name, bot_id, error}`; `POST /{channel}/allow` accepts `user_id` or `chat_id`; upcoming channels return 400 and unknown channels 404. Contract and status: [CONNECTIONS.md](CONNECTIONS.md).
 
 ## 11. Frontend
 
@@ -174,7 +181,7 @@ i18n: `src/i18n.tsx` holds typed `ar` and `en` dictionaries (`Record<Key,string>
 
 API client: `src/api.ts` uses relative URLs in the browser (same origin as the gateway), or `http://127.0.0.1:8765` inside Tauri, or `VITE_KAI_API` when set. Optional token is stored in `localStorage["kai_token"]` and sent as a bearer header / WS query param.
 
-`ConnectionsPanel` and the Connections sidebar entry were added in `8e108c4` (12 Vitest tests); the panel calls `/api/connections`, whose backend is still being integrated, so it currently ends in a load-error state with retry. `SkillsPanel` now surfaces source trust, revoked skills, validation/revocation errors and instruction text. The bots interface (`BotsPanel`) is planned and not present. See [CONNECTIONS.md](CONNECTIONS.md) and [BOTS.md](BOTS.md).
+`ConnectionsPanel` and the Connections sidebar entry (12 Vitest tests) are live against `/api/connections`: Telegram card with hidden token input, numeric allowlists, `getMe` test, enable/disable switch, pending requests with Allow, disconnect confirmation, and coming-soon cards for the other channels. `SkillsPanel` surfaces source trust, revoked skills, validation/revocation errors and instruction text; catalog/install/disable buttons are not in the UI yet (available via REST and CLI). The bots interface (`BotsPanel`) is planned and not present. See [CONNECTIONS.md](CONNECTIONS.md) and [BOTS.md](BOTS.md).
 
 ## 12. Desktop shell
 
@@ -222,16 +229,18 @@ After the first release-gate pass, two workstreams hardened the backend and the 
 - Browser tool requires `pip install playwright && playwright install chromium`; without it the tool returns a clear error.
 - Scheduler runs only while the KAI gateway/CLI process is running.
 - Desktop shell requires the engine started separately; single-user local model, no accounts.
-- Messaging: the native Telegram bridge (`packages/kai-telegram`, `kai telegram`) is available via CLI (long polling, allowlist, per-chat sessions, inline approvals; see `docs/TELEGRAM.md`). The `ConnectionsPanel` UI is merged (`8e108c4`) with a Telegram card and coming-soon channel cards, but the backend (`packages/kai-channels`, `/api/connections`) is still being integrated by KAI-Core; until it lands the panel shows a load error with retry and the CLI bridge is the only way to run Telegram. Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams are not implemented and appear as coming only. The Telegram bridge is text-only (no media download/send) and supports one bot per process.
+- Messaging: Telegram is available now both inside the app (`kai serve` + Connections section via `packages/kai-channels` and `/api/connections`, auto-starting when `enabled=true` and a token is saved) and from the CLI (`kai telegram` with `packages/kai-telegram`); long polling, allowlist (empty = answers nobody), per-chat sessions, inline approvals, pending-request list capped at 20 with Allow, and write-only token. Do not run the CLI and the in-app bridge with the same token concurrently. Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams are not implemented and appear only as coming-soon cards (actions return 400). Telegram is text-only (no media download/send) and supports one bot per process; pending requests live in process memory.
 - Review notes left open by KAI-Core (`research/KAI_CORE_REVIEW.md` §4): the browser tool uses one global page shared across sessions; `http_request` allows any http(s) host including private network addresses (gated only by the execute approval); the permission audit list grows without a cap in long-running servers; scheduled-task sessions are visible in chat history by design; Ollama `num_ctx` is manual via `extra.num_ctx`; `MemoryStore.stats()["sessions"]` counts hidden subagent sessions too; the scheduler is designed for a single gateway process.
 - Desktop UI uses bundled Cairo/Inter fonts rather than the IBM Plex Sans Arabic mentioned in the early design spec (to avoid a new network font dependency).
 
-## 16. In progress and planned: Skills, Bots and Connections
+## 16. Available additions and planned work: Skills, Bots and Connections
 
-The v0.1.0 tag ships: 5 builtin skills + user create/delete with the basic `SKILL.md` loader, no bot profiles, the Telegram CLI bridge, and the REST surface in §10. Merged since then (`8e108c4`): the enriched `SkillsPanel` (source trust, revoked list, errors, instruction text) and the `ConnectionsPanel` UI (Connections sidebar entry, Telegram card, coming-soon channel cards), covered by Vitest (50/50). The following backend work is **not merged yet**; see the linked guides for accurate status markers and designs:
+The v0.1.0 tag shipped: 5 builtin skills + user create/delete with the basic `SKILL.md` loader, no bot profiles, the Telegram CLI bridge, and the REST surface in §10. The following are **available now** in the current tree (covered by pytest 272 passed + 2 skipped live-Ollama, Vitest 50/50, Playwright E2E 9/9, with a passing web build):
 
-- **Skills (P0 backend in progress / P1 planned):** loader v2 with categories and support folders, progressive-disclosure index, safe installer/catalog with lock file and static scanner, reversible disable list, `skills_list`/`skill_view` tools, deterministic Arabic/English skill router, and 18 original KAI skills. The merged skills panel already displays source trust, revoked skills, validation/revocation errors and instruction text. See [SKILLS.md](SKILLS.md).
-- **Bots (P2 planned):** `packages/kai-bots` with profiles (persona, model, per-bot skills, workspace subdir, approval policy), default-bot migration, original templates, multi-bot Telegram bridge and group rules, REST `/api/bots`, `kai bots ...`, BotsPanel. See [BOTS.md](BOTS.md).
-- **Connections (UI merged, backend in progress, other channels planned):** the merged `ConnectionsPanel` provides the Telegram card (hidden write-only token input, numeric allowlists, real `getMe` connection test, enable/disable switch, pending requests with Allow, disconnect confirmation) and coming-soon cards; the backend (`packages/kai-channels`, `/api/connections`) that manages the bridge inside `kai serve` is still being integrated, so the panel is not live yet. Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams are planned as coming-only cards. See [CONNECTIONS.md](CONNECTIONS.md).
+- **Skills P0 (✅ available):** loader v2 with categories and support folders, budgeted progressive-disclosure index in the system prompt, safe installer/catalog with lock file and static scanner, reversible disable list, full `/api/skills` surface and `kai skills` CLI, 18 original Arabic-first skills (23 built-ins total), and the enriched SkillsPanel (source trust, revoked list, errors, instruction text). Not yet in the web panel: catalog/install/disable buttons (use REST or CLI). See [SKILLS.md](SKILLS.md).
+- **Connections — Telegram (✅ available):** `packages/kai-channels` and `/api/connections` manage the Telegram bridge inside `kai serve` (auto-start when `enabled=true` with a saved token; stop on shutdown), with write-only hidden token, numeric allowlists (empty = answers nobody), real `getMe` test, pending requests (max 20) with Allow, and disconnect; `ConnectionsPanel` works live (12 Vitest tests). Verified live against `@Aerrzaeen_bot` (`running=true`, `token_set=true`, `getMe` ok). See [CONNECTIONS.md](CONNECTIONS.md).
+- **Skills P1 (⏳ planned):** `skills_list`/`skill_view` read-only tools, on-demand reference loading, deterministic Arabic/English skill router with token budgets and `skill_loaded`/`skill_candidates` events, and catalog/install/disable controls in the Skills panel. See [SKILLS.md](SKILLS.md).
+- **Bots (P2, ⏳ planned):** `packages/kai-bots` with profiles (persona, model, per-bot skills, workspace subdir, approval policy), default-bot migration, original templates, multi-bot Telegram bridge and group rules, REST `/api/bots`, `kai bots ...`, BotsPanel. No bot framework exists in the current tree. See [BOTS.md](BOTS.md).
+- **More channels (P3, ⏳ planned):** Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams adapters over the now-available `ChannelAdapter`/`ChannelRegistry` layer; today they are registered as coming-soon cards (`available: false`) whose API actions return 400, and unknown channels return 404. See [CONNECTIONS.md](CONNECTIONS.md).
 
-Status wording is intentional: backend features in this section must not be described as implemented until their package, API and tests are merged and the guides are updated; UI pieces already merged are marked as such.
+Status wording is intentional: planned items must not be described as implemented until their package, API/UI and tests are merged and the guides are updated.
