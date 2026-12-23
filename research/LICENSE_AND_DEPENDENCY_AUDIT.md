@@ -8,6 +8,14 @@
 - **Assets:** Hermes banner/logo under `assets/` and app-store badges were **not** used. KAI brand assets were derived only from the user-supplied character image `IMG_2720.png` (official KAI identity reference).
 - **Credentials:** none read or reused from the local Hermes installation or from the cloned repository.
 
+## oh-my-hermes
+
+- **Repository:** https://github.com/rlaope/oh-my-hermes (baseline commit `b73bc07bdb4e62f025471477a0cdcb38642089c1`, 2026-12-23)
+- **License:** MIT — `Copyright (c) 2026 oh-my-hermes contributors`, verified by reading `LICENSE` with `git show`.
+- **Brand assets:** the upstream README states that the Kami mascot and the oh-my-hermes / omher logos are trademark/brand assets **not covered by the MIT license**. They are not used or approximated in KAI.
+- **Usage in KAI:** conceptual study only (`research/OH_MY_HERMES_STUDY.md`). No source code, prompts, skill catalogs, workflow/category names, documentation text, UI or assets were copied. The study clone `research/oh-my-hermes/` is git-ignored and excluded from release archives.
+- **Note:** the local clone checkout was interrupted after ~32% due to repository size; the study read files directly from the git object store of the fetched HEAD (`README.md`, `docs/MEMORY.md`, `docs/FANOUT.md`, file tree). Only the study document was written.
+
 ## Hermes runtime dependencies (observed in `pyproject.toml`)
 
 Hermes pins exact versions and splits provider SDKs into extras. Representative core dependencies read from the file:

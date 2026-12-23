@@ -103,7 +103,7 @@ export default function ModelsPanel({ notify, onChanged }: { notify: Notify; onC
         <div className="panel-head">
           <div className="panel-titles">
             <h1 className="panel-title">{t("models")}</h1>
-            <p className="panel-sub">{active?.model ? `${t("active")}: ${active.provider}:${active.model}` : t("noModels")}</p>
+            <p className="panel-sub">{active?.model ? <>{t("active")}: <bdi dir="ltr" className="mono">{active.provider}:{active.model}</bdi></> : t("noModels")}</p>
           </div>
           <div className="panel-actions">
             <button type="button" className="btn" disabled={loading} onClick={() => load()}>
@@ -150,7 +150,7 @@ export default function ModelsPanel({ notify, onChanged }: { notify: Notify; onC
                           borderColor: isActive ? "var(--accent)" : undefined, background: isActive ? "var(--accent-soft)" : undefined,
                           cursor: "pointer", color: "var(--text)", width: "100%",
                         }}
-                        title={t("selectModel")}
+                        title={`${m.id} · ${t("selectModel")}`}
                       >
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div className="mono" style={{ fontSize: "0.82rem", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{m.id}</div>

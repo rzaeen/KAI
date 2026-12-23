@@ -132,7 +132,7 @@ KAI/
 ## الاختبارات
 
 ```bash
-# بايثون: 90 اختباراً (وحدة، تكامل مع FastAPI TestClient حقيقي، أمان)
+# بايثون: 130 اختباراً (وحدة، تكامل مع FastAPI TestClient حقيقي، أمان)
 pip install pytest pytest-asyncio
 python -m pytest
 
@@ -147,7 +147,7 @@ pip install playwright && python -m playwright install chromium
 python -m pytest tests/e2e -m e2e
 ```
 
-نتائج آخر تشغيل محلي مسجلة في [PROJECT_STATUS.md](PROJECT_STATUS.md).
+نتائج آخر تشغيل محلي مسجلة في [PROJECT_STATUS.md](PROJECT_STATUS.md) (بوابة v0.1.0 النهائية: 132 اختبار pytest ناجحاً منها اختبارا Ollama حيّان، و30 اختبار Vitest، و9 اختبارات Playwright E2E، وبناء مُثبّت Tauri NSIS).
 
 ## سطح المكتب (Tauri)
 

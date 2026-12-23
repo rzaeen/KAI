@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Create a clean source archive for a KAI release and run pre-release safety checks."""
+"""Build a clean source archive for a KAI release from its git tag and run safety checks.
+
+The archive is produced with `git archive <tag>` so it always matches the tested,
+tagged commit — never uncommitted working-tree changes.
+"""
 from __future__ import annotations
 
 import re
 import subprocess
 import sys
 import zipfile
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "0.1.0"
-EXCLUDED_PREFIXES = (
-    "research/hermes-agent/",
+TAG = f"v{VERSION}"
+FORBIDDEN_PREFIXES = (
+    "research/hermes-agent/", "research/oh-my-hermes/",
     ".devdata/", ".kaidata/", "releases/", "apps/web/dist/",
     "apps/desktop/src-tauri/target/", "apps/desktop/src-tauri/gen/",
 )
@@ -24,36 +30,41 @@ SECRET_PATTERNS = [
 
 
 def git(*args: str) -> str:
-    return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True)
+    return subprocess.check_output(["git", "-C", str(ROOT), *args], text=True, encoding="utf-8", errors="replace")
 
 
 def main() -> int:
+    ref = sys.argv[1] if len(sys.argv) > 1 else TAG
     try:
-        tracked = git("ls-files", "-z").split("\0")
+        files = [f for f in git("ls-tree", "-r", "--name-only", ref).splitlines() if f]
     except subprocess.CalledProcessError as e:
-        print("not a git repository or git failed:", e)
+        print(f"cannot read ref '{ref}': {e}")
         return 1
-    tracked = [t for t in tracked if t]
-    bad_tracked = [t for t in tracked if t.startswith(EXCLUDED_PREFIXES) or "/node_modules/" in t or t.startswith(".venv/")]
-    problems = []
-    if bad_tracked:
-        problems.append("files that must not be tracked:\n  " + "\n  ".join(bad_tracked[:20]))
+    if not files:
+        print(f"ref '{ref}' has no files")
+        return 1
+
+    problems: list[str] = []
+    bad = [f for f in files if f.startswith(FORBIDDEN_PREFIXES) or "/node_modules/" in f or f.startswith(".venv/") or "/target/" in f]
+    if bad:
+        problems.append("forbidden files tracked in the release ref:\n  " + "\n  ".join(bad[:20]))
 
     secret_hits = []
-    for t in tracked:
-        p = ROOT / t
-        if not p.is_file() or p.stat().st_size > 2_000_000:
+    for f in files:
+        if f.startswith("tests/") or f in ("SECURITY.md", "scripts/package_release.py"):
+            continue
+        if not f.lower().endswith((".py", ".ts", ".tsx", ".js", ".json", ".md", ".toml", ".yml", ".yaml", ".ps1", ".sh", ".rs", ".txt", ".example", ".css", ".html")):
             continue
         try:
-            text = p.read_text(encoding="utf-8", errors="ignore")
+            blob = subprocess.check_output(["git", "-C", str(ROOT), "show", f"{ref}:{f}"])
+            text = blob.decode("utf-8", errors="ignore")
         except Exception:
             continue
         for pat in SECRET_PATTERNS:
-            m = pat.search(text)
-            if m and "tests" not in t and "SECURITY.md" not in t:
-                secret_hits.append(f"{t}: {pat.pattern[:25]}…")
+            if pat.search(text):
+                secret_hits.append(f"{f}: matches {pat.pattern[:24]}…")
     if secret_hits:
-        problems.append("possible secrets in tracked files:\n  " + "\n  ".join(secret_hits[:20]))
+        problems.append("possible secrets in release files:\n  " + "\n  ".join(secret_hits[:20]))
 
     if problems:
         print("RELEASE BLOCKED:\n" + "\n".join(problems))
@@ -61,14 +72,30 @@ def main() -> int:
 
     out_dir = ROOT / "releases"
     out_dir.mkdir(exist_ok=True)
-    out = out_dir / f"KAI-v{VERSION}-source.zip"
-    prefix = f"KAI-{VERSION}/"
-    files = [t for t in tracked if not t.startswith(EXCLUDED_PREFIXES)]
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-        for t in files:
-            zf.write(ROOT / t, prefix + t)
-    print(f"Release archive written: {out} ({len(files)} files, {out.stat().st_size / 1e6:.2f} MB)")
-    print("Blocked patterns: none found in tracked files.")
+    out = out_dir / f"KAI-{TAG}-source.zip"
+    commit = git("rev-parse", "--short", f"{ref}^{{commit}}").strip()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_zip = Path(tmp) / "src.zip"
+        subprocess.check_call([
+            "git", "-C", str(ROOT), "archive", "--format=zip",
+            f"--prefix=KAI-{VERSION}/", f"--output={tmp_zip}", ref,
+        ])
+        # validate archive contents and copy into place
+        with zipfile.ZipFile(tmp_zip) as zf:
+            names = zf.namelist()
+            leaked = [n for n in names if any(p in n for p in ("hermes-agent/", "oh-my-hermes/", "node_modules/", ".devdata/", "/target/"))]
+            if leaked:
+                print("RELEASE BLOCKED: archive contains forbidden paths:\n  " + "\n  ".join(leaked[:20]))
+                return 1
+            bad_zip = zf.testzip()
+            if bad_zip:
+                print(f"RELEASE BLOCKED: corrupt zip entry {bad_zip}")
+                return 1
+            out.write_bytes(tmp_zip.read_bytes())
+    print(f"Release archive written: {out}")
+    print(f"  ref: {ref} (commit {commit})")
+    print(f"  files: {len(files)} | archive size: {out.stat().st_size / 1e6:.2f} MB")
+    print("  forbidden paths: none | secret patterns: none")
     return 0
 
 

@@ -4,7 +4,7 @@ All notable changes to KAI are documented here. The format follows [Keep a Chang
 
 ## [0.1.0] — 2026-12-23
 
-First public source release.
+First public source release (includes the final team hardening and UI review round).
 
 ### Added
 
@@ -21,6 +21,22 @@ First public source release.
 - **Desktop shell (`apps/desktop`)**: Tauri 2 wrapper loading the web UI, brand icons derived from the official KAI character, NSIS bundle configuration.
 - **Tests**: pytest unit/integration/security suites with a scripted provider and `httpx.MockTransport`, optional live Ollama tests, Vitest component/i18n tests, Playwright browser E2E.
 - **Docs & community**: bilingual README, architecture, Hermes research and license audit, contributing guide, code of conduct, security policy, governance, roadmap, issue/PR templates, CI workflow.
+
+### Security (hardening round)
+
+- WebSocket `/ws/chat` and `/ws/notifications` validate `Origin` (localhost / 127.0.0.1 / ::1 / tauri / configured CORS origins, close 4403); constant-time token comparison; connection-namespaced approval ids.
+- Extended hard deny-list of destructive shell commands; deleting or moving the workspace/allowed root is refused even after approval.
+- Tool-call arguments are deep-scrubbed before persistence (Authorization headers, keys, passwords); memory secret patterns cover `Bearer` and JWT-style tokens; LIKE fallback escapes wildcards.
+- Skill source trust policy (`local`, `builtin`, `github` only; HTTP 400 for other sources), frontmatter injection neutralised, user skills cannot shadow builtins.
+- `allowed_roots` setting now actually reaches file tools; subagents can no longer call `delegate_task`; subagent sessions are tagged `source=subagent` and hidden from history/search.
+- Uploads capped at 25 MB + 1 byte read limit with sanitized names; internal WebSocket errors no longer leak exception text.
+- Scheduler claims tasks atomically (at-most-once) and `run-now` returns 409 while a task is running.
+
+### Fixed (hardening round)
+
+- Context fitting never returns orphan tool messages; `max_seconds` is enforced during streaming and tool execution; transient provider errors retry within limits; cancellation interrupts pending approval waits; permission/argument errors always produce a `done` event.
+- Terminal/Python process trees are killed on timeout/cancel; POSIX children run with lower CPU priority; Ollama supports `extra.num_ctx`; OpenAI-compatible providers retry once without `stream_options` when rejected; provider key hint shows only the last 4 characters.
+- Frontend: AA contrast for muted text, light-mode primary button gradient, Arabic IME-safe Enter, Esc to stop, copy-code and reliable clipboard, per-chat drafts, pinned chats, local outbox queue with resume/send-now/remove, accessible modal focus handling, loading/empty/error states for every panel, instant EN/ع toggle in the top bar, shortcuts (Ctrl+N, Ctrl+,, Ctrl+B, Esc), reconnect banner.
 
 ### Known limitations
 

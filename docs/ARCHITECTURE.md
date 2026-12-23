@@ -176,7 +176,32 @@ API client: `src/api.ts` uses relative URLs in the browser (same origin as the g
 - All package code is testable without network: provider tests use `httpx.MockTransport`; gateway tests use `TestClient` + a scripted provider; live Ollama tests are opt-in via env.
 - Original implementation only: see `research/LICENSE_AND_DEPENDENCY_AUDIT.md`.
 
-## 14. Known limitations (v0.1.0)
+## 14. Final v0.1.0 hardening round (KAI-Core + KAI-UI)
+
+After the first release-gate pass, two workstreams hardened the backend and the interface. Full details: `docs/BACKEND_HARDENING.md`, `research/KAI_CORE_REVIEW.md`, `docs/UI_UX_SPEC.md`.
+
+**Backend (`packages/kai-*`):**
+
+- Context fitting now never returns an orphan `tool` message and respects `max_seconds` during streaming and tool execution (`RunBudget.remaining_seconds()` + `asyncio.timeout`).
+- Transient provider errors are classified in `kai_core/error_policy.py` and retried a bounded number of times; local/deterministic errors are not retried. Approval waits race with cancellation, so a cancelled run stops immediately.
+- Permission/argument failures always become failed `ToolResult`s (the loop still emits `done`). The hard deny-list was extended (`rm -rf /*`, `rm -fr /`, `rm -r -f /`, `sudo rm -rf "/"`, `--no-preserve-root`, `rm -rf ~`, PowerShell `Remove-Item -Recurse -Force C:\`, `rd /s /q C:\`, `reboot`, etc.), and deleting/moving the workspace root is rejected even after approval.
+- `allowed_roots` from settings is now passed through `AppContainer → AgentLoop → ToolContext` so file tools honour it.
+- WebSocket `/ws/chat` and `/ws/notifications` reject any `Origin` that is not localhost/127.0.0.1/::1/tauri or a configured CORS origin (close code 4403) to prevent cross-site WebSocket hijacking; clients without an `Origin` header (CLI/tests) still work. Token comparison is constant-time (`hmac.compare_digest`) and approval request ids are namespaced per connection.
+- Tool-call arguments stored in SQLite are deep-scrubbed (Authorization headers, keys, passwords) before persistence; `Bearer`/JWT-style secrets are covered by the memory secret patterns; LIKE fallback escapes `%` and `_`.
+- Subagents no longer receive `delegate_task` (`ToolRegistry.without`), and subagent sessions get `sessions.source = "subagent"` (auto-migrated for older DBs) and are hidden from session lists/search.
+- Skills: new `kai_skills/sources.py` trust policy accepts only `local`, `builtin` and `github` sources; `POST /api/skills` rejects `skills.sh`, ClawHub and any other source with HTTP 400. Frontmatter injection via `author`/`description` is neutralised, and user skills cannot shadow builtin names.
+- Scheduler claims due tasks atomically before running (`claim_task`), giving at-most-once execution; `POST /api/tasks/{id}/run-now` returns 409 when the task is already running.
+- Terminal/Python child processes run with lower CPU priority on POSIX (`nice -n 10`, except server-launch commands), kill the whole process tree on timeout/cancel (Windows `taskkill /F /T`, POSIX process groups), and scrub the environment.
+- Ollama accepts `extra.num_ctx` (sent as `options.num_ctx`); OpenAI-compatible providers retry once without `stream_options` when a server rejects it; transport errors are wrapped as `ProviderError`. Provider key hints show only the last 4 characters. Uploads are read with a hard 25 MB + 1 byte limit and sanitized names (`..` rejected).
+
+**Frontend (`apps/web`):**
+
+- Identity tokens synced from `assets/brand/design-tokens.css` (`src/tokens.css`), AA contrast fixes for muted text, light-mode primary gradient fix, `focus-visible`, reduced-motion, skeletons, scrollbar and collapsed/mobile sidebar.
+- Chat: typing/streaming indicator, jump-to-latest button, copy code blocks, clipboard failure handling, Arabic IME-safe Enter, Esc to stop, accessibility roles (`role=log`), per-conversation drafts and pins, local outbox queue that sends queued messages after the reply finishes and pauses on Stop/error with resume/send-now/remove, kept across list refreshes and removed only when a chat is deleted.
+- Panels: loading/empty/error + retry states, accessible modal (focus trap, Esc, restore focus, `aria-modal`), switch roles, numeric validation for limits, unsaved-changes indicator, translated permission badges and security bar.
+- Top bar: instant EN/ع language toggle persisted to settings, textual connection status, sidebar collapse, shortcuts (`Ctrl+N`, `Ctrl+,`, `Ctrl+B`, `Esc`), reconnect bar.
+
+## 15. Known limitations (v0.1.0)
 
 - Process-level sandboxing only; no Docker/remote execution backends yet.
 - Vector/semantic memory is deferred; FTS5 + OR fallback covers recall for now.
@@ -184,3 +209,5 @@ API client: `src/api.ts` uses relative URLs in the browser (same origin as the g
 - Scheduler runs only while the KAI gateway/CLI process is running.
 - Desktop shell requires the engine started separately; single-user local model, no accounts.
 - No messaging platform integrations (Telegram/Discord/...) yet; the gateway API is ready for them.
+- Review notes left open by KAI-Core (`research/KAI_CORE_REVIEW.md` §4): the browser tool uses one global page shared across sessions; `http_request` allows any http(s) host including private network addresses (gated only by the execute approval); the permission audit list grows without a cap in long-running servers; scheduled-task sessions are visible in chat history by design; Ollama `num_ctx` is manual via `extra.num_ctx`; `MemoryStore.stats()["sessions"]` counts hidden subagent sessions too; the scheduler is designed for a single gateway process.
+- Desktop UI uses bundled Cairo/Inter fonts rather than the IBM Plex Sans Arabic mentioned in the early design spec (to avoid a new network font dependency).

@@ -6,7 +6,6 @@ Emits plain dict events; consumers (CLI, WebSocket gateway) translate them.
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 import uuid
 from contextlib import suppress
@@ -14,20 +13,15 @@ from typing import Any, AsyncIterator
 
 from .budget import RunBudget
 from .context import ContextManager
-from .error_policy import (
-    RETRYABLE_PROVIDER_CODES,
-    classify_exception,
-    is_local_exception,
-    is_retryable_provider_error,
-)
-from .errors import KaiError, ProviderError
+from .error_policy import classify_exception
+from .errors import KaiError
 from .prompt import build_system_prompt, format_tool_result_for_model, messages_for_model
 from .permissions import PermissionEngine
 from .router import ModelRouter
 from .types import Message, ModelResponse, ResponseDone, TextDelta, ToolCall, ToolResult, Usage
 
 # Retries only happen before any token was streamed, so the user never sees duplicated text.
-# The retryable-code set lives in error_policy (imported above for compatibility).
+# The retryable-code set and local-error classification live in kai_core.error_policy.
 
 
 class AgentLoop:
@@ -111,10 +105,6 @@ class AgentLoop:
             names.append(skill.name)
             blocks.append(f"## Skill: {skill.name} (v{skill.version})\n{skill.instructions[:4000]}")
         return "\n\n".join(blocks), names
-
-    @staticmethod
-    def _is_retryable(exc: Exception) -> bool:
-        return is_retryable_provider_error(exc)
 
     async def _wait_before_retry(self, delay: float, cancel_event: asyncio.Event | None) -> bool:
         """Sleep up to `delay`; return False when cancelled during the wait."""

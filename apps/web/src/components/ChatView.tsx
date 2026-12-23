@@ -511,7 +511,7 @@ export default function ChatView(props: Props) {
             </button>
             <div style={{ flex: 1 }} />
             {running ? (
-              <button type="button" className="btn btn-danger" onClick={props.onStop}>
+              <button type="button" className="btn btn-danger" onClick={() => { heldEnterRef.current = null; props.onStop(); }}>
                 <Square size={14} aria-hidden="true" /> {t("stop")}
               </button>
             ) : (

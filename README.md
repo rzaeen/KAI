@@ -28,7 +28,7 @@ KAI runs a real agent loop on top of local models (Ollama) or cloud models (Open
 | Desktop UI: React + TypeScript + Vite + Tailwind, RTL/LTR, dark/light, chat, history, tasks, skills, memory, models, tools, settings, system health | ✅ |
 | Desktop shell: Tauri 2 wrapper (`apps/desktop`) | ✅ (see [Desktop](#desktop-tauri)) |
 | CLI: `kai serve`, `kai chat`, `kai doctor`, `kai models`, `kai version` | ✅ |
-| Tests: pytest (unit, integration, security), Vitest, Playwright E2E, GitHub Actions CI | ✅ |
+| Tests: pytest (130 tests), Vitest (30 tests), Playwright E2E (9 tests), GitHub Actions CI | ✅ |
 | Messaging bots, vector memory, voice, packaged installers for every OS | ⏳ later releases (see [ROADMAP.md](ROADMAP.md)) |
 
 ## Quick start
@@ -132,7 +132,7 @@ KAI/
 ## Tests
 
 ```bash
-# Python: 90 tests (unit, integration with a real FastAPI TestClient, security)
+# Python: 130 tests (unit, integration with a real FastAPI TestClient, security)
 pip install pytest pytest-asyncio
 python -m pytest
 
@@ -147,7 +147,7 @@ pip install playwright && python -m playwright install chromium
 python -m pytest tests/e2e -m e2e
 ```
 
-The exact results of the last local run are recorded in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+The exact results of the last local run are recorded in [PROJECT_STATUS.md](PROJECT_STATUS.md) (final v0.1.0 gate: 132 pytest passed including 2 live Ollama tests, 30 Vitest tests, 9 Playwright E2E tests, Tauri NSIS installer built).
 
 ## Desktop (Tauri)
 

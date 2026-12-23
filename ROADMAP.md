@@ -18,20 +18,26 @@ The roadmap lists planned work; everything marked ✅ shipped in **v0.1.0** and 
 - ✅ Tauri 2 desktop shell with NSIS bundle configuration
 - ✅ pytest, Vitest, Playwright E2E, GitHub Actions CI
 
-## v0.2.0 — Deeper autonomy, safer sandbox
+## v0.2.0 — Task-aware routing, reviewed memory, task graphs
 
+Planned after studying oh-my-hermes (`b73bc07b`, MIT) as a conceptual reference only; no code, prompts, names or assets are reused. See `research/OH_MY_HERMES_STUDY.md` for the original KAI design of each item.
+
+- ⏳ **Model routing by task class**: a `TaskRouter` in `kai-core` classifies a turn (`chat`, `research`, `code`, `tools-heavy`, `summarize`) using deterministic Arabic/English heuristics (optional cheap classifier), picks a per-class model chain from KAI settings, falls through only on availability errors, and emits a visible `route_changed` event. UI: Settings → Routing + "routed to" badge; CLI: `kai route preview`.
+- ⏳ **Memory review with written reasons and token limits**: every candidate memory is admitted, refused or deferred with a mandatory written reason and a scope (`global` / `project` / `session`); `build_recall_pack` ranks matches and cuts them to a configurable token budget (default 600); a Memory panel tab shows active / review queue / refused with reasons and a "why wasn't this recalled?" explainer; SQLite migration from v0.1.0.
+- ⏳ **Agents, DAG and Persistent goals**: validated `TaskGraph` (cycles, overlaps and unknown dependencies rejected), dependency-ordered parallel execution with declared outputs only, optional verification nodes; persistent goal runs in SQLite with rounds, budgets, recorded approach changes after repeated identical failures, pause/resume/stop.
+- ⏳ **Evidence before "done"**: per-run `EvidenceLedger`; run status is `answered` / `reported_done` / `verified` from actual tool and verification results; UI badge "تم معلن" vs "مُتحقق" with evidence list; warning when completion is claimed right after a failed tool result.
 - ⏳ Container/Docker execution backend for terminal and python tools
-- ⏳ Richer browser tool (screenshot, multi-tab, selectors) behind permissions
-- ⏳ Memory summarisation job + user-facing summary view
-- ⏳ Conversation export (Markdown/JSON) and import
-- ⏳ Provider model management (enable/disable models, default per provider)
-- ⏳ Keyboard shortcuts and command palette in the desktop UI
+- ⏳ Separate browser page per session; optional SSRF guard (private/loopback address policy) for `http_request`
+- ⏳ Conversation export (Markdown/JSON) and import; memory summary view
+- ⏳ Keyboard shortcuts help + command palette in the desktop UI
 
 ## v0.3.0 — Integrations
 
 - ⏳ Telegram and Discord gateways built on `kai-gateway`
-- ⏳ MCP client integration
+- ⏳ MCP client and MCP server for shared memory
 - ⏳ Webhook routines
+- ⏳ LSP-backed code tools (definitions, references, rename) as an optional tool pack
+- ⏳ Priced cost telemetry (unpriceable runs reported as unknown, never zero)
 - ⏳ Optional local vector search for memory (only if benchmarks justify it)
 
 ## v0.4.0 — Desktop & distribution

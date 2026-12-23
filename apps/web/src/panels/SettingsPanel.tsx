@@ -134,7 +134,7 @@ export default function SettingsPanel({ settings, system, workspace, dataDir, on
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "0.6rem" }}>
             <div className="stat-tile"><div className="label-t">{t("cpu")}</div><div className="value">{system?.cpu_count ?? "—"}</div></div>
             <div className="stat-tile"><div className="label-t">{t("memoryUsage")}</div><div className="value">{system?.ram ? `${system.ram.percent}%` : "—"}</div></div>
-            <div className="stat-tile"><div className="label-t">{t("disk")}</div><div className="value">{system?.disk ? `${system.disk.free_gb} GB` : "—"}</div></div>
+            <div className="stat-tile"><div className="label-t">{t("disk")}</div><div className="value">{system?.disk ? <span dir="ltr" style={{ display: "inline-block" }}>{system.disk.free_gb} GB</span> : "—"}</div></div>
             <div className="stat-tile"><div className="label-t">{t("toolsRegistered")}</div><div className="value">{system?.tools ?? "—"}</div></div>
             <div className="stat-tile"><div className="label-t">{t("skillsRegistered")}</div><div className="value">{system?.skills ?? "—"}</div></div>
             <div className="stat-tile"><div className="label-t">{t("sessionsCount")}</div><div className="value">{system?.memory_stats?.sessions ?? "—"}</div></div>

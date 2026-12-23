@@ -44,7 +44,9 @@ class Skill:
         return is_trusted_source(self.source)
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["source_trusted"] = self.source_trusted
+        return data
 
     def summary(self) -> dict[str, Any]:
         return {

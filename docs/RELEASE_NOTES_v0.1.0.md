@@ -11,6 +11,7 @@
 - **Approvals that matter**: reading is automatic; writing and command execution ask first with a card showing the exact tool and arguments; dangerous operations always ask and destructive shell commands are hard-denied.
 - **Arabic-first interface** with complete RTL layout, bundled Arabic fonts, runtime Arabic/English switching without reload, dark and light themes, and the official KAI character avatar with a geometric mark.
 - **Memory, skills, subagents, scheduler** all functional and covered by tests.
+- **Hardened after team review**: WebSocket origin checks, extended destructive-command deny-list, scrubbed tool-call arguments in storage, atomic task claims (at-most-once), trusted skill sources only, real `allowed_roots` enforcement, process-tree kill on timeout/cancel, and a redesigned chat experience with drafts, pinned chats, queued messages while the agent is busy, accessible modals and AA contrast fixes.
 
 ## Quick try
 
@@ -25,9 +26,9 @@ With Ollama running: `kai models active ollama:qwen2.5:3b`, then chat in the UI 
 
 ## Tested
 
-- 90 pytest tests (unit, integration, security) + 2 opt-in live Ollama tests
-- 15 Vitest frontend tests
-- Playwright browser E2E against a real gateway process
+- 132 pytest tests including 2 live Ollama tests (130 passed + 2 skipped without `KAI_TEST_OLLAMA=1`): unit, integration, security
+- 30 Vitest frontend tests (i18n, chat store/drafts/queue, components, API client)
+- 9 Playwright browser E2E tests against a real gateway process
 - Real Ollama manual verification: Arabic chat, file listing tool call, write with approval card, terminal echo with approval
 
 Exact results: see `PROJECT_STATUS.md`.

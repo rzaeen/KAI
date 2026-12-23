@@ -274,6 +274,10 @@
   --kai-code-border: #D5DEE9;
   --kai-code-header-bg: #E7ECF3;
   --kai-gradient-glow: radial-gradient(600px 320px at 50% 0%, rgba(14, 116, 144, 0.08), transparent 70%);
+
+  /* الفعل الأساسي في الوضع الفاتح: أزرق داكن مع نص أبيض (تباين 5.36:1) */
+  --kai-button-primary-bg: linear-gradient(135deg, #0E7490, #0C6A86);
+  --kai-button-primary-bg-hover: linear-gradient(135deg, #0C6A86, #0A5A73);
 }
 
 /* ==========================================================================
