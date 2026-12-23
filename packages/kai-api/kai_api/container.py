@@ -1,0 +1,313 @@
+"""Application container: wires all KAI components together."""
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from kai_agents import DelegateTaskTool, DelegationLimits, DelegationManager
+from kai_core import AgentLoop, ContextManager, ModelRouter, PermissionEngine
+from kai_core.types import Usage
+from kai_gateway.app import create_app  # noqa: F401  (re-exported convenience)
+from kai_memory import MemoryStore
+from kai_models import ProviderStore, build_provider, build_providers
+from kai_scheduler import Scheduler, SchedulerStore
+from kai_skills import SkillsRegistry
+from kai_skills.paths import builtin_skills_dir
+from kai_tools import create_default_registry
+from kai_tools.builtin.system_info import collect_system_info
+
+KAI_VERSION = "0.1.0"
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "language": "ar",
+    "theme": "dark",
+    "active_provider": "ollama",
+    "active_model": "",
+    "auto_approve": [],
+    "allowed_roots": [],
+    "max_steps": 12,
+    "max_seconds": 180,
+    "max_tool_calls": 24,
+    "max_tokens": 60000,
+    "temperature": 0.7,
+    "max_output_tokens": 2048,
+    "max_context_tokens": 24000,
+}
+
+EDITABLE_SETTINGS = {
+    "language", "theme", "auto_approve", "allowed_roots", "max_steps", "max_seconds",
+    "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
+}
+
+
+def resolve_data_dir(explicit: str | None = None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    env = os.environ.get("KAI_DATA_DIR")
+    if env:
+        return Path(env).expanduser().resolve()
+    if os.name == "nt" and os.environ.get("APPDATA"):
+        return Path(os.environ["APPDATA"]) / "KAI"
+    return Path.home() / ".kai"
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[3]
+
+
+class AppContainer:
+    def __init__(self, data_dir: str | Path | None = None, workspace: str | Path | None = None,
+                 *, start_scheduler: bool = True) -> None:
+        self.data_dir = resolve_data_dir(str(data_dir) if data_dir else None)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        default_ws = self.data_dir / "workspace"
+        self.workspace = Path(workspace).expanduser().resolve() if workspace else default_ws
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        (self.workspace / "uploads").mkdir(exist_ok=True)
+        self.settings: dict[str, Any] = dict(DEFAULT_SETTINGS)
+        self._load_settings()
+
+        self.memory = MemoryStore(self.data_dir / "kai.db")
+        self.provider_store = ProviderStore(self.data_dir / "providers.json")
+        self.router = ModelRouter()
+        self.router.active_provider = str(self.settings.get("active_provider") or "ollama")
+        self.router.active_model = str(self.settings.get("active_model") or "")
+        self.reload_providers()
+
+        self.tools = create_default_registry(str(self.workspace))
+        self._approval_cb_var: contextvars.ContextVar[Any] = contextvars.ContextVar("kai_approval_cb", default=None)
+        self.delegation = DelegationManager(self._run_subagent, DelegationLimits(max_parallel=3, max_tasks=6, timeout_seconds=120))
+        self.tools.register(DelegateTaskTool(self.delegation))
+        self.skills = SkillsRegistry([builtin_skills_dir(), self.data_dir / "skills"], known_tools=self.tools.names())
+
+        self.scheduler_store = SchedulerStore(self.data_dir / "scheduler.db")
+        self.scheduler = Scheduler(self.scheduler_store, self._scheduler_executor)
+        self.scheduler.on_run = self._on_scheduled_run
+        self.notify_queues: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._start_scheduler = start_scheduler
+        self._scheduler_started = False
+
+    # -- settings ------------------------------------------------------------
+    def _settings_path(self) -> Path:
+        return self.data_dir / "settings.json"
+
+    def _load_settings(self) -> None:
+        import json
+        p = self._settings_path()
+        if p.exists():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    for k, v in data.items():
+                        if k in DEFAULT_SETTINGS:
+                            self.settings[k] = v
+            except Exception:
+                pass
+
+    def save_settings(self) -> None:
+        import json
+        tmp = self._settings_path().with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, self._settings_path())
+
+    def update_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        for k, v in patch.items():
+            if k not in EDITABLE_SETTINGS:
+                continue
+            if k in ("max_steps", "max_tool_calls", "max_tokens", "max_output_tokens", "max_context_tokens"):
+                v = max(1, int(v))
+            elif k in ("max_seconds", "temperature"):
+                v = float(v)
+                if k == "temperature":
+                    v = max(0.0, min(2.0, v))
+                else:
+                    v = max(1.0, min(v, 86400.0))
+            elif k in ("auto_approve", "allowed_roots"):
+                v = [str(x) for x in (v or [])]
+                if k == "auto_approve":
+                    v = [x for x in v if x in ("write", "execute")]  # dangerous never auto-approved
+            elif k == "theme":
+                v = v if v in ("dark", "light") else "dark"
+            elif k == "language":
+                v = v if v in ("ar", "en") else "ar"
+            self.settings[k] = v
+        self.save_settings()
+        return dict(self.settings)
+
+    # -- providers -----------------------------------------------------------
+    def reload_providers(self) -> None:
+        providers = build_providers(self.provider_store)
+        for name in list(self.router.providers()):
+            if name not in providers:
+                self.router.unregister(name)
+        for name, prov in providers.items():
+            self.router.register(name, prov)
+        if self.router.active_provider not in providers and providers:
+            self.router.active_provider = "ollama" if "ollama" in providers else next(iter(providers))
+
+    def set_active_model(self, provider: str, model: str) -> None:
+        self.router.set_active(provider, model)
+        self.settings["active_provider"] = provider
+        self.settings["active_model"] = model
+        self.save_settings()
+
+    async def test_provider(self, provider_id: str) -> dict[str, Any]:
+        cfg = self.provider_store.get(provider_id)
+        if not cfg:
+            return {"ok": False, "message": f"provider '{provider_id}' not found", "latency_ms": None}
+        try:
+            prov = build_provider(cfg)
+        except Exception as e:
+            return {"ok": False, "message": str(e), "latency_ms": None}
+        return await prov.test_connection()
+
+    async def startup(self) -> None:
+        """Pick a default model from Ollama if none configured; start scheduler loop."""
+        if not self.settings.get("active_model"):
+            try:
+                ollama = self.router.providers().get("ollama")
+                if ollama is not None:
+                    models = await asyncio.wait_for(ollama.list_models(), timeout=3.0)
+                    if models:
+                        self.set_active_model("ollama", models[0].id)
+            except Exception:
+                pass
+        if self._start_scheduler and not self._scheduler_started:
+            self.scheduler.start()
+            self._scheduler_started = True
+
+    async def shutdown(self) -> None:
+        await self.scheduler.stop()
+        self.memory.close()
+        self.scheduler_store.close()
+
+    # -- agent runs ----------------------------------------------------------
+    def _permissions(self, approval_callback: Any = None) -> PermissionEngine:
+        return PermissionEngine(
+            workspace=str(self.workspace),
+            auto_approve=set(self.settings.get("auto_approve") or []),
+            approval_callback=approval_callback,
+        )
+
+    def make_loop(self, *, approval_callback: Any = None, max_steps: int | None = None,
+                  max_seconds: float | None = None, skills: SkillsRegistry | None = None) -> AgentLoop:
+        return AgentLoop(
+            router=self.router,
+            tools=self.tools,
+            memory=self.memory,
+            permissions=self._permissions(approval_callback),
+            context=ContextManager(max_context_tokens=int(self.settings.get("max_context_tokens", 24000))),
+            workspace=str(self.workspace),
+            allowed_roots=[str(r) for r in (self.settings.get("allowed_roots") or [])],
+            max_steps=int(max_steps or self.settings.get("max_steps", 12)),
+            max_seconds=float(max_seconds or self.settings.get("max_seconds", 180)),
+            max_tool_calls=int(self.settings.get("max_tool_calls", 24)),
+            max_tokens=int(self.settings.get("max_tokens", 60000)),
+            temperature=float(self.settings.get("temperature", 0.7)),
+            max_output_tokens=int(self.settings.get("max_output_tokens", 2048)),
+            skill_provider=skills or self.skills,
+        )
+
+    def _model_ref(self, model: str | None) -> str | None:
+        if model:
+            return model
+        if self.router.active_model:
+            return f"{self.router.active_provider}:{self.router.active_model}"
+        return None
+
+    async def run_chat(
+        self, session_id: str, text: str, *, approval_callback: Any = None, model: str | None = None,
+        agent_mode: bool = True, cancel_event: asyncio.Event | None = None,
+        skill_names: list[str] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        token = self._approval_cb_var.set(approval_callback)
+        try:
+            loop = self.make_loop(approval_callback=approval_callback)
+            async for ev in loop.run(
+                session_id, text, model_ref=self._model_ref(model), agent_mode=agent_mode,
+                cancel_event=cancel_event, skill_names=skill_names,
+            ):
+                yield ev
+        finally:
+            self._approval_cb_var.reset(token)
+
+    async def chat_once(self, session_id: str, text: str, *, model: str | None = None, agent_mode: bool = True,
+                        skill_names: list[str] | None = None) -> dict[str, Any]:
+        content, events = "", []
+        async for ev in self.run_chat(session_id, text, approval_callback=None, model=model,
+                                      agent_mode=agent_mode, skill_names=skill_names):
+            if ev["type"] == "token":
+                content += ev["text"]
+            elif ev["type"] == "done":
+                content = ev.get("content") or content
+            elif ev["type"] in ("tool_call", "tool_result", "error"):
+                events.append(ev)
+        return {"content": content, "events": events, "session_id": session_id}
+
+    async def _run_subagent(self, task: str, child_session_id: str) -> str:
+        parent_cb = self._approval_cb_var.get()
+        # Subagents share the parent's approval callback, cannot delegate further,
+        # and have tighter budgets.
+        sub_skills = None
+        loop = AgentLoop(
+            # Children must not delegate further: hand them a narrowed registry view
+            # (same tool objects, minus delegate_task) and keep depth at one level.
+            router=self.router, tools=self.tools.without({"delegate_task"}), memory=self.memory,
+            permissions=self._permissions(parent_cb),
+            context=ContextManager(max_context_tokens=int(self.settings.get("max_context_tokens", 24000))),
+            workspace=str(self.workspace),
+            allowed_roots=[str(r) for r in (self.settings.get("allowed_roots") or [])],
+            max_steps=6, max_seconds=60.0, max_tool_calls=8,
+            max_tokens=30000, temperature=0.4,
+            max_output_tokens=int(self.settings.get("max_output_tokens", 2048)),
+            skill_provider=sub_skills,
+        )
+        content = ""
+        async for ev in loop.run(child_session_id, task, model_ref=self._model_ref(None), agent_mode=True,
+                                 session_source="subagent"):
+            if ev["type"] == "done":
+                content = ev.get("content") or ""
+            elif ev["type"] == "error":
+                raise RuntimeError(ev.get("message") or "subagent failed")
+        return content.strip() or "(no answer)"
+
+    # -- scheduler -----------------------------------------------------------
+    async def _scheduler_executor(self, task: Any) -> str:
+        session_id = f"scheduled-{task.id}"
+        content, errors = "", []
+        async for ev in self.run_chat(session_id, task.prompt, approval_callback=None, agent_mode=True):
+            if ev["type"] == "done":
+                content = ev.get("content") or content
+            elif ev["type"] == "error":
+                errors.append(ev.get("message") or "error")
+        if not content and errors:
+            raise RuntimeError("; ".join(errors))
+        return content or "(no output)"
+
+    async def _on_scheduled_run(self, record: dict[str, Any]) -> None:
+        for q in list(self.notify_queues):
+            try:
+                q.put_nowait({"type": "scheduled_run", "run": record})
+            except Exception:
+                pass
+
+    # -- system --------------------------------------------------------------
+    def system_info(self) -> dict[str, Any]:
+        info = collect_system_info(str(self.workspace))
+        info.update({
+            "kai_version": KAI_VERSION,
+            "data_dir": str(self.data_dir),
+            "active_provider": self.router.active_provider,
+            "active_model": self.router.active_model,
+            "memory_stats": self.memory.stats(),
+            "tools": len(self.tools.names()),
+            "skills": len(self.skills.names()),
+            "scheduler_running": self.scheduler.running,
+        })
+        return info

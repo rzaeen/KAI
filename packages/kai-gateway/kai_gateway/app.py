@@ -1,0 +1,554 @@
+"""KAI Gateway: FastAPI REST + WebSocket surface for the engine."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hmac
+import json
+import os
+import re
+import time
+import uuid
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+KAI_VERSION = "0.1.0"
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+
+
+class NewSessionBody(BaseModel):
+    title: str | None = None
+
+
+class RenameBody(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+
+class ChatBody(BaseModel):
+    session_id: str | None = None
+    text: str = Field(min_length=1)
+    agent_mode: bool = True
+    model: str | None = None
+    skill_names: list[str] | None = None
+
+
+class ActiveModelBody(BaseModel):
+    provider: str
+    model: str
+
+
+class ProviderBody(BaseModel):
+    id: str
+    kind: str = "custom"
+    label: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    models: list[str] | None = None
+    enabled: bool | None = None
+    extra: dict[str, Any] | None = None
+
+
+class MemoryBody(BaseModel):
+    content: str = Field(min_length=1)
+    kind: str = "fact"
+    tags: str = ""
+
+
+class MemoryUpdateBody(BaseModel):
+    content: str | None = None
+    kind: str | None = None
+    tags: str | None = None
+
+
+class SkillBody(BaseModel):
+    name: str
+    description: str
+    instructions: str
+    version: str = "0.1.0"
+    tools: list[str] = Field(default_factory=list)
+    dependencies: list[str] = Field(default_factory=list)
+    source: str = "local"
+
+
+class TaskBody(BaseModel):
+    name: str = "Task"
+    prompt: str = Field(min_length=1)
+    schedule_type: str
+    schedule_expr: str
+    notify: bool = True
+
+
+class SettingsBody(BaseModel):
+    language: str | None = None
+    theme: str | None = None
+    auto_approve: list[str] | None = None
+    allowed_roots: list[str] | None = None
+    max_steps: int | None = None
+    max_seconds: float | None = None
+    max_tool_calls: int | None = None
+    max_tokens: int | None = None
+    temperature: float | None = None
+    max_output_tokens: int | None = None
+    max_context_tokens: int | None = None
+
+
+def _default_web_dist() -> Path:
+    env = os.environ.get("KAI_WEB_DIST")
+    if env:
+        return Path(env)
+    return Path(__file__).resolve().parents[3] / "apps" / "web" / "dist"
+
+
+def create_app(container: Any, *, token: str | None = None, web_dist: str | Path | None = None,
+               allowed_origins: list[str] | None = None) -> FastAPI:
+    token = token if token is not None else os.environ.get("KAI_TOKEN") or None
+    dist = Path(web_dist) if web_dist else _default_web_dist()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        await container.startup()
+        yield
+        await container.shutdown()
+
+    app = FastAPI(title="KAI Gateway", version=KAI_VERSION, lifespan=lifespan)
+    app.state.container = container
+    app.state.token = token
+
+    origins = allowed_origins or [
+        "http://localhost:5173", "http://127.0.0.1:5173",
+        "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost",
+    ]
+    app.add_middleware(
+        CORSMiddleware, allow_origins=origins, allow_credentials=True,
+        allow_methods=["*"], allow_headers=["*"],
+    )
+
+    def check_token(value: str | None) -> bool:
+        if not token:
+            return True
+        return bool(value) and hmac.compare_digest(str(value), str(token))
+
+    def origin_allowed(origin: str | None) -> bool:
+        """Allow same-machine browser origins, Tauri shells and configured origins.
+
+        Web pages from other origins must not open a local WebSocket: browsers do
+        not apply CORS to WebSockets, and approval prompts travel over this socket
+        (cross-site WebSocket hijacking). Non-browser clients send no Origin.
+        """
+        if not origin:
+            return True
+        o = origin.strip().lower().rstrip("/")
+        if o in {str(x).strip().lower().rstrip("/") for x in origins}:
+            return True
+        parsed = urlparse(o)
+        if parsed.scheme == "tauri":
+            return parsed.netloc == "localhost"
+        return parsed.scheme in ("http", "https") and parsed.hostname in (
+            "localhost", "127.0.0.1", "::1", "tauri.localhost",
+        )
+
+    def require_auth(request: Request) -> None:
+        if not token:
+            return
+        header = request.headers.get("authorization") or ""
+        val = header[7:].strip() if header.lower().startswith("bearer ") else request.query_params.get("token")
+        if not check_token(val):
+            raise HTTPException(status_code=401, detail="unauthorized")
+
+    auth = [Depends(require_auth)]
+
+    # ---------------- health / system ----------------
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "name": "KAI", "version": KAI_VERSION}
+
+    @app.get("/api/system", dependencies=auth)
+    def system() -> dict[str, Any]:
+        return container.system_info()
+
+    # ---------------- sessions ----------------
+    @app.get("/api/sessions", dependencies=auth)
+    def list_sessions() -> dict[str, Any]:
+        return {"sessions": container.memory.list_sessions()}
+
+    @app.post("/api/sessions", dependencies=auth)
+    def create_session(body: NewSessionBody) -> dict[str, Any]:
+        sid = uuid.uuid4().hex[:16]
+        container.memory.ensure_session(sid, body.title or "New chat")
+        return {"session": container.memory.get_session(sid)}
+
+    @app.get("/api/sessions/{session_id}", dependencies=auth)
+    def get_session(session_id: str) -> dict[str, Any]:
+        session = container.memory.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="session not found")
+        msgs = container.memory.get_messages(session_id)
+        return {"session": session, "messages": [m.to_dict() for m in msgs]}
+
+    @app.patch("/api/sessions/{session_id}", dependencies=auth)
+    def rename_session(session_id: str, body: RenameBody) -> dict[str, Any]:
+        if not container.memory.get_session(session_id):
+            raise HTTPException(status_code=404, detail="session not found")
+        container.memory.rename_session(session_id, body.title)
+        return {"session": container.memory.get_session(session_id)}
+
+    @app.delete("/api/sessions/{session_id}", dependencies=auth)
+    def delete_session(session_id: str) -> dict[str, Any]:
+        return {"deleted": container.memory.delete_session(session_id)}
+
+    @app.get("/api/search", dependencies=auth)
+    def search(q: str = Query(min_length=1), session_id: str | None = None, limit: int = 20) -> dict[str, Any]:
+        return {"results": container.memory.search_messages(q, limit=max(1, min(limit, 50)), session_id=session_id)}
+
+    # ---------------- chat (non-streaming) ----------------
+    @app.post("/api/chat", dependencies=auth)
+    async def chat(body: ChatBody) -> dict[str, Any]:
+        sid = body.session_id or uuid.uuid4().hex[:16]
+        result = await container.chat_once(sid, body.text, model=body.model, agent_mode=body.agent_mode, skill_names=body.skill_names)
+        return result
+
+    # ---------------- models & providers ----------------
+    @app.get("/api/models", dependencies=auth)
+    async def models() -> dict[str, Any]:
+        infos, errors = await container.router.list_models_with_errors()
+        return {
+            "models": [m.to_dict() for m in infos],
+            "errors": errors,
+            "active": {"provider": container.router.active_provider, "model": container.router.active_model},
+            "providers": container.provider_store.export_public(),
+        }
+
+    @app.post("/api/models/active", dependencies=auth)
+    def set_active(body: ActiveModelBody) -> dict[str, Any]:
+        if body.provider not in container.router.providers():
+            raise HTTPException(status_code=404, detail=f"provider '{body.provider}' is not available")
+        container.set_active_model(body.provider, body.model)
+        return {"active": {"provider": body.provider, "model": body.model}}
+
+    @app.post("/api/providers", dependencies=auth)
+    def upsert_provider(body: ProviderBody) -> dict[str, Any]:
+        try:
+            cfg = container.provider_store.upsert(body.model_dump(exclude_none=True))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        container.reload_providers()
+        return {"provider": cfg.public()}
+
+    @app.delete("/api/providers/{provider_id}", dependencies=auth)
+    def delete_provider(provider_id: str) -> dict[str, Any]:
+        if not container.provider_store.get(provider_id):
+            raise HTTPException(status_code=404, detail="provider not found")
+        if not container.provider_store.delete(provider_id):
+            raise HTTPException(status_code=400, detail="builtin providers cannot be deleted")
+        container.reload_providers()
+        return {"deleted": True}
+
+    @app.post("/api/providers/{provider_id}/test", dependencies=auth)
+    async def test_provider(provider_id: str) -> dict[str, Any]:
+        result = await container.test_provider(provider_id)
+        result["provider"] = provider_id
+        return result
+
+    # ---------------- memory ----------------
+    @app.get("/api/memories", dependencies=auth)
+    def list_memories(kind: str | None = None) -> dict[str, Any]:
+        return {"memories": container.memory.list_memories(kind)}
+
+    @app.get("/api/memories/search", dependencies=auth)
+    def search_memories(q: str = Query(min_length=1), limit: int = 10) -> dict[str, Any]:
+        return {"results": container.memory.search_memories(q, limit=max(1, min(limit, 50)))}
+
+    @app.post("/api/memories", dependencies=auth)
+    def add_memory(body: MemoryBody) -> dict[str, Any]:
+        try:
+            mid = container.memory.add_memory(body.content, body.kind, body.tags)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"memory": container.memory.get_memory(mid)}
+
+    @app.put("/api/memories/{memory_id}", dependencies=auth)
+    def update_memory(memory_id: int, body: MemoryUpdateBody) -> dict[str, Any]:
+        if not container.memory.get_memory(memory_id):
+            raise HTTPException(status_code=404, detail="memory not found")
+        try:
+            mem = container.memory.update_memory(memory_id, content=body.content, kind=body.kind, tags=body.tags)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"memory": mem}
+
+    @app.delete("/api/memories/{memory_id}", dependencies=auth)
+    def delete_memory(memory_id: int) -> dict[str, Any]:
+        return {"deleted": container.memory.delete_memory(memory_id)}
+
+    # ---------------- skills ----------------
+    @app.get("/api/skills", dependencies=auth)
+    def list_skills() -> dict[str, Any]:
+        return {"skills": container.skills.list(), "errors": container.skills.errors}
+
+    @app.get("/api/skills/{name}", dependencies=auth)
+    def get_skill(name: str) -> dict[str, Any]:
+        skill = container.skills.get(name)
+        if not skill:
+            raise HTTPException(status_code=404, detail="skill not found")
+        return {"skill": skill.to_dict()}
+
+    @app.post("/api/skills", dependencies=auth)
+    def create_skill(body: SkillBody) -> dict[str, Any]:
+        from kai_core.errors import SkillError
+        try:
+            skill = container.skills.create(body.name, body.description, body.instructions, version=body.version,
+                                             tools=body.tools, dependencies=body.dependencies, source=body.source)
+        except SkillError as e:
+            raise HTTPException(status_code=400, detail=e.message)
+        return {"skill": skill.to_dict()}
+
+    @app.delete("/api/skills/{name}", dependencies=auth)
+    def delete_skill(name: str) -> dict[str, Any]:
+        from kai_core.errors import SkillError
+        try:
+            deleted = container.skills.delete(name)
+        except SkillError as e:
+            raise HTTPException(status_code=400, detail=e.message)
+        return {"deleted": deleted}
+
+    # ---------------- tools ----------------
+    @app.get("/api/tools", dependencies=auth)
+    def list_tools() -> dict[str, Any]:
+        return {"tools": container.tools.describe()}
+
+    # ---------------- tasks ----------------
+    @app.get("/api/tasks", dependencies=auth)
+    def list_tasks() -> dict[str, Any]:
+        return {
+            "tasks": [t.to_dict() for t in container.scheduler_store.list_tasks()],
+            "runs": container.scheduler_store.list_runs(limit=30),
+        }
+
+    @app.post("/api/tasks", dependencies=auth)
+    def create_task(body: TaskBody) -> dict[str, Any]:
+        try:
+            task = container.scheduler_store.create_task(body.name, body.prompt, body.schedule_type, body.schedule_expr, notify=body.notify)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"task": task.to_dict()}
+
+    @app.post("/api/tasks/{task_id}/pause", dependencies=auth)
+    def pause_task(task_id: int) -> dict[str, Any]:
+        ok = container.scheduler_store.pause_task(task_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="active task not found")
+        return {"task": container.scheduler_store.get_task(task_id).to_dict()}
+
+    @app.post("/api/tasks/{task_id}/resume", dependencies=auth)
+    def resume_task(task_id: int) -> dict[str, Any]:
+        try:
+            task = container.scheduler_store.resume_task(task_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        if not task:
+            raise HTTPException(status_code=404, detail="task not found")
+        return {"task": task.to_dict()}
+
+    @app.post("/api/tasks/{task_id}/run-now", dependencies=auth)
+    async def run_task_now(task_id: int) -> dict[str, Any]:
+        try:
+            record = await container.scheduler.run_now(task_id)
+        except RuntimeError as e:  # already running: never double-execute
+            raise HTTPException(status_code=409, detail=str(e))
+        if record is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        return {"run": record}
+
+    @app.delete("/api/tasks/{task_id}", dependencies=auth)
+    def delete_task(task_id: int) -> dict[str, Any]:
+        return {"deleted": container.scheduler_store.delete_task(task_id)}
+
+    @app.get("/api/tasks/{task_id}/runs", dependencies=auth)
+    def task_runs(task_id: int) -> dict[str, Any]:
+        return {"runs": container.scheduler_store.list_runs(task_id)}
+
+    @app.get("/api/notifications", dependencies=auth)
+    def notifications() -> dict[str, Any]:
+        runs = container.scheduler_store.unseen_runs()
+        container.scheduler_store.mark_runs_seen([int(r["id"]) for r in runs])
+        return {"notifications": runs}
+
+    # ---------------- settings ----------------
+    @app.get("/api/settings", dependencies=auth)
+    def get_settings() -> dict[str, Any]:
+        return {"settings": dict(container.settings), "workspace": str(container.workspace), "data_dir": str(container.data_dir)}
+
+    @app.put("/api/settings", dependencies=auth)
+    def put_settings(body: SettingsBody) -> dict[str, Any]:
+        patch = {k: v for k, v in body.model_dump().items() if v is not None}
+        return {"settings": container.update_settings(patch)}
+
+    # ---------------- files ----------------
+    @app.post("/api/upload", dependencies=auth)
+    async def upload(file: UploadFile = File(...)) -> dict[str, Any]:
+        raw_name = Path(file.filename or "file").name.strip().rstrip(". ")
+        if not raw_name or raw_name in (".", ".."):
+            raw_name = "file"
+        safe = re.sub(r"[^\w.\- ()\u0600-\u06FF]", "_", raw_name).strip(" .") or "file"
+        uploads = container.workspace / "uploads"
+        uploads.mkdir(parents=True, exist_ok=True)
+        dest = uploads / safe
+        # Read at most limit+1 bytes so an oversized upload cannot exhaust memory.
+        data = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="file too large (max 25 MB)")
+        dest.write_bytes(data)
+        return {"name": safe, "path": str(dest), "relative_path": f"uploads/{safe}", "size": len(data)}
+
+    # ---------------- WebSockets ----------------
+    @app.websocket("/ws/chat")
+    async def ws_chat(ws: WebSocket) -> None:
+        if not origin_allowed(ws.headers.get("origin")):
+            await ws.close(code=4403)
+            return
+        if not check_token(ws.query_params.get("token")):
+            await ws.close(code=4401)
+            return
+        await ws.accept()
+        send_lock = asyncio.Lock()
+        pending: dict[str, asyncio.Future[bool]] = {}
+        state: dict[str, Any] = {"task": None, "cancel": None}
+
+        async def send(data: dict[str, Any]) -> None:
+            async with send_lock:
+                try:
+                    await ws.send_json(data)
+                except Exception:
+                    pass
+
+        async def approval_cb(req: Any) -> bool:
+            # Unique wire id: model tool_call ids are not globally unique (two children
+            # or two turns can reuse "c1"), so key pending approvals by a fresh suffix.
+            req_key = f"{req.id}:{uuid.uuid4().hex[:6]}"
+            fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+            pending[req_key] = fut
+            await send({"type": "approval_required", "id": req_key, "tool_call_id": req.id, "tool": req.tool,
+                        "summary": req.summary, "arguments": req.arguments, "level": req.level})
+            approved = False
+            cancel_ev = state.get("cancel")
+            try:
+                if cancel_ev is not None:
+                    cancel_wait = asyncio.ensure_future(cancel_ev.wait())
+                    try:
+                        done, _ = await asyncio.wait({fut, cancel_wait}, timeout=300,
+                                                     return_when=asyncio.FIRST_COMPLETED)
+                        if fut in done and not fut.cancelled():
+                            approved = bool(fut.result())
+                        else:
+                            approved = False
+                        if not fut.done():
+                            fut.cancel()
+                    finally:
+                        cancel_wait.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await cancel_wait
+                else:
+                    approved = bool(await asyncio.wait_for(fut, timeout=300))
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                approved = False
+            except Exception:
+                approved = False
+            finally:
+                pending.pop(req_key, None)
+            await send({"type": "approval_resolved", "id": req_key, "approved": bool(approved)})
+            return bool(approved)
+
+        async def run_turn(payload: dict[str, Any]) -> None:
+            sid = payload.get("session_id") or uuid.uuid4().hex[:16]
+            cancel = asyncio.Event()
+            state["cancel"] = cancel
+            try:
+                async for ev in container.run_chat(
+                    sid, str(payload.get("text") or ""), approval_callback=approval_cb,
+                    model=payload.get("model"), agent_mode=bool(payload.get("agent_mode", True)),
+                    cancel_event=cancel, skill_names=payload.get("skill_names") or None,
+                ):
+                    await send(ev)
+            except Exception as e:  # never leave the client hanging
+                # Do not echo exception text: provider/tool errors can embed URLs,
+                # response bodies or secrets. The type name is enough to correlate logs.
+                await send({"type": "error", "code": "internal_error",
+                            "message": f"internal error ({type(e).__name__})"})
+                await send({"type": "done", "content": "", "session_id": sid})
+            finally:
+                state["task"] = None
+                state["cancel"] = None
+
+        try:
+            while True:
+                try:
+                    msg = await ws.receive_json()
+                except Exception:
+                    break
+                mtype = msg.get("type")
+                if mtype == "user_message":
+                    if not str(msg.get("text") or "").strip():
+                        await send({"type": "error", "code": "empty_message", "message": "Message is empty"})
+                        continue
+                    if state["task"] is not None and not state["task"].done():
+                        await send({"type": "error", "code": "run_in_progress", "message": "A run is already in progress"})
+                        continue
+                    state["task"] = asyncio.create_task(run_turn(msg))
+                elif mtype == "approval_response":
+                    fut = pending.get(str(msg.get("id")))
+                    if fut is not None and not fut.done():
+                        fut.set_result(bool(msg.get("approved")))
+                elif mtype == "cancel":
+                    if state["cancel"] is not None:
+                        state["cancel"].set()
+                elif mtype == "ping":
+                    await send({"type": "pong"})
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if state["cancel"] is not None:
+                state["cancel"].set()
+            task = state["task"]
+            if task is not None and not task.done():
+                task.cancel()
+
+    @app.websocket("/ws/notifications")
+    async def ws_notifications(ws: WebSocket) -> None:
+        if not origin_allowed(ws.headers.get("origin")):
+            await ws.close(code=4403)
+            return
+        if not check_token(ws.query_params.get("token")):
+            await ws.close(code=4401)
+            return
+        await ws.accept()
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        container.notify_queues.add(q)
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(q.get(), timeout=20.0)
+                    await ws.send_json(item)
+                except asyncio.TimeoutError:
+                    await ws.send_json({"type": "ping"})
+        except (WebSocketDisconnect, Exception):
+            pass
+        finally:
+            container.notify_queues.discard(q)
+
+    @app.exception_handler(Exception)
+    async def unhandled(request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(status_code=500, content={"detail": f"internal error: {type(exc).__name__}"})
+
+    # ---------------- static web app ----------------
+    if dist.is_dir() and (dist / "index.html").exists():
+        app.mount("/", StaticFiles(directory=str(dist), html=True), name="web")
+
+    return app

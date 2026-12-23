@@ -1,0 +1,136 @@
+"""Async scheduler loop: claims due tasks and runs them at-most-once."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any, Awaitable, Callable
+
+from .store import SchedulerStore, TaskRow, compute_next
+
+Executor = Callable[[TaskRow], Awaitable[str]]
+
+logger = logging.getLogger(__name__)
+
+
+class Scheduler:
+    def __init__(self, store: SchedulerStore, executor: Executor, *, tick_interval: float = 1.0) -> None:
+        self.store = store
+        self.executor = executor
+        self.tick_interval = tick_interval
+        self._task: asyncio.Task[None] | None = None
+        self._running_ids: set[int] = set()
+        self.on_run: Callable[[dict[str, Any]], Awaitable[None] | None] | None = None
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    def start(self) -> None:
+        if not self.running:
+            # Resolve anything a dead process left 'running' before ticking again.
+            try:
+                recovered = self.store.recover_interrupted()
+                if recovered:
+                    logger.warning("scheduler recovered %d interrupted task(s); not re-run", recovered)
+            except Exception:
+                logger.exception("scheduler recovery failed")
+            self._task = asyncio.create_task(self._loop(), name="kai-scheduler")
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("scheduler tick failed; will retry next tick")
+            await asyncio.sleep(self.tick_interval)
+
+    async def tick(self, now: float | None = None) -> int:
+        """Claim and run all due tasks once. Returns the number of tasks executed."""
+        now = now or time.time()
+        count = 0
+        for task in self.store.due_tasks(now):
+            if task.id in self._running_ids:
+                continue
+            # At-most-once: the claim clears next_run_at and flips status to 'running'
+            # BEFORE any side effect. A crash mid-run never re-fires the task.
+            if not self.store.claim_task(task.id):
+                continue
+            self._running_ids.add(task.id)
+            try:
+                await self._execute_claimed(task, now, prior_status="active")
+                count += 1
+            finally:
+                self._running_ids.discard(task.id)
+        return count
+
+    async def run_task(self, task: TaskRow, now: float | None = None) -> dict[str, Any]:
+        """Run one task now (manual run-now). Refuses a task that is already running."""
+        if task.id in self._running_ids:
+            raise RuntimeError("task is already running")
+        prior_status = task.status
+        if not self.store.claim_task(task.id, allow_states=("active", "paused", "failed", "completed", "cancelled")):
+            raise RuntimeError("task is already running")
+        self._running_ids.add(task.id)
+        try:
+            return await self._execute_claimed(task, now or time.time(), prior_status=prior_status)
+        finally:
+            self._running_ids.discard(task.id)
+
+    async def run_now(self, task_id: int) -> dict[str, Any] | None:
+        """Manual trigger by id; None when the task does not exist."""
+        task = self.store.get_task(task_id)
+        if task is None:
+            return None
+        return await self.run_task(task)
+
+    async def _execute_claimed(self, task: TaskRow, now: float | None, *, prior_status: str) -> dict[str, Any]:
+        started = time.time()
+        status, output, error = "success", "", ""
+        try:
+            output = await self.executor(task)
+        except asyncio.CancelledError:
+            status, error = "cancelled", "task cancelled"
+            finished = time.time()
+            self._finalize(task, prior_status=prior_status, finished=finished, status=status)
+            self.store.add_run(task.id, started, finished, status, output, error)
+            raise
+        except Exception as e:
+            status, error = "failed", f"{type(e).__name__}: {e}"
+        finished = time.time()
+        self._finalize(task, prior_status=prior_status, finished=finished, status=status)
+        run_id = self.store.add_run(task.id, started, finished, status, output, error)
+        record = {"id": run_id, "task_id": task.id, "task_name": task.name, "status": status,
+                  "output": output, "error": error, "started_at": started, "finished_at": finished}
+        if self.on_run is not None:
+            try:
+                res = self.on_run(record)
+                if asyncio.iscoroutine(res):
+                    await res
+            except Exception:
+                logger.exception("scheduler on_run callback failed")
+        return record
+
+    def _finalize(self, task: TaskRow, *, prior_status: str, finished: float, status: str) -> None:
+        if task.schedule_type == "once":
+            new_state = "completed" if status == "success" else "failed"
+            next_run = None
+        elif prior_status == "paused":
+            # A manual run of a paused task must not silently resume it.
+            new_state = "paused"
+            next_run = compute_next(task.schedule_type, task.schedule_expr, after=finished)
+        else:
+            new_state = "active"
+            next_run = compute_next(task.schedule_type, task.schedule_expr, after=finished)
+        self.store.mark_finished(task.id, next_run_at=next_run, status=new_state, run_at=finished)

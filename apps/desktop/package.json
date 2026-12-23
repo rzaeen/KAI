@@ -1,0 +1,15 @@
+{
+  "name": "kai-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "KAI Desktop shell (Tauri 2) loading the KAI web UI",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "build:debug": "tauri build --debug --no-bundle"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0"
+  }
+}

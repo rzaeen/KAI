@@ -1,0 +1,29 @@
+KAI
+Copyright 2026 KAI Contributors
+
+This product includes software developed by the KAI Contributors and is
+licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Brand assets
+------------
+Files under assets/brand/ and apps/web/public/brand/ are derived from the
+official KAI character reference image (IMG_2720.png) supplied by the project
+owner. They are not taken from any third-party project.
+
+Research
+--------
+The project studied the architecture of Hermes Agent
+(https://github.com/NousResearch/hermes-agent, MIT License,
+Copyright (c) 2025 Nous Research) and oh-my-hermes
+(https://github.com/rlaope/oh-my-hermes, MIT License) for ideas only.
+No source code, documentation text, UI or assets from these projects are
+included in KAI. The research clone under research/hermes-agent/ is not part
+of the distribution or release archives.
+
+Third-party dependencies (installed separately, not vendored)
+--------------------------------------------------------------
+FastAPI, Uvicorn, Pydantic, HTTPX, PyYAML, croniter, python-multipart,
+pytest, pytest-asyncio, React, Vite, TypeScript, Tailwind CSS, Vitest,
+Testing Library, @fontsource Cairo & Inter, lucide-react, react-markdown,
+remark-gfm, rehype-highlight, highlight.js, Tauri and its Rust crates.
+See their respective licenses. None are copied into this repository.

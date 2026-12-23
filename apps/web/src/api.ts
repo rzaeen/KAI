@@ -1,0 +1,88 @@
+import type {
+  MemoryItem, ModelsResponse, RunInfo, SessionInfo, Settings, SkillFull, SkillSummary,
+  StoredMessage, SystemInfo, TaskInfo, ToolInfo,
+} from "./types";
+
+const isTauri = typeof location !== "undefined" && (location.protocol === "tauri:" || location.hostname === "tauri.localhost");
+export const API_BASE: string = (import.meta.env.VITE_KAI_API as string | undefined) || (isTauri ? "http://127.0.0.1:8765" : "");
+
+export function getToken(): string {
+  try { return localStorage.getItem("kai_token") || ""; } catch { return ""; }
+}
+
+export function setToken(token: string): void {
+  try { localStorage.setItem("kai_token", token); } catch { /* ignore */ }
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = { ...(options.headers as Record<string, string> | undefined) };
+  if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
+  const token = getToken();
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const data = await resp.json();
+      if (data?.detail) detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+    } catch { /* ignore */ }
+    throw new ApiError(detail, resp.status);
+  }
+  return resp.json() as Promise<T>;
+}
+
+export function wsUrl(path: string): string {
+  const base = API_BASE || `${location.protocol}//${location.host}`;
+  const url = new URL(base);
+  const proto = url.protocol === "https:" ? "wss:" : "ws:";
+  const token = getToken();
+  return `${proto}//${url.host}${path}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+}
+
+export const api = {
+  health: () => request<{ status: string; version: string }>("/api/health"),
+  system: () => request<SystemInfo>("/api/system"),
+  sessions: () => request<{ sessions: SessionInfo[] }>("/api/sessions"),
+  createSession: (title?: string) => request<{ session: SessionInfo }>("/api/sessions", { method: "POST", body: JSON.stringify({ title }) }),
+  getSession: (id: string) => request<{ session: SessionInfo; messages: StoredMessage[] }>(`/api/sessions/${encodeURIComponent(id)}`),
+  renameSession: (id: string, title: string) => request<{ session: SessionInfo }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ title }) }),
+  deleteSession: (id: string) => request<{ deleted: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  search: (q: string, sessionId?: string) => request<{ results: { id: number; session_id: string; role: string; content: string; session_title?: string; created_at: number }[] }>(`/api/search?q=${encodeURIComponent(q)}${sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : ""}`),
+  models: () => request<ModelsResponse>("/api/models"),
+  setActiveModel: (provider: string, model: string) => request<{ active: { provider: string; model: string } }>("/api/models/active", { method: "POST", body: JSON.stringify({ provider, model }) }),
+  saveProvider: (payload: { id: string; kind?: string; label?: string; base_url?: string; api_key?: string; models?: string[]; enabled?: boolean }) => request<{ provider: unknown }>("/api/providers", { method: "POST", body: JSON.stringify(payload) }),
+  deleteProvider: (id: string) => request<{ deleted: boolean }>(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  testProvider: (id: string) => request<{ ok: boolean; message: string; latency_ms: number | null; provider: string }>(`/api/providers/${encodeURIComponent(id)}/test`, { method: "POST" }),
+  memories: (kind?: string) => request<{ memories: MemoryItem[] }>(`/api/memories${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
+  searchMemories: (q: string) => request<{ results: MemoryItem[] }>(`/api/memories/search?q=${encodeURIComponent(q)}`),
+  addMemory: (content: string, kind: string, tags: string) => request<{ memory: MemoryItem }>("/api/memories", { method: "POST", body: JSON.stringify({ content, kind, tags }) }),
+  updateMemory: (id: number, patch: { content?: string; kind?: string; tags?: string }) => request<{ memory: MemoryItem }>(`/api/memories/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
+  deleteMemory: (id: number) => request<{ deleted: boolean }>(`/api/memories/${id}`, { method: "DELETE" }),
+  skills: () => request<{ skills: SkillSummary[]; errors: Record<string, string[]> }>("/api/skills"),
+  skill: (name: string) => request<{ skill: SkillFull }>(`/api/skills/${encodeURIComponent(name)}`),
+  createSkill: (payload: { name: string; description: string; instructions: string; version?: string; tools?: string[]; dependencies?: string[] }) => request<{ skill: SkillFull }>("/api/skills", { method: "POST", body: JSON.stringify(payload) }),
+  deleteSkill: (name: string) => request<{ deleted: boolean }>(`/api/skills/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  tools: () => request<{ tools: ToolInfo[] }>("/api/tools"),
+  tasks: () => request<{ tasks: TaskInfo[]; runs: RunInfo[] }>("/api/tasks"),
+  createTask: (payload: { name: string; prompt: string; schedule_type: string; schedule_expr: string; notify?: boolean }) => request<{ task: TaskInfo }>("/api/tasks", { method: "POST", body: JSON.stringify(payload) }),
+  pauseTask: (id: number) => request<{ task: TaskInfo }>(`/api/tasks/${id}/pause`, { method: "POST" }),
+  resumeTask: (id: number) => request<{ task: TaskInfo }>(`/api/tasks/${id}/resume`, { method: "POST" }),
+  runTaskNow: (id: number) => request<{ run: RunInfo }>(`/api/tasks/${id}/run-now`, { method: "POST" }),
+  deleteTask: (id: number) => request<{ deleted: boolean }>(`/api/tasks/${id}`, { method: "DELETE" }),
+  taskRuns: (id: number) => request<{ runs: RunInfo[] }>(`/api/tasks/${id}/runs`),
+  settings: () => request<{ settings: Settings; workspace: string; data_dir: string }>("/api/settings"),
+  updateSettings: (patch: Partial<Settings>) => request<{ settings: Settings }>("/api/settings", { method: "PUT", body: JSON.stringify(patch) }),
+  upload: (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return request<{ name: string; path: string; relative_path: string; size: number }>("/api/upload", { method: "POST", body: fd });
+  },
+};

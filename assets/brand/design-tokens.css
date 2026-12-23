@@ -1,0 +1,363 @@
+/* ==========================================================================
+   KAI Design Tokens — الهوية الداكنة: أسود / أزرق كهربائي / فضي
+   المصدر الوحيد للحقيقة للقيم البصرية. تُستخدم عبر CSS Variables فقط،
+   ولا تُكتب قيم لونية أو مقاسات يدوياً داخل المكونات.
+   الاستيراد: @import "../../assets/brand/design-tokens.css";
+   (أو نسخة apps/desktop/src/styles/tokens.css عند إنشاء هيكل التطبيق)
+   ========================================================================== */
+
+:root {
+  /* ---------- الوضع الافتراضي: داكن ---------- */
+  color-scheme: dark;
+
+  /* اللوحة الأساسية */
+  --kai-black-950: #05070B;
+  --kai-black-900: #0B0F17;
+  --kai-black-850: #0D131D;
+  --kai-black-800: #111827;
+  --kai-black-750: #16202E;
+  --kai-black-700: #1B2940;
+
+  --kai-cyan-400: #22D3EE;
+  --kai-cyan-500: #06B6D4;
+  --kai-cyan-600: #0891B2;
+  --kai-cyan-300: #67E8F9;
+
+  --kai-blue-400: #60A5FA;
+  --kai-blue-500: #3B82F6;
+  --kai-blue-600: #2563EB;
+
+  --kai-silver-300: #C7D2DF;
+  --kai-silver-400: #A8B6C9;
+  --kai-silver-500: #7C8CA3;
+  --kai-silver-600: #5B6B80;
+
+  /* الأسطح */
+  --kai-color-bg: #05070B;            /* خلفية النافذة */
+  --kai-color-surface: #0B0F17;       /* البطاقات والشريط الجانبي */
+  --kai-color-surface-raised: #111827;/* القوائم المنبثقة والحوارات */
+  --kai-color-surface-hover: #16202E;
+  --kai-color-surface-active: #1B2940;
+  --kai-color-input: #0D131D;
+  --kai-color-overlay: rgba(2, 4, 8, 0.72);
+  --kai-color-glass: rgba(11, 15, 23, 0.82);
+
+  /* النصوص */
+  --kai-color-text: #E8EEF7;          /* 17.28:1 على الخلفية */
+  --kai-color-text-secondary: #A8B6C9;/* 9.79:1 */
+  --kai-color-text-muted: #7C8CA3;    /* 5.89:1 */
+  --kai-color-text-disabled: #5B6B80; /* 3.71:1 — معطّل فقط، مستثنى من AA */
+  --kai-color-text-on-accent: #041016;/* 10.65:1 على cyan-400 */
+  --kai-color-text-inverse: #05070B;
+
+  /* الأكسنت */
+  --kai-color-accent: #22D3EE;        /* نص/أيقونة/حدود 11.16:1 */
+  --kai-color-accent-hover: #67E8F9;
+  --kai-color-accent-pressed: #06B6D4;
+  --kai-color-accent-soft: rgba(34, 211, 238, 0.12);
+  --kai-color-accent-soft-hover: rgba(34, 211, 238, 0.20);
+  --kai-color-accent-ring: rgba(34, 211, 238, 0.40);
+  --kai-color-accent-solid-start: #22D3EE;
+  --kai-color-accent-solid-end: #3B82F6;
+  --kai-color-accent-text: #22D3EE;   /* لروابط ونصوص الأكسنت */
+
+  /* الحالات الدلالية (نص على الخلفية الداكنة) */
+  --kai-color-success: #34D399;
+  --kai-color-success-soft: rgba(52, 211, 153, 0.12);
+  --kai-color-warning: #FBBF24;
+  --kai-color-warning-soft: rgba(251, 191, 36, 0.12);
+  --kai-color-danger: #F87171;
+  --kai-color-danger-hover: #FCA5A5;
+  --kai-color-danger-soft: rgba(248, 113, 113, 0.12);
+  --kai-color-danger-solid: #DC2626;
+  --kai-color-info: #60A5FA;
+  --kai-color-info-soft: rgba(96, 165, 250, 0.12);
+
+  /* الحدود */
+  --kai-color-border-subtle: #1A2535;
+  --kai-color-border: #243247;
+  --kai-color-border-strong: #33465F;
+  --kai-color-border-accent: rgba(34, 211, 238, 0.45);
+  --kai-color-border-focus: #22D3EE;
+  --kai-color-border-error: #F87171;
+  --kai-color-border-success: #34D399;
+
+  /* الخطوط */
+  --kai-font-ui: "IBM Plex Sans Arabic", "Noto Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+  --kai-font-latin: "Inter", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --kai-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+  --kai-font-emoji: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+
+  --kai-text-xs: 12px;   /* شارات، مساعدات */
+  --kai-text-sm: 13px;   /* تسميات، ثانوي */
+  --kai-text-md: 14px;   /* نص الواجهة الأساسي */
+  --kai-text-lg: 16px;   /* نص المحادثة المقروء */
+  --kai-text-xl: 20px;   /* عناوين البطاقات */
+  --kai-text-2xl: 24px;  /* عناوين الصفحات */
+  --kai-text-3xl: 32px;  /* شاشات الترحيب */
+  --kai-text-4xl: 40px;  /* سطر ترحيب كبير فقط */
+
+  --kai-leading-tight: 1.3;
+  --kai-leading-snug: 1.45;
+  --kai-leading-normal: 1.6;
+  --kai-leading-relaxed: 1.75; /* العربية في الفقرات */
+
+  --kai-weight-regular: 400;
+  --kai-weight-medium: 500;
+  --kai-weight-semibold: 600;
+  --kai-weight-bold: 700;
+
+  --kai-tracking-tight: -0.01em; /* للاتينية فقط، ممنوع على العربية */
+  --kai-tracking-none: 0;
+
+  --kai-font-size-ui: var(--kai-text-md);
+  --kai-font-size-chat: 15px;
+
+  /* المسافات — شبكة 4px */
+  --kai-space-0: 0px;
+  --kai-space-1: 2px;
+  --kai-space-2: 4px;
+  --kai-space-3: 6px;
+  --kai-space-4: 8px;
+  --kai-space-5: 12px;
+  --kai-space-6: 16px;
+  --kai-space-7: 20px;
+  --kai-space-8: 24px;
+  --kai-space-9: 32px;
+  --kai-space-10: 40px;
+  --kai-space-11: 48px;
+  --kai-space-12: 64px;
+
+  /* الحدود والزوايا */
+  --kai-border-width: 1px;
+  --kai-border-width-strong: 2px;
+  --kai-radius-xs: 4px;
+  --kai-radius-sm: 6px;
+  --kai-radius-md: 10px;
+  --kai-radius-lg: 14px;
+  --kai-radius-composer: 16px;
+  --kai-radius-xl: 20px;
+  --kai-radius-pill: 999px;
+  --kai-radius-circle: 50%;
+
+  /* الظلال — خفيفة لأن العمق يأتي من تباين الأسطح والحدود */
+  --kai-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --kai-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.40);
+  --kai-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --kai-shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.55);
+  --kai-shadow-accent: 0 0 0 1px rgba(34, 211, 238, 0.35), 0 8px 32px rgba(34, 211, 238, 0.16);
+  --kai-shadow-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --kai-focus-ring: 0 0 0 2px var(--kai-color-bg), 0 0 0 4px var(--kai-color-border-focus);
+
+  /* أبعاد التخطيط */
+  --kai-sidebar-width: 264px;
+  --kai-sidebar-width-collapsed: 64px;
+  --kai-topbar-height: 56px;
+  --kai-chat-max-width: 820px;
+  --kai-chat-wide-max-width: 960px;
+  --kai-composer-min-height: 52px;
+  --kai-composer-max-height: 200px;
+  --kai-control-height-sm: 32px;
+  --kai-control-height-md: 36px;
+  --kai-control-height-lg: 44px;
+  --kai-statusbar-height: 28px;
+  --kai-border-thick: 1px;
+
+  /* الحركة */
+  --kai-duration-instant: 90ms;
+  --kai-duration-fast: 150ms;
+  --kai-duration-base: 220ms;
+  --kai-duration-slow: 320ms;
+  --kai-duration-pulse: 1400ms;
+  --kai-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --kai-ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --kai-ease-emphasized: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* الطبقات */
+  --kai-z-base: 0;
+  --kai-z-sticky: 10;
+  --kai-z-sidebar: 20;
+  --kai-z-dropdown: 30;
+  --kai-z-overlay: 40;
+  --kai-z-modal: 50;
+  --kai-z-toast: 60;
+  --kai-z-tooltip: 70;
+
+  /* مكونات مركبة */
+  --kai-button-radius: var(--kai-radius-md);
+  --kai-button-primary-bg: linear-gradient(135deg, var(--kai-color-accent-solid-start), var(--kai-blue-500));
+  --kai-button-primary-bg-hover: linear-gradient(135deg, var(--kai-color-accent-hover), var(--kai-blue-400));
+  --kai-button-primary-fg: var(--kai-color-text-on-accent);
+  --kai-focus-outline-width: 2px;
+  --kai-focus-outline-offset: 2px;
+  --kai-scrollbar-size: 10px;
+  --kai-scrollbar-thumb: #243247;
+  --kai-scrollbar-thumb-hover: #33465F;
+  --kai-selection-bg: rgba(34, 211, 238, 0.28);
+  --kai-selection-fg: #F4F8FF;
+
+  /* الكود */
+  --kai-code-bg: #080C13;
+  --kai-code-border: #1A2535;
+  --kai-code-header-bg: #111827;
+
+  /* التدرجات والزخارف الهندسية */
+  --kai-gradient-brand: linear-gradient(135deg, #22D3EE 0%, #3B82F6 100%);
+  --kai-gradient-silver: linear-gradient(180deg, #E8EEF7 0%, #A8B6C9 100%);
+  --kai-gradient-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0));
+  --kai-gradient-glow: radial-gradient(600px 320px at 50% 0%, rgba(34, 211, 238, 0.10), transparent 70%);
+}
+
+/* ==========================================================================
+   الوضع الفاتح — محجوز لمرحلة لاحقة (لا يُعرض في v0.1).
+   القيم مدققة لتباين AA عند تفعيل data-theme="light".
+   ========================================================================== */
+[data-theme="light"] {
+  color-scheme: light;
+
+  --kai-color-bg: #F6F8FB;
+  --kai-color-surface: #FFFFFF;
+  --kai-color-surface-raised: #FFFFFF;
+  --kai-color-surface-hover: #EEF2F7;
+  --kai-color-surface-active: #E2E9F2;
+  --kai-color-input: #FFFFFF;
+  --kai-color-overlay: rgba(11, 18, 32, 0.45);
+  --kai-color-glass: rgba(255, 255, 255, 0.85);
+
+  --kai-color-text: #0B1220;
+  --kai-color-text-secondary: #3D4B5E;
+  --kai-color-text-muted: #5B6B80;
+  --kai-color-text-disabled: #94A3B8;
+  --kai-color-text-on-accent: #041016;
+
+  --kai-color-accent: #0E7490;
+  --kai-color-accent-hover: #0C6A86;
+  --kai-color-accent-pressed: #0891B2;
+  --kai-color-accent-soft: rgba(14, 116, 144, 0.10);
+  --kai-color-accent-soft-hover: rgba(14, 116, 144, 0.16);
+  --kai-color-accent-ring: rgba(14, 116, 144, 0.35);
+  --kai-color-accent-text: #0C6A86;
+
+  --kai-color-success: #067647;
+  --kai-color-success-soft: rgba(6, 118, 71, 0.10);
+  --kai-color-warning: #92400E;
+  --kai-color-warning-soft: rgba(146, 64, 14, 0.10);
+  --kai-color-danger: #B42318;
+  --kai-color-danger-hover: #912018;
+  --kai-color-danger-soft: rgba(180, 35, 24, 0.08);
+  --kai-color-danger-solid: #DC2626;
+  --kai-color-info: #1D4ED8;
+  --kai-color-info-soft: rgba(29, 78, 216, 0.08);
+
+  --kai-color-border-subtle: #E7ECF3;
+  --kai-color-border: #D5DEE9;
+  --kai-color-border-strong: #B9C6D6;
+  --kai-color-border-accent: rgba(14, 116, 144, 0.45);
+  --kai-color-border-focus: #0E7490;
+  --kai-color-border-error: #B42318;
+  --kai-color-border-success: #067647;
+
+  --kai-shadow-xs: 0 1px 2px rgba(11, 18, 32, 0.06);
+  --kai-shadow-sm: 0 2px 6px rgba(11, 18, 32, 0.08);
+  --kai-shadow-md: 0 8px 24px rgba(11, 18, 32, 0.12);
+  --kai-shadow-lg: 0 16px 48px rgba(11, 18, 32, 0.18);
+  --kai-shadow-accent: 0 0 0 1px rgba(14, 116, 144, 0.25), 0 8px 32px rgba(14, 116, 144, 0.12);
+  --kai-shadow-inset-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --kai-focus-ring: 0 0 0 2px var(--kai-color-bg), 0 0 0 4px var(--kai-color-border-focus);
+
+  --kai-scrollbar-thumb: #CBD5E1;
+  --kai-scrollbar-thumb-hover: #94A3B8;
+  --kai-selection-bg: rgba(14, 116, 144, 0.20);
+  --kai-selection-fg: #0B1220;
+
+  --kai-code-bg: #F1F5F9;
+  --kai-code-border: #D5DEE9;
+  --kai-code-header-bg: #E7ECF3;
+  --kai-gradient-glow: radial-gradient(600px 320px at 50% 0%, rgba(14, 116, 144, 0.08), transparent 70%);
+}
+
+/* ==========================================================================
+   الأساسيات المشتركة — لا تعيد ضبط المكتبة، فقط ما يلزم الهوية
+   ========================================================================== */
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--kai-color-bg);
+  color: var(--kai-color-text);
+  font-family: var(--kai-font-ui);
+  font-size: var(--kai-font-size-ui);
+  line-height: var(--kai-leading-normal);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:where(html[lang="en"]) body {
+  font-family: var(--kai-font-latin);
+}
+
+:where(code, pre, kbd, samp) {
+  font-family: var(--kai-font-mono);
+}
+
+::selection {
+  background: var(--kai-selection-bg);
+  color: var(--kai-selection-fg);
+}
+
+:focus-visible {
+  outline: var(--kai-focus-outline-width) solid var(--kai-color-border-focus);
+  outline-offset: var(--kai-focus-outline-offset);
+  border-radius: var(--kai-radius-xs);
+}
+
+/* شريط تمرير رفيع ومتناسق */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--kai-scrollbar-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: var(--kai-scrollbar-size);
+  height: var(--kai-scrollbar-size);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--kai-scrollbar-thumb);
+  border-radius: var(--kai-radius-pill);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--kai-scrollbar-thumb-hover);
+  background-clip: content-box;
+}
+
+/* احترام تقليل الحركة */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --kai-duration-instant: 0ms;
+    --kai-duration-fast: 0ms;
+    --kai-duration-base: 0ms;
+    --kai-duration-slow: 0ms;
+    --kai-duration-pulse: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}

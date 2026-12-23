@@ -1,0 +1,15 @@
+{
+  "language": "ar",
+  "theme": "dark",
+  "active_provider": "ollama",
+  "active_model": "qwen2.5:3b",
+  "auto_approve": [],
+  "allowed_roots": [],
+  "max_steps": 12,
+  "max_seconds": 180,
+  "max_tool_calls": 24,
+  "max_tokens": 60000,
+  "temperature": 0.7,
+  "max_output_tokens": 2048,
+  "max_context_tokens": 24000
+}

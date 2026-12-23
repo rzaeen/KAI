@@ -1,0 +1,435 @@
+"""KAI Agent Loop.
+
+One user turn -> bounded ReAct loop (model -> tools -> model ...) -> final answer.
+Emits plain dict events; consumers (CLI, WebSocket gateway) translate them.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+import uuid
+from contextlib import suppress
+from typing import Any, AsyncIterator
+
+from .budget import RunBudget
+from .context import ContextManager
+from .error_policy import (
+    RETRYABLE_PROVIDER_CODES,
+    classify_exception,
+    is_local_exception,
+    is_retryable_provider_error,
+)
+from .errors import KaiError, ProviderError
+from .prompt import build_system_prompt, format_tool_result_for_model, messages_for_model
+from .permissions import PermissionEngine
+from .router import ModelRouter
+from .types import Message, ModelResponse, ResponseDone, TextDelta, ToolCall, ToolResult, Usage
+
+# Retries only happen before any token was streamed, so the user never sees duplicated text.
+# The retryable-code set lives in error_policy (imported above for compatibility).
+
+
+class AgentLoop:
+    def __init__(
+        self,
+        *,
+        router: ModelRouter,
+        tools: Any,
+        memory: Any | None = None,
+        permissions: PermissionEngine | None = None,
+        context: ContextManager | None = None,
+        workspace: str = ".",
+        allowed_roots: list[str] | None = None,
+        max_steps: int = 12,
+        max_seconds: float = 180.0,
+        max_tool_calls: int = 24,
+        max_tokens: int = 60000,
+        temperature: float = 0.7,
+        max_output_tokens: int = 2048,
+        skill_provider: Any | None = None,
+        memory_top_k: int = 5,
+        max_provider_retries: int = 2,
+        retry_backoff: float = 0.25,
+    ) -> None:
+        self.router = router
+        self.tools = tools
+        self.memory = memory
+        self.permissions = permissions or PermissionEngine(workspace=workspace)
+        self.context = context or ContextManager()
+        self.workspace = workspace
+        self.allowed_roots = list(allowed_roots or [])
+        self.max_steps = max_steps
+        self.max_seconds = max_seconds
+        self.max_tool_calls = max_tool_calls
+        self.max_tokens = max_tokens
+        self.temperature = temperature
+        self.max_output_tokens = max_output_tokens
+        self.skill_provider = skill_provider
+        self.memory_top_k = memory_top_k
+        self.max_provider_retries = max(0, int(max_provider_retries))
+        self.retry_backoff = max(0.0, float(retry_backoff))
+
+    # -- helpers -----------------------------------------------------------
+    def _ensure_session(self, session_id: str, user_text: str, source: str = "chat") -> None:
+        if not self.memory:
+            return
+        fn = getattr(self.memory, "ensure_session", None)
+        if callable(fn):
+            try:
+                fn(session_id, source=source)
+            except TypeError:  # alternate memory backends without a source column
+                fn(session_id)
+        # auto-title new sessions from the first user message
+        if hasattr(self.memory, "get_messages") and hasattr(self.memory, "set_title_if_empty"):
+            if not self.memory.get_messages(session_id):
+                title = user_text.strip().replace("\n", " ")[:60] or "New chat"
+                self.memory.set_title_if_empty(session_id, title)
+
+    def _relevant_memories(self, query: str) -> str:
+        if not self.memory or not hasattr(self.memory, "search_memories"):
+            return ""
+        try:
+            found = self.memory.search_memories(query, limit=self.memory_top_k)
+        except Exception:
+            return ""
+        lines = [f"- {m['content']}" for m in found if m.get("content")]
+        return "\n".join(lines)[:4000]
+
+    def _skills_block(self, skill_names: list[str] | None) -> tuple[str, list[str]]:
+        if not self.skill_provider or not skill_names:
+            return "", []
+        names: list[str] = []
+        blocks: list[str] = []
+        for n in skill_names:
+            try:
+                skill = self.skill_provider.get(n)
+            except Exception:
+                skill = None
+            if skill is None:
+                continue
+            names.append(skill.name)
+            blocks.append(f"## Skill: {skill.name} (v{skill.version})\n{skill.instructions[:4000]}")
+        return "\n\n".join(blocks), names
+
+    @staticmethod
+    def _is_retryable(exc: Exception) -> bool:
+        return is_retryable_provider_error(exc)
+
+    async def _wait_before_retry(self, delay: float, cancel_event: asyncio.Event | None) -> bool:
+        """Sleep up to `delay`; return False when cancelled during the wait."""
+        if delay <= 0:
+            return not (cancel_event is not None and cancel_event.is_set())
+        if cancel_event is None:
+            await asyncio.sleep(delay)
+            return True
+        if cancel_event.is_set():
+            return False
+        with suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(cancel_event.wait(), timeout=delay)
+        return not cancel_event.is_set()
+
+    # -- main loop ---------------------------------------------------------
+    async def run(
+        self,
+        session_id: str,
+        user_text: str,
+        *,
+        model_ref: str | None = None,
+        agent_mode: bool = True,
+        cancel_event: asyncio.Event | None = None,
+        skill_names: list[str] | None = None,
+        extra_system: str = "",
+        budget: RunBudget | None = None,
+        session_source: str = "chat",
+    ) -> AsyncIterator[dict[str, Any]]:
+        loop = asyncio.get_running_loop()
+        budget = budget or RunBudget(
+            max_steps=self.max_steps,
+            max_seconds=self.max_seconds,
+            max_tool_calls=self.max_tool_calls,
+            max_tokens=self.max_tokens,
+        )
+        budget.start(time.monotonic())
+        usage = Usage()
+        run_id = uuid.uuid4().hex[:12]
+        yield {"type": "start", "session_id": session_id, "run_id": run_id}
+
+        def cancelled() -> bool:
+            return bool(cancel_event and cancel_event.is_set())
+
+        try:
+            provider_name, model = self.router.resolve(model_ref)
+            provider = self.router.provider(provider_name)
+        except KaiError as e:
+            yield {"type": "error", "code": e.code, "message": e.message}
+            yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict()}
+            return
+
+        self._ensure_session(session_id, user_text, source=session_source)
+        user_msg = Message(role="user", content=user_text)
+        if self.memory:
+            self.memory.add_message(session_id, user_msg)
+
+        history: list[Message] = []
+        if self.memory:
+            history = list(self.memory.get_messages(session_id))
+        elif user_msg not in history:
+            history = [user_msg]
+
+        skills_text, active_skills = self._skills_block(skill_names)
+        memory_block = self._relevant_memories(user_text)
+        if active_skills:
+            # Whitelist of tools declared by skills, if any (skills may only narrow).
+            allowed: list[str] | None = []
+            for n in active_skills:
+                sk = self.skill_provider.get(n)
+                if sk and sk.tools:
+                    for t in sk.tools:
+                        if t not in allowed:
+                            allowed.append(t)
+            if not allowed:
+                allowed = None
+        else:
+            allowed = None
+
+        tool_specs = self.tools.specs(allowed=allowed) if agent_mode and self.tools else []
+        names = [s["function"]["name"] for s in tool_specs]
+        system = build_system_prompt(
+            workspace=self.workspace,
+            tools=names,
+            skills_block=skills_text,
+            extra=extra_system,
+            memory_block=memory_block,
+        )
+
+        final_content = ""
+        messages: list[Message] = []
+        while True:
+            if cancelled():
+                yield {"type": "cancelled", "session_id": session_id}
+                break
+            ok, reason = budget.can_step(time.monotonic())
+            if not ok:
+                yield {"type": "error", "code": "budget_exceeded", "message": reason}
+                break
+
+            messages = self.context.fit(history, system=system)
+            budget.steps += 1
+            yield {"type": "status", "status": "thinking", "step": budget.steps}
+
+            # ---- model call: wall-clock bound + bounded retry on transient errors ----
+            response: ModelResponse | None = None
+            attempts = 0
+            aborted = False
+            cancelled_emitted = False
+            while True:
+                remaining = budget.remaining_seconds(time.monotonic())
+                if remaining <= 0:
+                    yield {"type": "error", "code": "budget_exceeded", "message": "time limit reached"}
+                    aborted = True
+                    break
+                response = ModelResponse()
+                produced = False
+                try:
+                    async with asyncio.timeout(remaining):
+                        async for ev in provider.stream(
+                            messages_for_model(system, messages),
+                            model=model,
+                            tools=tool_specs or None,
+                            system=system,
+                            temperature=self.temperature,
+                            max_tokens=self.max_output_tokens,
+                            cancel_event=cancel_event,
+                        ):
+                            if cancelled():
+                                break
+                            if isinstance(ev, TextDelta):
+                                if ev.text:
+                                    produced = True
+                                    response.content += ev.text
+                                    yield {"type": "token", "text": ev.text}
+                            elif isinstance(ev, ResponseDone):
+                                response = ev.message
+                    break
+                except asyncio.CancelledError:
+                    yield {"type": "cancelled", "session_id": session_id}
+                    cancelled_emitted = True
+                    response = None
+                    aborted = True
+                    break
+                except TimeoutError:
+                    yield {"type": "error", "code": "budget_exceeded", "message": "time limit reached"}
+                    response = None
+                    aborted = True
+                    break
+                except Exception as e:  # network / provider failure or a local processing bug
+                    kind = classify_exception(e)
+                    if kind == "local":
+                        # Deterministic bug in local message/context/prompt code: never retry
+                        # the API call, surface it as a local error instead of a provider one.
+                        yield {"type": "error", "code": "local_error",
+                               "message": f"local processing error ({type(e).__name__})"}
+                        aborted = True
+                        break
+                    if (
+                        kind == "provider_retryable"
+                        and not produced
+                        and attempts < self.max_provider_retries
+                        and not cancelled()
+                        and budget.remaining_seconds(time.monotonic()) > 0
+                    ):
+                        attempts += 1
+                        delay = min(self.retry_backoff * (2 ** (attempts - 1)), 2.0)
+                        if not await self._wait_before_retry(delay, cancel_event):
+                            break
+                        continue
+                    msg = getattr(e, "message", None) or str(e)
+                    code = getattr(e, "code", "provider_error")
+                    yield {"type": "error", "code": code, "message": msg}
+                    aborted = True
+                    break
+
+            if aborted:
+                if cancelled() and not cancelled_emitted:
+                    yield {"type": "cancelled", "session_id": session_id}
+                break
+            if cancelled():
+                yield {"type": "cancelled", "session_id": session_id}
+                break
+            if response is None:
+                break
+
+            usage.add(response.usage)
+            budget.tokens = usage.total_tokens
+            yield {"type": "usage", "usage": usage.to_dict()}
+
+            if not response.tool_calls or not agent_mode:
+                final_content = response.content
+                break
+
+            assistant_msg = Message(role="assistant", content=response.content, tool_calls=response.tool_calls)
+            history.append(assistant_msg)
+            if self.memory:
+                self.memory.add_message(session_id, assistant_msg)
+
+            stop_run = False
+            for tc in response.tool_calls:
+                if cancelled():
+                    break
+                ok, reason = budget.can_tool_call()
+                if not ok:
+                    yield {"type": "error", "code": "budget_exceeded", "message": reason}
+                    stop_run = True
+                    break
+                budget.tool_calls += 1
+                yield {"type": "tool_call", "id": tc.id, "name": tc.name, "arguments": tc.arguments}
+                result = await self._execute_tool(
+                    tc, session_id=session_id, allowed=allowed, cancel_event=cancel_event, budget=budget,
+                )
+                yield {
+                    "type": "tool_result",
+                    "id": tc.id,
+                    "name": tc.name,
+                    "ok": result.ok,
+                    "output": result.output,
+                    "error": result.error,
+                    "metadata": result.metadata,
+                }
+                tool_msg = Message(
+                    role="tool",
+                    tool_call_id=tc.id,
+                    name=tc.name,
+                    content=format_tool_result_for_model(
+                        result.output if result.ok else f"ERROR: {result.error}"
+                    ),
+                )
+                history.append(tool_msg)
+                if self.memory:
+                    self.memory.add_message(session_id, tool_msg)
+                if cancelled():
+                    break
+            if cancelled():
+                yield {"type": "cancelled", "session_id": session_id}
+                break
+            if stop_run:
+                break
+
+        # Persist the final assistant answer once (never an empty message from an aborted run).
+        if final_content and not cancelled():
+            final_msg = Message(role="assistant", content=final_content)
+            if self.memory:
+                self.memory.add_message(session_id, final_msg)
+        yield {
+            "type": "done",
+            "content": final_content,
+            "session_id": session_id,
+            "usage": usage.to_dict(),
+            "steps": budget.steps,
+            "run_id": run_id,
+        }
+
+    async def _execute_tool(
+        self,
+        tc: ToolCall,
+        *,
+        session_id: str,
+        allowed: list[str] | None,
+        cancel_event: asyncio.Event | None,
+        budget: RunBudget | None = None,
+    ) -> ToolResult:
+        try:
+            tool = self.tools.get(tc.name) if self.tools else None
+        except Exception:
+            tool = None
+        if tool is None:
+            return ToolResult(ok=False, error=f"unknown tool '{tc.name}'")
+        if allowed is not None and tc.name not in allowed:
+            return ToolResult(ok=False, error=f"tool '{tc.name}' is not allowed by the active skill")
+        args = tc.arguments if isinstance(tc.arguments, dict) else {}
+        if not isinstance(tc.arguments, dict):
+            return ToolResult(ok=False, error="tool arguments must be a JSON object")
+        try:
+            decision = await self.permissions.check(
+                tool, args, session_id=session_id, call_id=tc.id, cancel_event=cancel_event,
+            )
+        except Exception as e:  # permission backend failure must deny, never crash the run
+            return ToolResult(ok=False, error=f"permission check failed: {type(e).__name__}: {e}",
+                              metadata={"denied": True})
+        if not decision.allowed:
+            return ToolResult(ok=False, error=decision.reason or "permission denied",
+                              metadata={"denied": True, "level": decision.level})
+        if cancel_event is not None and cancel_event.is_set():
+            return ToolResult(ok=False, error="cancelled", metadata={"cancelled": True})
+        started = time.monotonic()
+        try:
+            timeout = float(getattr(tool, "timeout", 30.0) or 30.0)
+            if budget is not None:
+                remaining = budget.remaining_seconds(time.monotonic())
+                if remaining <= 0:
+                    return ToolResult(ok=False, error="time limit reached", metadata={"budget_exceeded": True})
+                timeout = min(timeout, remaining)
+            coro = tool.execute(args, self._tool_context(session_id, tc.id, cancel_event))
+            result = await asyncio.wait_for(coro, timeout=timeout + 1.0)
+            if not isinstance(result, ToolResult):
+                result = ToolResult(ok=True, output=str(result))
+        except asyncio.TimeoutError:
+            result = ToolResult(ok=False, error=f"tool timed out after {timeout:.0f}s")
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            result = ToolResult(ok=False, error=f"{type(e).__name__}: {e}")
+        result.metadata = {**(result.metadata or {}), "duration_ms": int((time.monotonic() - started) * 1000)}
+        return result
+
+    def _tool_context(self, session_id: str, call_id: str, cancel_event: asyncio.Event | None) -> Any:
+        from .tools import ToolContext
+
+        return ToolContext(
+            workspace=self.workspace,
+            session_id=session_id,
+            call_id=call_id,
+            cancel_event=cancel_event,
+            memory=self.memory,
+            allowed_roots=list(self.allowed_roots),
+        )

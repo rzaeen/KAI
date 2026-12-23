@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.env
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+htmlcov/
+.coverage
+
+# Node
+node_modules/
+apps/web/dist/
+apps/web/node_modules/
+apps/desktop/node_modules/
+*.tsbuildinfo
+
+# Rust / Tauri (source only in git; generated artefacts are built locally)
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# KAI local data / research clone (study only, excluded from release archives)
+.devdata/
+.kaidata/
+research/hermes-agent/
+*.db
+*.db-wal
+*.db-shm
+.kai-tmp/
+releases/*.zip
+releases/*.exe
+releases/*.msi
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

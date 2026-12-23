@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kai-core"
+version = "0.1.0"
+description = "KAI core: agent runtime, loop, permissions, router"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["kai_core*"]

@@ -1,0 +1,24 @@
+{
+  "updated_at": "2026-12-23T18:15:00Z",
+  "policy": "مرجعان للقراءة والتحليل فقط. يُمنع نسخ أي كود أو أصول أو وثائق محمية منهما. أي ميزة تُنفذ في KAI بكود مستقل مكتوب من الصفر مع اختبارات، مع الالتزام بالتراخيص.",
+  "repos": {
+    "NousResearch/hermes-agent": {
+      "url": "https://github.com/NousResearch/hermes-agent.git",
+      "default_branch": "main",
+      "license": "MIT (Copyright (c) 2025 Nous Research)",
+      "last_seen_sha": "73cd2bec53f27fb90721a7c89b68da7094ecff6f",
+      "last_seen_at": "2026-12-23T18:07:31Z",
+      "analyzed_by_kai_core_sha": "89c52017127ff595ac685f9b314f1cc0a97b338d",
+      "local_research_clone": "E:\\KAI\\research\\hermes-agent"
+    },
+    "rlaope/oh-my-hermes": {
+      "url": "https://github.com/rlaope/oh-my-hermes.git",
+      "default_branch": "main",
+      "license": "MIT",
+      "last_seen_sha": "b73bc07bdb4e62f025471477a0cdcb38642089c1",
+      "last_seen_at": "2026-12-23T10:21:11Z",
+      "local_research_clone": null,
+      "notes": "طبقة تشغيل وإضافات فوق Hermes: توجيه النماذج حسب فئة المهمة، ذاكرة طويلة بمراجعة وسبب مكتوب، Agents/DAG/Persistent، LSP tools، تحقق قبل إعلان الإنجاز. مرجع مفاهيمي فقط."
+    }
+  }
+}
