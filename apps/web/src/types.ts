@@ -432,6 +432,47 @@ export interface ToolInfo {
   parameters: Record<string, unknown>;
 }
 
+export interface McpServer {
+  id: string;
+  name: string;
+  command: string;
+  args: string[];
+  enabled: boolean;
+  connected: boolean;
+  tools_count?: number;
+  tools?: string[];
+  env_keys?: string[];
+  last_error?: string | null;
+  timeout?: number;
+}
+
+export interface McpServerPayload {
+  name?: string;
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  enabled?: boolean;
+  timeout?: number;
+}
+
+export interface McpServersResponse {
+  servers: McpServer[];
+}
+
+export interface McpServerResponse {
+  server: McpServer;
+}
+
+export interface McpDeleteResponse {
+  deleted: boolean;
+}
+
+export interface McpTestResult {
+  ok: boolean;
+  tools?: string[];
+  error?: string | null;
+}
+
 export type PlanStatus = "queued" | "running" | "completed" | "verified" | "reported_done" | "failed" | "stopped";
 export type PlanNodeStatus = "pending" | "running" | "done" | "failed" | "skipped";
 

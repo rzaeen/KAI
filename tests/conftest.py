@@ -66,8 +66,13 @@ def container(tmp_path, tmp_workspace):
     c.settings["active_model"] = "fake-1"
     yield c
     try:
+        import asyncio as _asyncio
+        if getattr(c, "mcp", None) is not None:
+            try:
+                _asyncio.run(c.mcp.close())
+            except Exception:
+                pass
         if getattr(c, "plan_runner", None) is not None:
-            import asyncio as _asyncio
             try:
                 _asyncio.run(c.plan_runner.stop_all())
             except Exception:

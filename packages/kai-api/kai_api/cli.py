@@ -660,6 +660,118 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+    from kai_tools.mcp import McpError
+
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    action = getattr(args, "mcp_action", None) or "list"
+    want_json = bool(getattr(args, "mcp_json", False))
+    rc = 0
+
+    async def run() -> int:
+        nonlocal rc
+        try:
+            if action == "list":
+                servers = await container.mcp.start_all()
+                if want_json:
+                    print(json.dumps({"servers": servers}, ensure_ascii=False, indent=2))
+                else:
+                    print(f"MCP servers ({len(servers)}):")
+                    for srv in servers:
+                        state = "connected" if srv.get("connected") else "disconnected"
+                        flag = "enabled" if srv.get("enabled") else "disabled"
+                        print(f"  {srv['id']}\t{srv.get('name', srv['id'])}\t{flag}\t{state}\ttools: {srv.get('tools_count', 0)}")
+                        if srv.get("last_error"):
+                            print(f"      error: {srv['last_error']}")
+            elif action == "add":
+                env: dict[str, str] = {}
+                for item in getattr(args, "mcp_env", None) or []:
+                    if "=" not in str(item):
+                        print("mcp add: --env must be KEY=VALUE", file=sys.stderr)
+                        return 1
+                    key, value = str(item).split("=", 1)
+                    if not key:
+                        print("mcp add: --env key is empty", file=sys.stderr)
+                        return 1
+                    env[key] = value
+                fields: dict[str, Any] = {"command": args.command}
+                if getattr(args, "name", None) is not None:
+                    fields["name"] = args.name
+                if getattr(args, "mcp_args", None) is not None:
+                    fields["args"] = list(args.mcp_args)
+                if getattr(args, "mcp_env", None) is not None:
+                    fields["env"] = env
+                if getattr(args, "mcp_timeout", None) is not None:
+                    fields["timeout"] = args.mcp_timeout
+                server = await container.mcp.save_server(args.id, fields)
+                if want_json:
+                    print(json.dumps({"server": server}, ensure_ascii=False, indent=2))
+                else:
+                    print(f"Saved MCP server '{server['id']}' ({'connected' if server.get('connected') else 'disconnected'})")
+                    if server.get("last_error"):
+                        print(f"Error: {server['last_error']}", file=sys.stderr)
+            elif action == "remove":
+                deleted = await container.mcp.delete_server(args.id)
+                if want_json:
+                    print(json.dumps({"deleted": bool(deleted)}, ensure_ascii=False))
+                elif deleted:
+                    print(f"Removed MCP server '{args.id}'")
+                else:
+                    print(f"mcp: MCP server '{args.id}' not found", file=sys.stderr)
+                    rc = 1
+            elif action == "test":
+                result = await container.mcp.test_server(args.id)
+                if want_json:
+                    print(json.dumps(result, ensure_ascii=False, indent=2))
+                else:
+                    print(f"Test '{args.id}': {'OK' if result.get('ok') else 'FAILED'}")
+                    if result.get("tools"):
+                        print("Tools: " + ", ".join(result["tools"]))
+                    if result.get("error"):
+                        print(f"Error: {result['error']}", file=sys.stderr)
+                if not result.get("ok"):
+                    rc = 1
+            elif action in ("enable", "disable"):
+                server = await container.mcp.set_enabled(args.id, action == "enable")
+                if want_json:
+                    print(json.dumps({"server": server}, ensure_ascii=False, indent=2))
+                else:
+                    print(f"{'Enabled' if action == 'enable' else 'Disabled'} MCP server '{args.id}'")
+                    if server.get("last_error"):
+                        print(f"Error: {server['last_error']}", file=sys.stderr)
+            else:
+                print("unknown mcp action", file=sys.stderr)
+                return 2
+        except McpError as exc:
+            print(f"mcp: {exc.message}", file=sys.stderr)
+            return 1
+        finally:
+            try:
+                await container.mcp.close()
+            except Exception:
+                pass
+            try:
+                await container.plan_runner.stop_all()
+            except Exception:
+                pass
+        return rc
+
+    try:
+        return asyncio.run(run())
+    finally:
+        try:
+            container.plans.close()
+        except Exception:
+            pass
+        try:
+            container.bots.close()
+            container.memory.close()
+            container.scheduler_store.close()
+        except Exception:
+            pass
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
@@ -799,6 +911,33 @@ def build_parser() -> argparse.ArgumentParser:
     pl_show.add_argument("plan_id", help="plan id")
     pl_show.add_argument("--json", action="store_true", dest="plan_json", default=argparse.SUPPRESS)
     pl.set_defaults(func=cmd_plan)
+
+    mp = sub.add_parser("mcp", help="manage local MCP stdio servers")
+    mp.add_argument("--json", action="store_true", dest="mcp_json", default=False)
+    mpa = mp.add_subparsers(dest="mcp_action")
+    ml = mpa.add_parser("list", help="list configured MCP servers and connection states")
+    ml.add_argument("--json", action="store_true", dest="mcp_json", default=argparse.SUPPRESS)
+    ma = mpa.add_parser("add", help="add or update an MCP server")
+    ma.add_argument("id")
+    ma.add_argument("--command", required=True)
+    ma.add_argument("--arg", action="append", default=None, dest="mcp_args")
+    ma.add_argument("--env", action="append", default=None, dest="mcp_env")
+    ma.add_argument("--name", default=None)
+    ma.add_argument("--timeout", type=float, default=None, dest="mcp_timeout")
+    ma.add_argument("--json", action="store_true", dest="mcp_json", default=argparse.SUPPRESS)
+    mr = mpa.add_parser("remove", help="remove an MCP server")
+    mr.add_argument("id")
+    mr.add_argument("--json", action="store_true", dest="mcp_json", default=argparse.SUPPRESS)
+    mt = mpa.add_parser("test", help="test an MCP server handshake and list tools")
+    mt.add_argument("id")
+    mt.add_argument("--json", action="store_true", dest="mcp_json", default=argparse.SUPPRESS)
+    me = mpa.add_parser("enable", help="enable and connect an MCP server")
+    me.add_argument("id")
+    me.add_argument("--json", action="store_true", dest="mcp_json", default=argparse.SUPPRESS)
+    md = mpa.add_parser("disable", help="disconnect and disable an MCP server")
+    md.add_argument("id")
+    md.add_argument("--json", action="store_true", dest="mcp_json", default=argparse.SUPPRESS)
+    mp.set_defaults(func=cmd_mcp)
 
     s = sub.add_parser("serve", help="run the gateway and desktop web UI")
     s.add_argument("--host", default="127.0.0.1")

@@ -37,6 +37,7 @@ from kai_skills import (
 )
 from kai_skills.paths import builtin_skills_dir
 from kai_tools import create_default_registry
+from kai_tools.mcp import McpManager
 from kai_tools.builtin.system_info import collect_system_info
 
 try:  # optional at import time so kai-api still works without the channel package
@@ -169,6 +170,9 @@ class AppContainer:
         # The skills tools are registered by create_default_registry before the
         # registry exists; attach the live registry so reloads are reflected.
         self.tools.set_skill_provider(self.skills)
+
+        # Local MCP servers over stdio (mcp.json); connected at startup.
+        self.mcp = McpManager(self.data_dir, self.workspace, self.tools)
 
         # Native bots: profiles, resolver, service and dispatcher (default bot
         # preserves the pre-bots behaviour). Context var holds the active bot
@@ -413,8 +417,16 @@ class AppContainer:
                 await self.channels.start_all()
             except Exception:
                 pass  # channels must never stop the API server from starting
+        try:
+            await self.mcp.start_all()
+        except Exception:
+            pass  # MCP failures must never stop KAI from starting
 
     async def shutdown(self) -> None:
+        try:
+            await self.mcp.close()
+        except Exception:
+            pass
         if self.channels is not None:
             try:
                 await self.channels.stop_all()

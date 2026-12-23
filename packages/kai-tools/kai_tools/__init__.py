@@ -4,6 +4,19 @@ from .builtin import (
     BrowserTool, FileManagerTool, GitTool, HttpRequestTool,
     PythonRunnerTool, SkillViewTool, SkillsListTool, SystemInfoTool, TerminalTool, WebSearchTool,
 )
+from .mcp import (
+    McpClient,
+    McpConfigError,
+    McpConfigStore,
+    McpError,
+    McpLimitError,
+    McpManager,
+    McpNotFound,
+    McpProtocolError,
+    McpRpcError,
+    McpTimeoutError,
+    McpTool,
+)
 
 __version__ = "0.1.0"
 
@@ -29,6 +42,8 @@ def create_default_registry(
     return reg
 
 
-__all__ = ["ToolRegistry", "create_default_registry"] + [c.__name__ for c in (
+__all__ = ["ToolRegistry", "create_default_registry", "McpClient", "McpConfigStore", "McpManager", "McpTool",
+           "McpError", "McpConfigError", "McpLimitError", "McpNotFound", "McpTimeoutError",
+           "McpProtocolError", "McpRpcError"] + [c.__name__ for c in (
     FileManagerTool, TerminalTool, PythonRunnerTool, GitTool, SystemInfoTool, WebSearchTool,
     HttpRequestTool, BrowserTool, SkillsListTool, SkillViewTool)]

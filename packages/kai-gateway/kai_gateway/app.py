@@ -189,6 +189,15 @@ class PlanCreateBody(BaseModel):
     max_parallel: Any = 2
 
 
+class McpServerBody(BaseModel):
+    name: Any = None
+    command: Any = None
+    args: Any = None
+    env: Any = None
+    enabled: Any = None
+    timeout: Any = None
+
+
 class TaskBody(BaseModel):
     name: str = "Task"
     prompt: str = Field(min_length=1)
@@ -893,6 +902,67 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     @app.get("/api/tools", dependencies=auth)
     def list_tools() -> dict[str, Any]:
         return {"tools": container.tools.describe()}
+
+    # ---------------- MCP (local stdio servers) ----------------
+    def _mcp_error(exc: Exception) -> HTTPException:
+        status = 400
+        message = "invalid MCP operation"
+        try:
+            from kai_tools.mcp import McpConfigError, McpError, McpLimitError, McpNotFound
+            if isinstance(exc, McpNotFound):
+                status = 404
+            elif isinstance(exc, McpLimitError):
+                status = 409
+            elif isinstance(exc, (McpConfigError, McpError, ValueError)):
+                status = 400
+            if isinstance(exc, McpError):
+                message = exc.message or message
+            elif isinstance(exc, ValueError):
+                message = str(exc) or message
+        except Exception:
+            message = "invalid MCP operation"
+        return HTTPException(status_code=status, detail=message)
+
+    @app.get("/api/mcp/servers", dependencies=auth)
+    def list_mcp_servers() -> dict[str, Any]:
+        try:
+            return {"servers": container.mcp.list_servers()}
+        except Exception as exc:
+            raise _mcp_error(exc)
+
+    @app.put("/api/mcp/servers/{server_id}", dependencies=auth)
+    async def save_mcp_server(server_id: str, body: McpServerBody) -> dict[str, Any]:
+        try:
+            patch = body.model_dump(exclude_unset=True)
+            server = await container.mcp.save_server(server_id, patch)
+            return {"server": server}
+        except Exception as exc:
+            raise _mcp_error(exc)
+
+    @app.delete("/api/mcp/servers/{server_id}", dependencies=auth)
+    async def delete_mcp_server(server_id: str) -> dict[str, Any]:
+        try:
+            deleted = await container.mcp.delete_server(server_id)
+            return {"deleted": bool(deleted)}
+        except Exception as exc:
+            raise _mcp_error(exc)
+
+    @app.post("/api/mcp/servers/{server_id}/test", dependencies=auth)
+    async def test_mcp_server(server_id: str) -> dict[str, Any]:
+        try:
+            result = await container.mcp.test_server(server_id)
+            return {"ok": bool(result.get("ok")), "tools": list(result.get("tools") or []),
+                    "error": result.get("error")}
+        except Exception as exc:
+            raise _mcp_error(exc)
+
+    @app.post("/api/mcp/reload", dependencies=auth)
+    async def reload_mcp() -> dict[str, Any]:
+        try:
+            servers = await container.mcp.reload()
+            return {"servers": servers}
+        except Exception as exc:
+            raise _mcp_error(exc)
 
     # ---------------- plans (TaskGraph DAG) ----------------
     def _plan_error(exc: Exception) -> HTTPException:

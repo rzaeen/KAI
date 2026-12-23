@@ -151,9 +151,9 @@ describe("PlansPanel list and details", () => {
     renderPanel();
 
     const runningButton = await screen.findByRole("button", { name: /تشغيل الاختبارات ومراجعة النتائج/ });
-    expect(runningButton).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(runningButton).toHaveAttribute("aria-pressed", "true"));
     const doneButton = screen.getByRole("button", { name: /تلخيص التقرير النهائي/ });
-    expect(doneButton).toHaveAttribute("aria-pressed", "false");
+    await waitFor(() => expect(doneButton).toHaveAttribute("aria-pressed", "false"));
     expect(within(doneButton).getByText("مُتحققة بالأدلة")).toBeInTheDocument();
     expect(within(runningButton).getByText(/1\/4/)).toBeInTheDocument();
     expect(within(runningButton).getByText(/عقد فاشلة: 1/)).toBeInTheDocument();
