@@ -113,7 +113,7 @@ def test_memories_api(container):
 def test_skills_tools_and_settings_api(container):
     with make_client(container) as client:
         skills = client.get("/api/skills").json()
-        assert len(skills["skills"]) == 5 and skills["errors"] == {}
+        assert len(skills["skills"]) == 23 and skills["errors"] == {}
         detail = client.get("/api/skills/research").json()["skill"]
         assert "web_search" in detail["tools"] and len(detail["instructions"]) > 50
         assert client.get("/api/skills/nope").status_code == 404

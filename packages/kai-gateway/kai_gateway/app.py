@@ -78,6 +78,38 @@ class SkillBody(BaseModel):
     source: str = "local"
 
 
+class SkillInstallBody(BaseModel):
+    source: str = "local"
+    identifier: str = Field(min_length=1)
+    commit: str | None = None
+    allow_branch: bool = False
+    allow_dangerous: bool = False
+    force: bool = False
+
+
+class SkillUpdateBody(BaseModel):
+    force: bool = False
+    allow_dangerous: bool = False
+
+
+class ConnectionUpdateBody(BaseModel):
+    token: str | None = None
+    allowed_users: list[int] | None = None
+    allowed_chats: list[int] | None = None
+    enabled: bool | None = None
+    poll_timeout: float | None = None
+    approval_timeout: float | None = None
+
+
+class ConnectionTestBody(BaseModel):
+    token: str | None = None
+
+
+class ConnectionAllowBody(BaseModel):
+    user_id: int | None = None
+    chat_id: int | None = None
+
+
 class TaskBody(BaseModel):
     name: str = "Task"
     prompt: str = Field(min_length=1)
@@ -290,24 +322,133 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         return {"deleted": container.memory.delete_memory(memory_id)}
 
     # ---------------- skills ----------------
+    def _skill_error(exc: Exception) -> HTTPException:
+        from kai_core.errors import SkillError
+
+        status = 400
+        try:
+            from kai_skills import SkillConflictError, SkillNotFoundError
+            if isinstance(exc, SkillNotFoundError):
+                status = 404
+            elif isinstance(exc, SkillConflictError):
+                status = 409
+        except Exception:
+            pass
+        message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
+        if not isinstance(exc, SkillError):
+            message = "invalid skill operation"
+        return HTTPException(status_code=status, detail=message)
+
+    def _connection_extra() -> dict[str, Any]:
+        return {
+            "disabled": container.skills.disabled_names(),
+            "disabled_errors": container.skills.disabled_errors,
+            "lock_errors": container.skills.lock_errors,
+        }
+
     @app.get("/api/skills", dependencies=auth)
     def list_skills() -> dict[str, Any]:
         return {
-            "skills": container.skills.list(),
+            "skills": container.skills.list(include_disabled=True),
             "errors": container.skills.errors,
             "revoked": container.skills.revoked(),
             "revocation_errors": container.skills.revocation_errors,
+            **_connection_extra(),
+        }
+
+    @app.get("/api/skills/catalog", dependencies=auth)
+    def catalog_skills() -> dict[str, Any]:
+        return {
+            "skills": container.skills.catalog(),
+            "disabled": container.skills.disabled_names(),
+            "errors": container.skills.errors,
+            "revocation_errors": container.skills.revocation_errors,
+        }
+
+    @app.post("/api/skills/install", dependencies=auth)
+    def install_skill(body: SkillInstallBody) -> dict[str, Any]:
+        from kai_core.errors import SkillError
+        try:
+            skill = container.skills.install(
+                body.source, body.identifier, commit=body.commit,
+                allow_branch=body.allow_branch, allow_dangerous=body.allow_dangerous,
+            )
+        except SkillError as exc:
+            raise _skill_error(exc)
+        scan = container.skills.last_scan
+        return {
+            "skill": skill.to_dict(),
+            "scan": scan.to_dict() if scan is not None and hasattr(scan, "to_dict") else None,
         }
 
     @app.get("/api/skills/{name}", dependencies=auth)
     def get_skill(name: str) -> dict[str, Any]:
-        skill = container.skills.get(name)
-        if not skill:
-            reason = container.skills.revocation_reason(name)
-            if reason:
-                raise HTTPException(status_code=404, detail=f"skill '{name}' is revoked: {reason}")
-            raise HTTPException(status_code=404, detail="skill not found")
-        return {"skill": skill.to_dict()}
+        from kai_core.errors import SkillError
+        reason = container.skills.revocation_reason(name)
+        if reason and container.skills.get_any(name) is None:
+            raise HTTPException(status_code=404, detail=f"skill '{name}' is revoked: {reason}")
+        try:
+            return {"skill": container.skills.show(name)}
+        except SkillError as exc:
+            raise _skill_error(exc)
+
+    @app.get("/api/skills/{name}/files", dependencies=auth)
+    def skill_files(name: str) -> dict[str, Any]:
+        from kai_core.errors import SkillError
+        reason = container.skills.revocation_reason(name)
+        if reason and container.skills.get_any(name) is None:
+            raise HTTPException(status_code=404, detail=f"skill '{name}' is revoked: {reason}")
+        try:
+            files = container.skills.files(name)
+        except SkillError as exc:
+            raise _skill_error(exc)
+        skill = container.skills.get_any(name)
+        return {
+            "name": name,
+            "files": files,
+            "references_count": sum(1 for f in files if str(f.get("path", "")).startswith("references/")),
+            "enabled": bool(skill is not None and not container.skills.is_disabled(name)),
+            "disabled": container.skills.is_disabled(name),
+        }
+
+    @app.post("/api/skills/{name}/update", dependencies=auth)
+    def update_skill(name: str, body: SkillUpdateBody | None = None) -> dict[str, Any]:
+        from kai_core.errors import SkillError
+        force = bool(body.force) if body else False
+        allow_dangerous = bool(body.allow_dangerous) if body else False
+        try:
+            skill = container.skills.update(name, force=force, allow_dangerous=allow_dangerous)
+        except SkillError as exc:
+            raise _skill_error(exc)
+        scan = container.skills.last_scan
+        return {
+            "skill": skill.to_dict(),
+            "scan": scan.to_dict() if scan is not None and hasattr(scan, "to_dict") else None,
+        }
+
+    def _skill_state(name: str) -> dict[str, Any]:
+        summaries = [s for s in container.skills.list(include_disabled=True) if s["name"] == name]
+        return {"name": name, "enabled": container.skills.is_enabled(name),
+                "disabled": container.skills.is_disabled(name),
+                "skill": summaries[0] if summaries else None}
+
+    @app.post("/api/skills/{name}/enable", dependencies=auth)
+    def enable_skill(name: str) -> dict[str, Any]:
+        from kai_core.errors import SkillError
+        try:
+            container.skills.enable(name)
+        except SkillError as exc:
+            raise _skill_error(exc)
+        return _skill_state(name)
+
+    @app.post("/api/skills/{name}/disable", dependencies=auth)
+    def disable_skill(name: str) -> dict[str, Any]:
+        from kai_core.errors import SkillError
+        try:
+            container.skills.disable(name)
+        except SkillError as exc:
+            raise _skill_error(exc)
+        return _skill_state(name)
 
     @app.post("/api/skills", dependencies=auth)
     def create_skill(body: SkillBody) -> dict[str, Any]:
@@ -325,8 +466,86 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         try:
             deleted = container.skills.delete(name)
         except SkillError as e:
-            raise HTTPException(status_code=400, detail=e.message)
+            raise _skill_error(e)
         return {"deleted": deleted}
+
+    # ---------------- connections (channels) ----------------
+    def _channel_error(exc: Exception) -> HTTPException:
+        status = 400
+        message = getattr(exc, "message", None)
+        try:
+            from kai_channels import ChannelConfigError, ChannelNotFoundError, ChannelUnavailableError
+            if isinstance(exc, ChannelNotFoundError):
+                status = 404
+            elif isinstance(exc, (ChannelUnavailableError, ChannelConfigError)):
+                status = 400
+            if not isinstance(exc, (ChannelNotFoundError, ChannelUnavailableError, ChannelConfigError)):
+                message = "channel operation failed"
+        except Exception:
+            message = "channel operation failed"
+        return HTTPException(status_code=status, detail=message or "channel operation failed")
+
+    def _require_channels():
+        if container.channels is None:
+            raise HTTPException(status_code=400, detail="channel layer is not installed")
+        return container.channels
+
+    @app.get("/api/connections", dependencies=auth)
+    def list_connections() -> dict[str, Any]:
+        channels = container.channels
+        if channels is None:
+            return {"connections": []}
+        return {"connections": channels.list_connections()}
+
+    @app.put("/api/connections/{channel}", dependencies=auth)
+    async def update_connection(channel: str, body: ConnectionUpdateBody) -> dict[str, Any]:
+        channels = _require_channels()
+        try:
+            patch = body.model_dump(exclude_none=True)
+            status = await channels.update_connection(channel, patch)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _channel_error(exc)
+        return {"connection": status}
+
+    @app.post("/api/connections/{channel}/test", dependencies=auth)
+    async def test_connection(channel: str, body: ConnectionTestBody | None = None) -> dict[str, Any]:
+        channels = _require_channels()
+        token = body.token if body is not None else None
+        try:
+            result = await channels.test_connection(channel, token)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _channel_error(exc)
+        return {
+            "ok": bool(result.get("ok")),
+            "bot_username": result.get("bot_username"),
+            "bot_name": result.get("bot_name"),
+            "bot_id": result.get("bot_id"),
+            "error": result.get("error"),
+        }
+
+    @app.post("/api/connections/{channel}/allow", dependencies=auth)
+    async def allow_connection(channel: str, body: ConnectionAllowBody | None = None) -> dict[str, Any]:
+        channels = _require_channels()
+        user_id = body.user_id if body is not None else None
+        chat_id = body.chat_id if body is not None else None
+        try:
+            status = await channels.allow(channel, user_id=user_id, chat_id=chat_id)
+        except Exception as exc:
+            raise _channel_error(exc)
+        return {"connection": status}
+
+    @app.delete("/api/connections/{channel}", dependencies=auth)
+    async def delete_connection(channel: str) -> dict[str, Any]:
+        channels = _require_channels()
+        try:
+            status = await channels.delete_connection(channel)
+        except Exception as exc:
+            raise _channel_error(exc)
+        return {**status, "connection": status, "deleted": True}
 
     # ---------------- tools ----------------
     @app.get("/api/tools", dependencies=auth)

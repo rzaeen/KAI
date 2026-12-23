@@ -17,10 +17,20 @@ from kai_gateway.app import create_app  # noqa: F401  (re-exported convenience)
 from kai_memory import MemoryStore
 from kai_models import ProviderStore, build_provider, build_providers
 from kai_scheduler import Scheduler, SchedulerStore
-from kai_skills import DEFAULT_REVOCATION_FILENAME, SkillsRegistry
+from kai_skills import (
+    DEFAULT_REVOCATION_FILENAME,
+    DISABLED_FILENAME,
+    LOCK_FILENAME,
+    SkillsRegistry,
+)
 from kai_skills.paths import builtin_skills_dir
 from kai_tools import create_default_registry
 from kai_tools.builtin.system_info import collect_system_info
+
+try:  # optional at import time so kai-api still works without the channel package
+    from kai_channels import ChannelManager
+except ImportError:  # pragma: no cover
+    ChannelManager = None  # type: ignore[assignment]
 
 KAI_VERSION = "0.1.0"
 
@@ -65,7 +75,12 @@ def repo_root() -> Path:
 
 class AppContainer:
     def __init__(self, data_dir: str | Path | None = None, workspace: str | Path | None = None,
-                 *, start_scheduler: bool = True, revoked_skills_path: str | Path | None = None) -> None:
+                 *, start_scheduler: bool = True, revoked_skills_path: str | Path | None = None,
+                 disabled_skills_path: str | Path | None = None,
+                 skills_lock_path: str | Path | None = None,
+                 github_fetcher: Any = None,
+                 telegram_client_factory: Any = None,
+                 start_channels: bool = True) -> None:
         self.data_dir = resolve_data_dir(str(data_dir) if data_dir else None)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         default_ws = self.data_dir / "workspace"
@@ -93,11 +108,29 @@ class AppContainer:
             Path(revoked_skills_path).expanduser() if revoked_skills_path else None
         )
         self.revoked_skills_path = self._resolve_revoked_skills_path()
+        self.disabled_skills_path = (
+            Path(disabled_skills_path).expanduser() if disabled_skills_path
+            else self.data_dir / DISABLED_FILENAME
+        )
+        self.skills_lock_path = (
+            Path(skills_lock_path).expanduser() if skills_lock_path
+            else self.data_dir / LOCK_FILENAME
+        )
         self.skills = SkillsRegistry(
             [builtin_skills_dir(), self.data_dir / "skills"],
             known_tools=self.tools.names(),
             revoked_path=self.revoked_skills_path,
+            disabled_path=self.disabled_skills_path,
+            lock_path=self.skills_lock_path,
+            github_fetcher=github_fetcher,
         )
+
+        self._start_channels = bool(start_channels)
+        self.channels = None
+        if ChannelManager is not None:
+            self.channels = ChannelManager(
+                self, data_dir=self.data_dir, telegram_client_factory=telegram_client_factory,
+            )
 
         self.scheduler_store = SchedulerStore(self.data_dir / "scheduler.db")
         self.scheduler = Scheduler(self.scheduler_store, self._scheduler_executor)
@@ -216,8 +249,18 @@ class AppContainer:
         if self._start_scheduler and not self._scheduler_started:
             self.scheduler.start()
             self._scheduler_started = True
+        if self.channels is not None and self._start_channels:
+            try:
+                await self.channels.start_all()
+            except Exception:
+                pass  # channels must never stop the API server from starting
 
     async def shutdown(self) -> None:
+        if self.channels is not None:
+            try:
+                await self.channels.stop_all()
+            except Exception:
+                pass
         await self.scheduler.stop()
         self.memory.close()
         self.scheduler_store.close()

@@ -21,6 +21,7 @@ def build_system_prompt(
     workspace: str,
     tools: list[str],
     skills_block: str = "",
+    skills_index: str = "",
     extra: str = "",
     memory_block: str = "",
 ) -> str:
@@ -33,6 +34,8 @@ def build_system_prompt(
     ]
     if memory_block:
         sections.append("Relevant long-term memories (user-approved):\n" + memory_block)
+    if skills_index:
+        sections.append(skills_index)
     if skills_block:
         sections.append("Active skills (follow their guidance within the safety rules):\n" + skills_block)
     if extra:

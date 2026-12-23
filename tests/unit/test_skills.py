@@ -19,7 +19,13 @@ def make_registry(tmp_path, extra_tools=None):
 def test_builtin_skills_load(tmp_path):
     reg = make_registry(tmp_path)
     assert reg.errors == {}
-    assert set(reg.names()) == {"software-development", "research", "file-management", "github-workflow", "system-diagnostics"}
+    assert {
+        "software-development", "research", "file-management", "github-workflow", "system-diagnostics",
+        "daily-digest", "week-wrap", "learning-plan", "mail-sorter", "support-reply", "doc-drafting",
+        "arabic-style", "bilingual-review", "research-brief", "meeting-minutes", "data-insights",
+        "report-builder", "code-review", "test-authoring", "bug-isolation", "project-docs",
+        "release-notes", "file-tidy",
+    } <= set(reg.names())
     sk = reg.get("software-development")
     assert sk.version == "1.0.0" and "file_manager" in sk.tools and len(sk.instructions) > 50
     assert "System Diagnostics" in reg.get("system-diagnostics").instructions

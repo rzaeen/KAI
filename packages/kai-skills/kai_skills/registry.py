@@ -1,6 +1,14 @@
-"""Skills registry: discovers, validates, lists and creates user skills."""
+"""Skills registry: discovery, validation, lifecycle, index and catalog.
+
+Supports the legacy ``<name>/SKILL.md`` layout and categorised
+``<category>/<name>/SKILL.md`` folders, safe package install/update/uninstall,
+a reversible disabled list (``<data_dir>/disabled_skills.json``) and KAI's
+revocation list (``<data_dir>/revoked_skills.json``).
+"""
 from __future__ import annotations
 
+import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -8,9 +16,72 @@ from typing import Any
 import yaml
 
 from kai_core.errors import SkillError
-from .loader import NAME_RE, Skill, load_skill_file, validate_skill
+from .index import (
+    DEFAULT_INDEX_TOKEN_BUDGET,
+    build_index_entries,
+    build_skill_index,
+    estimate_index_tokens,
+    index_stats,
+)
+from .loader import NAME_RE, Skill, discover_skill_files, load_skill_file, validate_skill
+from .package import (
+    DEFERRED_LOCK_FILENAME,
+    LOCK_FILENAME,
+    SkillConflictError,
+    SkillNotFoundError,
+    SkillPackageError,
+    SkillPackageManager,
+    load_lock,
+)
 from .revocation import SkillRevocations, revocation_refusal
 from .sources import source_refusal_notice, validate_install_source
+
+DISABLED_FILENAME = "disabled_skills.json"
+DISABLED_SCHEMA = 1
+
+
+def _read_disabled_file(path: str | Path | None) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    if path is None:
+        return [], errors
+    p = Path(path).expanduser()
+    if not p.exists() and not p.is_symlink():
+        return [], errors
+    if p.is_symlink() or not p.is_file():
+        return [], [f"disabled skills list '{p}' is not a regular file; ignored"]
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return [], [f"cannot read disabled skills list '{p}': {type(exc).__name__}; ignored"]
+    items: Any
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, dict):
+        schema = raw.get("schema", DISABLED_SCHEMA)
+        if not isinstance(schema, int) or isinstance(schema, bool) or schema != DISABLED_SCHEMA:
+            return [], [f"disabled skills list '{p}' has unsupported schema {schema!r}; ignored"]
+        items = raw.get("disabled", [])
+    else:
+        return [], [f"disabled skills list '{p}' must be a JSON object; ignored"]
+    if not isinstance(items, list):
+        return [], [f"disabled skills list '{p}': 'disabled' must be a list; ignored"]
+    names: list[str] = []
+    for index, item in enumerate(items, start=1):
+        if not isinstance(item, str) or not NAME_RE.match(item):
+            errors.append(f"disabled skills list '{p}' entry #{index}: invalid skill name; skipped")
+            continue
+        if item not in names:
+            names.append(item)
+    return sorted(names), errors
+
+
+def _write_disabled_file(path: Path, names: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"schema": DISABLED_SCHEMA, "disabled": sorted(set(names))}
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
 
 class SkillsRegistry:
     def __init__(
@@ -20,17 +91,39 @@ class SkillsRegistry:
         *,
         revocations: SkillRevocations | None = None,
         revoked_path: str | Path | None = None,
+        disabled_path: str | Path | None = None,
+        lock_path: str | Path | None = None,
+        github_fetcher: Any = None,
     ) -> None:
         self.dirs = [Path(d) for d in dirs]
         self.known_tools = known_tools
+        self.github_fetcher = github_fetcher
         self._skills: dict[str, Skill] = {}
+        self._disabled_skills: dict[str, Skill] = {}
+        self._disabled_names: list[str] = []
         self.errors: dict[str, list[str]] = {}
         self._fixed_revocations: SkillRevocations | None = revocations
         self.revoked_path: Path | None = Path(revoked_path).expanduser() if revoked_path is not None else None
         self.revocations: SkillRevocations = revocations or SkillRevocations()
         self.revocation_errors: list[str] = []
+
+        default_parent = Path(self.dirs[-1]).expanduser().parent if len(self.dirs) >= 2 else None
+        self.disabled_path: Path | None = (
+            Path(disabled_path).expanduser() if disabled_path is not None
+            else (default_parent / DISABLED_FILENAME if default_parent is not None else None)
+        )
+        self.lock_path: Path | None = (
+            Path(lock_path).expanduser() if lock_path is not None
+            else (default_parent / LOCK_FILENAME if default_parent is not None else None)
+        )
+        self.disabled_errors: list[str] = []
+        self.lock_errors: list[str] = []
+        self.lock_data: dict[str, dict[str, Any]] = {}
+        self.last_scan: Any = None
+        self.packages = SkillPackageManager(self)
         self.load()
 
+    # ------------------------------------------------------------ reload helpers
     def _refresh_revocations(self) -> None:
         if self._fixed_revocations is not None:
             self.revocations = self._fixed_revocations
@@ -39,6 +132,12 @@ class SkillsRegistry:
         else:
             self.revocations = SkillRevocations()
         self.revocation_errors = list(self.revocations.errors)
+
+    def _refresh_disabled(self) -> None:
+        self._disabled_names, self.disabled_errors = _read_disabled_file(self.disabled_path)
+
+    def _refresh_lock(self) -> None:
+        self.lock_data, self.lock_errors = load_lock(self.lock_path)
 
     def configure_revocations(
         self,
@@ -63,22 +162,81 @@ class SkillsRegistry:
     def revoked(self) -> list[dict[str, Any]]:
         return self.revocations.list()
 
+    # ------------------------------------------------------------ disabled list
+    def disabled_names(self) -> list[str]:
+        return sorted(set(self._disabled_names) | set(self._disabled_skills))
+
+    def is_disabled(self, name: str) -> bool:
+        return name in self._disabled_names or name in self._disabled_skills
+
+    def is_enabled(self, name: str) -> bool:
+        return name in self._skills
+
+    def all_disabled(self) -> list[Skill]:
+        return [self._disabled_skills[n] for n in sorted(self._disabled_skills)]
+
+    def disable(self, name: str) -> bool:
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            raise SkillNotFoundError("skill not found")
+        if self.get(name) is None and self.get_any(name) is None:
+            reason = self.revocation_reason(name)
+            if reason:
+                raise SkillError(revocation_refusal(name, reason))
+            raise SkillNotFoundError(f"skill '{name}' not found")
+        if name in self.disabled_names():
+            return True
+        if self.disabled_path is None:
+            raise SkillPackageError("no disabled skills list configured")
+        names = self.disabled_names()
+        if name not in names:
+            names.append(name)
+        _write_disabled_file(self.disabled_path, names)
+        self.reload()
+        return True
+
+    def enable(self, name: str) -> bool:
+        if not isinstance(name, str) or not NAME_RE.match(name):
+            raise SkillNotFoundError("skill not found")
+        if name not in self.disabled_names():
+            if self.get_any(name) is not None:
+                return True
+            reason = self.revocation_reason(name)
+            if reason:
+                raise SkillError(revocation_refusal(name, reason))
+            raise SkillNotFoundError(f"skill '{name}' not found")
+        if self.disabled_path is None:
+            raise SkillPackageError("no disabled skills list configured")
+        names = [n for n in self.disabled_names() if n != name]
+        _write_disabled_file(self.disabled_path, names)
+        self.reload()
+        if self.get_any(name) is None and self.revocation_reason(name):
+            raise SkillError(revocation_refusal(name, self.revocation_reason(name)))
+        return True
+
+    # ------------------------------------------------------------ loading
     def load(self) -> None:
         self._skills = {}
+        self._disabled_skills = {}
         self.errors = {}
         self._refresh_revocations()
+        self._refresh_disabled()
+        self._refresh_lock()
         if self.revocation_errors:
-            # reserved key (skill names cannot contain underscores) so CLI/API
-            # error surfaces show a corrupt list next to per-skill problems
             self.errors["revoked_skills"] = list(self.revocation_errors)
+        if self.disabled_errors:
+            self.errors["disabled_skills"] = list(self.disabled_errors)
+        if self.lock_errors:
+            self.errors["skills_lock"] = list(self.lock_errors)
+        disabled = set(self.disabled_names())
         for root in self.dirs:
             if not root.is_dir():
                 continue
-            for skill_md in sorted(root.glob("*/SKILL.md")):
+            for skill_md, category_hint in discover_skill_files(root):
+                fallback_key = skill_md.parent.name
                 try:
-                    skill = load_skill_file(skill_md)
+                    skill = load_skill_file(skill_md, category_hint=category_hint)
                 except Exception as e:
-                    self.errors[skill_md.parent.name] = [str(e)]
+                    self.errors[fallback_key] = [str(e)]
                     continue
                 reason = (
                     self.revocations.reason(skill.name, version=skill.version)
@@ -93,26 +251,133 @@ class SkillsRegistry:
                 if errs:
                     self.errors[skill.name] = errs
                     continue
-                if skill.name in self._skills:
+                if skill.name in self._skills or skill.name in self._disabled_skills:
                     # first directory wins (builtin skills cannot be shadowed by user skills)
+                    continue
+                entry = self.lock_data.get(skill.name)
+                if entry and not skill.source:
+                    skill.source = str(entry.get("source") or "")
+                if skill.name in disabled:
+                    self._disabled_skills[skill.name] = skill
                     continue
                 self._skills[skill.name] = skill
 
     def reload(self) -> None:
         self.load()
 
+    # ------------------------------------------------------------ queries
     def names(self) -> list[str]:
         return sorted(self._skills)
 
     def get(self, name: str) -> Skill | None:
         return self._skills.get(name)
 
+    def get_any(self, name: str) -> Skill | None:
+        return self._skills.get(name) or self._disabled_skills.get(name)
+
     def all(self) -> list[Skill]:
         return [self._skills[n] for n in sorted(self._skills)]
 
-    def list(self) -> list[dict[str, Any]]:
-        return [s.summary() for s in self.all()]
+    def _with_status(self, skill: Skill) -> dict[str, Any]:
+        entry = skill.summary()
+        disabled = self.is_disabled(skill.name)
+        entry.update({
+            "enabled": not disabled,
+            "disabled": disabled,
+            "revoked": False,
+            "revocation_reason": "",
+        })
+        return entry
 
+    def list(self, *, include_disabled: bool = False) -> list[dict[str, Any]]:
+        skills = self.all()
+        if include_disabled:
+            skills = skills + self.all_disabled()
+        skills = sorted(skills, key=lambda s: ((s.category or ""), s.name))
+        return [self._with_status(s) for s in skills]
+
+    def index_entries(self) -> list[dict[str, Any]]:
+        return build_index_entries(self.all())
+
+    def index_text(self, *, max_tokens: int = DEFAULT_INDEX_TOKEN_BUDGET) -> str:
+        return build_skill_index(self.all(), max_tokens=max_tokens)
+
+    def build_index(self, *, max_tokens: int = DEFAULT_INDEX_TOKEN_BUDGET) -> str:
+        return self.index_text(max_tokens=max_tokens)
+
+    def index_tokens(self, *, max_tokens: int = DEFAULT_INDEX_TOKEN_BUDGET) -> int:
+        return estimate_index_tokens(self.index_text(max_tokens=max_tokens))
+
+    def catalog(self) -> list[dict[str, Any]]:
+        """All discovered builtin/installed skills with status flags (including disabled/revoked)."""
+        builtin_root = (Path(__file__).resolve().parent / "builtin_skills").resolve()
+        user_root = self.dirs[-1].resolve() if len(self.dirs) >= 2 else None
+        seen: set[str] = set()
+        items: list[dict[str, Any]] = []
+        disabled = set(self.disabled_names())
+        for root in self.dirs:
+            if not root.is_dir():
+                continue
+            for skill_md, category_hint in discover_skill_files(root):
+                try:
+                    skill = load_skill_file(skill_md, category_hint=category_hint)
+                except Exception:
+                    continue
+                if skill.name in seen:
+                    continue
+                seen.add(skill.name)
+                entry = self.lock_data.get(skill.name)
+                if entry and not skill.source:
+                    skill.source = str(entry.get("source") or "")
+                path = Path(skill.path).resolve()
+                builtin = path == builtin_root or path.is_relative_to(builtin_root)
+                installed = bool(user_root is not None and (path == user_root or path.is_relative_to(user_root)))
+                reason = (
+                    self.revocations.reason(skill.name, version=skill.version)
+                    or self.revocations.reason(skill_md.parent.name, version=skill.version)
+                )
+                is_disabled = skill.name in disabled
+                data = skill.summary()
+                data.update({
+                    "enabled": not is_disabled and not reason and skill.name in self._skills,
+                    "disabled": is_disabled,
+                    "revoked": bool(reason),
+                    "revocation_reason": reason,
+                    "builtin": builtin,
+                    "installed": installed and not builtin,
+                    "managed": bool(entry),
+                })
+                items.append(data)
+        items.sort(key=lambda d: ((d.get("category") or ""), d["name"]))
+        return items
+
+    def show(self, name: str) -> dict[str, Any]:
+        skill = self.get_any(name)
+        reason = self.revocation_reason(name)
+        if skill is None:
+            if reason:
+                raise SkillNotFoundError(revocation_refusal(name, reason))
+            raise SkillNotFoundError(f"skill '{name}' not found")
+        data = skill.to_dict()
+        disabled = self.is_disabled(name)
+        data.update({
+            "enabled": not disabled,
+            "disabled": disabled,
+            "revoked": False,
+            "revocation_reason": "",
+        })
+        return data
+
+    def files(self, name: str) -> list[dict[str, Any]]:
+        skill = self.get_any(name)
+        if skill is None:
+            reason = self.revocation_reason(name)
+            if reason:
+                raise SkillNotFoundError(revocation_refusal(name, reason))
+            raise SkillNotFoundError(f"skill '{name}' not found")
+        return list(skill.files)
+
+    # ------------------------------------------------------------ create/delete
     def create(
         self,
         name: str,
@@ -139,7 +404,7 @@ class SkillsRegistry:
         if not isinstance(tools, (list, type(None))) or not isinstance(dependencies, (list, type(None))):
             raise SkillError("tools and dependencies must be lists of names")
         user_root = self.dirs[-1].resolve()
-        target_dir = user_root / name  # user dir is last
+        target_dir = user_root / name  # legacy user dir is last
         existing = self._skills.get(name)
         if existing is not None:
             if not overwrite:
@@ -147,6 +412,8 @@ class SkillsRegistry:
             if not Path(existing.path).resolve().is_relative_to(user_root):
                 # never shadow or overwrite a builtin skill with a user copy
                 raise SkillError(f"builtin skill '{name}' cannot be overwritten; choose a new name")
+        if name in self.disabled_names():
+            raise SkillError(f"skill '{name}' is disabled; enable or uninstall it instead")
         if target_dir.exists() and not overwrite:
             raise SkillError(f"skill '{name}' already exists")
         tools = list(tools or [])
@@ -191,23 +458,27 @@ class SkillsRegistry:
     def excluded_source_notice(source_id: str = "", identifier: str = "") -> str:
         return source_refusal_notice(source_id=source_id, identifier=identifier)
 
+    # ------------------------------------------------------------ package ops
+    def install(self, source: str, identifier: str, *, commit: str | None = None,
+                allow_branch: bool = False, allow_dangerous: bool = False,
+                github_fetcher: Any = None) -> Skill:
+        skill, scan = self.packages.install(
+            source, identifier, commit=commit, allow_branch=allow_branch,
+            allow_dangerous=allow_dangerous, github_fetcher=github_fetcher,
+        )
+        self.last_scan = scan
+        return skill
+
+    def update(self, name: str, *, force: bool = False, allow_dangerous: bool = False,
+               github_fetcher: Any = None) -> Skill:
+        skill, scan = self.packages.update(
+            name, force=force, allow_dangerous=allow_dangerous, github_fetcher=github_fetcher,
+        )
+        self.last_scan = scan
+        return skill
+
+    def uninstall(self, name: str) -> bool:
+        return self.packages.uninstall(name)
+
     def delete(self, name: str) -> bool:
-        skill = self._skills.get(name)
-        if not skill:
-            return False
-        # never delete builtin skills (they live in the package directory), nor a
-        # configured skills root itself; compare resolved paths with a real
-        # prefix check (str.startswith would accept sibling dirs like skills-evil).
-        path = Path(skill.path).resolve()
-        protected_roots = [(Path(__file__).resolve().parent / "builtin_skills").resolve()]
-        if len(self.dirs) >= 2:
-            protected_roots.append(self.dirs[0].resolve())
-        for base in protected_roots:
-            if path == base or path.is_relative_to(base):
-                raise SkillError("builtin skills cannot be deleted")
-        for root in self.dirs:
-            if path == root.resolve():
-                raise SkillError("refusing to delete the skills directory itself")
-        shutil.rmtree(path)
-        self.reload()
-        return True
+        return self.uninstall(name)

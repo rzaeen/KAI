@@ -90,11 +90,12 @@ class AgentLoop:
         lines = [f"- {m['content']}" for m in found if m.get("content")]
         return "\n".join(lines)[:4000]
 
-    def _skills_block(self, skill_names: list[str] | None) -> tuple[str, list[str]]:
+    def _skills_block(self, skill_names: list[str] | None) -> tuple[str, list[str], list[dict[str, Any]]]:
         if not self.skill_provider or not skill_names:
-            return "", []
+            return "", [], []
         names: list[str] = []
         blocks: list[str] = []
+        loaded: list[dict[str, Any]] = []
         for n in skill_names:
             try:
                 skill = self.skill_provider.get(n)
@@ -103,8 +104,39 @@ class AgentLoop:
             if skill is None:
                 continue
             names.append(skill.name)
-            blocks.append(f"## Skill: {skill.name} (v{skill.version})\n{skill.instructions[:4000]}")
-        return "\n\n".join(blocks), names
+            instructions = str(getattr(skill, "instructions", "") or "")
+            blocks.append(f"## Skill: {skill.name} (v{skill.version})\n{instructions[:4000]}")
+            loaded.append({
+                "name": skill.name,
+                "version": getattr(skill, "version", ""),
+                "category": getattr(skill, "category", ""),
+                "source": getattr(skill, "source", ""),
+                "chars": len(instructions),
+                "truncated": len(instructions) > 4000,
+            })
+        return "\n\n".join(blocks), names, loaded
+
+    def _skills_index(self) -> tuple[str, list[str]]:
+        """Return the lightweight injected skills index and the listed names."""
+        if not self.skill_provider:
+            return "", []
+        text = ""
+        names: list[str] = []
+        fn = getattr(self.skill_provider, "index_text", None)
+        if callable(fn):
+            try:
+                value = fn()
+                if isinstance(value, str):
+                    text = value
+            except Exception:
+                text = ""
+        names_fn = getattr(self.skill_provider, "names", None)
+        if callable(names_fn):
+            try:
+                names = list(names_fn())
+            except Exception:
+                names = []
+        return text, names
 
     async def _wait_before_retry(self, delay: float, cancel_event: asyncio.Event | None) -> bool:
         """Sleep up to `delay`; return False when cancelled during the wait."""
@@ -167,7 +199,16 @@ class AgentLoop:
         elif user_msg not in history:
             history = [user_msg]
 
-        skills_text, active_skills = self._skills_block(skill_names)
+        skills_index_text, indexed_names = self._skills_index()
+        if skills_index_text:
+            yield {
+                "type": "skill_index",
+                "count": len(indexed_names),
+                "tokens": len(skills_index_text) // 3 + 1,
+            }
+        skills_text, active_skills, loaded_skills = self._skills_block(skill_names)
+        for loaded_skill in loaded_skills:
+            yield {"type": "skill_loaded", **loaded_skill}
         memory_block = self._relevant_memories(user_text)
         if active_skills:
             # Whitelist of tools declared by skills, if any (skills may only narrow).
@@ -189,6 +230,7 @@ class AgentLoop:
             workspace=self.workspace,
             tools=names,
             skills_block=skills_text,
+            skills_index=skills_index_text,
             extra=extra_system,
             memory_block=memory_block,
         )
@@ -357,6 +399,7 @@ class AgentLoop:
             "usage": usage.to_dict(),
             "steps": budget.steps,
             "run_id": run_id,
+            "active_skills": active_skills,
         }
 
     async def _execute_tool(

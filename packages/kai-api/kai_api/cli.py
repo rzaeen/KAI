@@ -1,4 +1,4 @@
-"""KAI command line interface: serve, chat, telegram, doctor, models, version."""
+"""KAI command line interface: serve, chat, telegram, skills, doctor, models, version."""
 from __future__ import annotations
 
 import argparse
@@ -207,7 +207,7 @@ def cmd_telegram(args: argparse.Namespace) -> int:
         return 2
     from .container import AppContainer
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=True)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=True, start_channels=False)
     rc = 0
     try:
         try:
@@ -252,6 +252,155 @@ def cmd_telegram(args: argparse.Namespace) -> int:
     finally:
         try:
             asyncio.run(container.shutdown())
+        except Exception:
+            pass
+    return rc
+
+
+def _guess_skill_source(identifier: str) -> str:
+    from pathlib import Path
+    text = (identifier or "").strip()
+    if text.startswith(("http://", "https://")) and "github.com/" in text.lower():
+        return "github"
+    p = Path(text).expanduser()
+    if p.exists():
+        return "local"
+    if text.lower().startswith(("skills.sh/", "clawhub", "@")) or "skills.sh" in text.lower():
+        return "local"
+    if text.lower().endswith(".zip") or "/" in text or "\\" in text:
+        parts = [x for x in text.replace("\\", "/").split("/") if x]
+        if len(parts) == 2 and not p.exists():
+            return "github"
+        return "local"
+    return "local"
+
+
+def cmd_skills(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+    from kai_core.errors import SkillError
+
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    rc = 0
+    action = getattr(args, "skills_action", None) or "list"
+    want_json = bool(getattr(args, "skills_json", False))
+
+    def emit_error(exc: Exception) -> int:
+        print(f"skills: {getattr(exc, 'message', None) or exc}", file=sys.stderr)
+        return 1
+
+    try:
+        if action == "list":
+            items = container.skills.list(include_disabled=True)
+            if want_json:
+                print(json.dumps({"skills": items, "errors": container.skills.errors,
+                                  "revoked": container.skills.revoked(),
+                                  "disabled": container.skills.disabled_names()}, ensure_ascii=False, indent=2))
+            else:
+                print(f"Skills ({len(items)}):")
+                for item in items:
+                    status = "disabled" if item.get("disabled") else "enabled"
+                    cat = item.get("category") or "core"
+                    print(f"  {item['name']}\t{item['version']}\t[{cat}]\t{status}\t{item.get('source') or 'builtin'}")
+                    if item.get("description"):
+                        print(f"      {item['description']}")
+                if container.skills.errors:
+                    print("Errors: " + json.dumps(container.skills.errors, ensure_ascii=False))
+        elif action == "catalog":
+            items = container.skills.catalog()
+            if want_json:
+                print(json.dumps({"skills": items}, ensure_ascii=False, indent=2))
+            else:
+                print(f"Skills catalog ({len(items)}):")
+                for item in items:
+                    if item.get("revoked"):
+                        status = "revoked"
+                    elif item.get("disabled"):
+                        status = "disabled"
+                    else:
+                        status = "enabled"
+                    kind = "builtin" if item.get("builtin") else ("installed" if item.get("installed") else "local")
+                    cat = item.get("category") or "core"
+                    print(f"  {item['name']}\t{item['version']}\t[{cat}]\t{status}\t{kind}")
+        elif action == "show":
+            detail = container.skills.show(args.name)
+            if want_json:
+                print(json.dumps({"skill": detail}, ensure_ascii=False, indent=2))
+            else:
+                status = "disabled" if detail.get("disabled") else "enabled"
+                print(f"# {detail['name']} v{detail['version']} [{detail.get('category') or 'core'}] ({status})")
+                print(f"Description: {detail.get('description', '')}")
+                if detail.get("tags"):
+                    print("Tags: " + ", ".join(detail["tags"]))
+                if detail.get("tools"):
+                    print("Tools: " + ", ".join(detail["tools"]))
+                files = detail.get("files") or []
+                print(f"Files: {len(files)}" + (f" (references: {detail.get('references_count', 0)})" if files else ""))
+                for f in files:
+                    print(f"  - {f.get('path')} ({f.get('size', 0)} bytes)")
+                content = detail.get("content") or detail.get("instructions") or ""
+                print("\n" + content)
+        elif action == "install":
+            source = getattr(args, "source", None) or _guess_skill_source(args.identifier)
+            skill = container.skills.install(
+                source, args.identifier, commit=getattr(args, "commit", None),
+                allow_branch=bool(getattr(args, "allow_branch", False)),
+                allow_dangerous=bool(getattr(args, "allow_dangerous", False)),
+            )
+            scan = container.skills.last_scan
+            if want_json:
+                print(json.dumps({"skill": skill.summary(),
+                                  "scan": scan.to_dict() if scan is not None and hasattr(scan, "to_dict") else None},
+                                 ensure_ascii=False, indent=2))
+            else:
+                print(f"Installed skill '{skill.name}' v{skill.version} in [{skill.category or 'general'}]")
+                if scan is not None:
+                    print(f"Safety scan: {scan.severity} ({len(scan.findings)} finding(s))")
+                    for finding in scan.findings:
+                        print(f"  [{finding.severity}] {finding.rule}: {finding.path}:{finding.line} {finding.message}")
+        elif action == "update":
+            skill = container.skills.update(
+                args.name, force=bool(getattr(args, "force", False)),
+                allow_dangerous=bool(getattr(args, "allow_dangerous", False)),
+            )
+            scan = container.skills.last_scan
+            if want_json:
+                print(json.dumps({"skill": skill.summary(),
+                                  "scan": scan.to_dict() if scan is not None and hasattr(scan, "to_dict") else None},
+                                 ensure_ascii=False, indent=2))
+            else:
+                print(f"Updated skill '{skill.name}' to v{skill.version}")
+                if scan is not None:
+                    print(f"Safety scan: {scan.severity} ({len(scan.findings)} finding(s))")
+        elif action == "disable":
+            container.skills.disable(args.name)
+            if want_json:
+                print(json.dumps({"name": args.name, "enabled": False, "disabled": True}, ensure_ascii=False))
+            else:
+                print(f"Disabled skill '{args.name}' (files kept on disk; reversible)")
+        elif action == "enable":
+            container.skills.enable(args.name)
+            if want_json:
+                print(json.dumps({"name": args.name, "enabled": True, "disabled": False}, ensure_ascii=False))
+            else:
+                print(f"Enabled skill '{args.name}'")
+        elif action == "uninstall":
+            deleted = container.skills.uninstall(args.name)
+            if not deleted:
+                print(f"skills: skill '{args.name}' not found", file=sys.stderr)
+                rc = 1
+            elif want_json:
+                print(json.dumps({"name": args.name, "uninstalled": True}, ensure_ascii=False))
+            else:
+                print(f"Uninstalled skill '{args.name}'")
+        else:
+            print("unknown skills action", file=sys.stderr)
+            rc = 2
+    except SkillError as exc:
+        rc = emit_error(exc)
+    finally:
+        try:
+            container.memory.close()
+            container.scheduler_store.close()
         except Exception:
             pass
     return rc
@@ -304,6 +453,39 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--approval-timeout", type=float, default=None, help="tool approval timeout in seconds (default: 300)")
     t.add_argument("--once", action="store_true", help="poll one batch of updates, handle them, then exit")
     t.set_defaults(func=cmd_telegram)
+
+    sk = sub.add_parser("skills", help="manage skills: list, show, install, update, enable, disable, uninstall, catalog")
+    sk.add_argument("--json", action="store_true", dest="skills_json", default=False)
+    ska = sk.add_subparsers(dest="skills_action")
+    sk_list = ska.add_parser("list", help="list builtin and installed skills with status")
+    sk_list.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
+    sk_cat = ska.add_parser("catalog", help="list the catalog including disabled and revoked entries")
+    sk_cat.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
+    sk_show = ska.add_parser("show", help="show a skill: metadata, files and SKILL.md text")
+    sk_show.add_argument("name")
+    sk_show.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
+    sk_inst = ska.add_parser("install", help="install a skill from a local folder/zip or GitHub owner/repo@commit")
+    sk_inst.add_argument("identifier", help="local folder or .zip path, or GitHub owner/repo@<commit>")
+    sk_inst.add_argument("--source", choices=["local", "github"], default=None, help="install source (auto-detected when omitted)")
+    sk_inst.add_argument("--commit", default=None, help="GitHub commit SHA or ref")
+    sk_inst.add_argument("--allow-branch", action="store_true", help="explicitly allow a branch/tag ref (not a commit SHA)")
+    sk_inst.add_argument("--allow-dangerous", action="store_true", help="install even if the scanner reports dangerous findings")
+    sk_inst.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
+    sk_upd = ska.add_parser("update", help="update a managed installed skill")
+    sk_upd.add_argument("name")
+    sk_upd.add_argument("--force", action="store_true", help="replace local modifications (explicit confirmation)")
+    sk_upd.add_argument("--allow-dangerous", action="store_true")
+    sk_upd.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
+    sk_dis = ska.add_parser("disable", help="disable a skill reversibly (files stay on disk)")
+    sk_dis.add_argument("name")
+    sk_dis.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
+    sk_en = ska.add_parser("enable", help="re-enable a disabled skill")
+    sk_en.add_argument("name")
+    sk_en.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
+    sk_un = ska.add_parser("uninstall", help="remove an installed skill (builtin skills cannot be removed)")
+    sk_un.add_argument("name")
+    sk_un.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
+    sk.set_defaults(func=cmd_skills)
 
     s = sub.add_parser("serve", help="run the gateway and desktop web UI")
     s.add_argument("--host", default="127.0.0.1")

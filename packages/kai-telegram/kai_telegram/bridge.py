@@ -13,8 +13,9 @@ import os
 import uuid
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .client import TelegramClient, TelegramError, TelegramFatalError
 from .config import TelegramConfig
@@ -44,10 +45,12 @@ class TelegramBridge:
         *,
         client: TelegramClient | None = None,
         state_path: str | Path | None = None,
+        on_unauthorized: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self.container = container
         self.config = config
         self.client = client if client is not None else TelegramClient(config.token)
+        self.on_unauthorized = on_unauthorized
         data_dir = getattr(container, "data_dir", None)
         base_dir = Path(data_dir) if data_dir else Path.cwd()
         self.state_path = Path(state_path) if state_path is not None else base_dir / STATE_FILENAME
@@ -141,6 +144,29 @@ class TelegramBridge:
         return lock
 
     # -- allowlist ----------------------------------------------------------
+    def _notify_unauthorized(self, kind: str, user_id: Any, chat_id: Any, sender: Any) -> None:
+        """Report an unauthorized attempt to an optional owner callback (ids only, no content)."""
+        if not callable(self.on_unauthorized):
+            return
+        if not isinstance(user_id, int) or isinstance(user_id, bool):
+            return
+        if not isinstance(chat_id, int) or isinstance(chat_id, bool):
+            return
+        info = sender if isinstance(sender, dict) else {}
+        entry = {
+            "kind": kind,
+            "user_id": user_id,
+            "chat_id": chat_id,
+            "username": str(info.get("username") or "")[:64],
+            "first_name": str(info.get("first_name") or "")[:128],
+            "last_name": str(info.get("last_name") or "")[:128],
+            "seen_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        try:
+            self.on_unauthorized(entry)
+        except Exception as exc:
+            logger.warning("telegram: on_unauthorized callback failed (%s)", type(exc).__name__)
+
     def is_authorized(self, user_id: Any, chat_id: Any) -> bool:
         if not isinstance(user_id, int) or isinstance(user_id, bool):
             return False
@@ -268,6 +294,7 @@ class TelegramBridge:
             # ignore silently; log only ids (never message content) so the owner can
             # find their numeric chat id when setting up the allowlist
             logger.info("telegram: ignored message from unauthorized user=%s chat=%s", user_id, chat_id)
+            self._notify_unauthorized("message", user_id, chat_id, sender)
             return
         text = message.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -474,6 +501,7 @@ class TelegramBridge:
 
         if not self.is_authorized(user_id, chat_id):
             logger.info("telegram: ignored callback from unauthorized user=%s chat=%s", user_id, chat_id)
+            self._notify_unauthorized("callback", user_id, chat_id, sender)
             await self._answer_callback(cq_id, "غير مصرح لك")
             return
         if not isinstance(data, str):
@@ -518,9 +546,12 @@ async def run_bridge(
     client: TelegramClient | None = None,
     state_path: str | Path | None = None,
     once: bool = False,
+    on_unauthorized: Callable[[dict[str, Any]], None] | None = None,
 ) -> None:
     """Create and run the Telegram bridge until stopped (or one poll when ``once``)."""
-    bridge = TelegramBridge(container, config, client=client, state_path=state_path)
+    bridge = TelegramBridge(
+        container, config, client=client, state_path=state_path, on_unauthorized=on_unauthorized,
+    )
     logger.info(
         "telegram bridge starting: allowed_users=%d allowed_chats=%d",
         len(config.allowed_users), len(config.allowed_chats),

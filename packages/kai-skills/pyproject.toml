@@ -14,4 +14,4 @@ dependencies = ['PyYAML']
 include = ["kai_skills*"]
 
 [tool.setuptools.package-data]
-kai_skills = ["builtin_skills/*/SKILL.md"]
+kai_skills = ["builtin_skills/*/SKILL.md", "builtin_skills/*/*/SKILL.md", "builtin_skills/*/*/references/*", "builtin_skills/*/*/templates/*", "builtin_skills/*/*/assets/*", "builtin_skills/*/*/scripts/*"]
