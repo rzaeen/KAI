@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Clock, Info, Loader2, Play, Plus,
-  RefreshCw, Search, ShieldCheck, Square, Trash2, Workflow, XCircle, type LucideIcon,
+  RefreshCw, Search, ShieldCheck, Square, Target, Trash2, Workflow, XCircle, type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n, type Key, type Lang } from "../i18n";
@@ -10,6 +10,7 @@ import type {
 } from "../types";
 import { ErrorState, SkeletonCards, Spinner } from "../components/ui";
 import IconTile from "../components/IconTile";
+import GoalsTab from "./GoalsTab";
 import {
   evidenceStatusHintKey, evidenceStatusLabelKey, normalizeEvidenceStatus,
 } from "../lib/evidence";
@@ -392,6 +393,10 @@ export default function PlansPanel({ notify }: { notify: Notify }) {
   const [actionBusy, setActionBusy] = useState<"run" | "stop" | null>(null);
   const [actionError, setActionError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [tab, setTab] = useState<"plans" | "goals">("plans");
+  const [goalsRefreshNonce, setGoalsRefreshNonce] = useState(0);
+  const [goalsRefreshing, setGoalsRefreshing] = useState(false);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [form, setForm] = useState<PlanFormState>(() => ({
     goal: "", maxParallel: "2", nodes: [makeNodeDraft(1)],
@@ -497,10 +502,10 @@ export default function PlansPanel({ notify }: { notify: Notify }) {
     || planDetail?.status === "running" || planDetail?.status === "queued";
 
   useEffect(() => {
-    if (!hasActivePlan) return;
+    if (tab !== "plans" || !hasActivePlan) return;
     const timer = window.setInterval(() => { void pollRefresh(); }, 2000);
     return () => window.clearInterval(timer);
-  }, [hasActivePlan, pollRefresh]);
+  }, [tab, hasActivePlan, pollRefresh]);
 
   const validation = useMemo(() => validatePlanForm(form, t), [form, t]);
   const showErrors = formAttempted && !validation.ok;
@@ -639,6 +644,29 @@ export default function PlansPanel({ notify }: { notify: Notify }) {
   const detailStatus = planDetail?.status || "";
   const canRun = detailStatus === "queued" || detailStatus === "stopped" || detailStatus === "failed";
   const canStop = detailStatus === "running";
+  const headerRefreshing = tab === "plans" ? refreshing : goalsRefreshing;
+
+  const handleHeaderRefresh = () => {
+    if (tab === "plans") {
+      void refreshAll();
+    } else {
+      setGoalsRefreshNonce((value) => value + 1);
+    }
+  };
+
+  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, current: "plans" | "goals") => {
+    const order: Array<"plans" | "goals"> = ["plans", "goals"];
+    const index = order.indexOf(current);
+    let next = index;
+    if (event.key === "ArrowRight") next = (index + (lang === "ar" ? -1 : 1) + order.length) % order.length;
+    else if (event.key === "ArrowLeft") next = (index + (lang === "ar" ? 1 : -1) + order.length) % order.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = order.length - 1;
+    else return;
+    event.preventDefault();
+    setTab(order[next]);
+    tabRefs.current[next]?.focus();
+  };
 
   return (
     <div className="panel-scroll">
@@ -649,22 +677,60 @@ export default function PlansPanel({ notify }: { notify: Notify }) {
               <IconTile icon={Workflow} size={18} />
               <h1 className="panel-title" style={{ margin: 0 }}>{t("plans")}</h1>
             </div>
-            <p className="panel-sub" style={{ marginTop: "0.35rem" }}>{t("plansSub")}</p>
+            <p className="panel-sub" style={{ marginTop: "0.35rem" }}>{tab === "goals" ? t("goalsSub") : t("plansSub")}</p>
           </div>
           <div className="panel-actions">
             <button
               type="button"
               className="btn"
-              onClick={() => { void refreshAll(); }}
-              disabled={refreshing}
+              onClick={handleHeaderRefresh}
+              disabled={headerRefreshing}
               aria-label={t("refresh")}
               title={t("refresh")}
             >
-              <RefreshCw size={16} className={refreshing ? "spin" : ""} aria-hidden="true" /> {t("refresh")}
+              <RefreshCw size={16} className={headerRefreshing ? "spin" : ""} aria-hidden="true" /> {t("refresh")}
             </button>
           </div>
         </div>
 
+        <div className="plans-tabs" role="tablist" aria-label={t("plansTabsLabel")}>
+          <button
+            type="button"
+            role="tab"
+            id={`${uid}-tab-plans`}
+            aria-selected={tab === "plans"}
+            aria-controls={`${uid}-panel-plans`}
+            tabIndex={tab === "plans" ? 0 : -1}
+            ref={(node) => { tabRefs.current[0] = node; }}
+            className={`plans-tab ${tab === "plans" ? "active" : ""}`.trim()}
+            onClick={() => setTab("plans")}
+            onKeyDown={(event) => handleTabKeyDown(event, "plans")}
+          >
+            <Workflow size={16} aria-hidden="true" /> {t("plansTabDag")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id={`${uid}-tab-goals`}
+            aria-selected={tab === "goals"}
+            aria-controls={`${uid}-panel-goals`}
+            tabIndex={tab === "goals" ? 0 : -1}
+            ref={(node) => { tabRefs.current[1] = node; }}
+            className={`plans-tab ${tab === "goals" ? "active" : ""}`.trim()}
+            onClick={() => setTab("goals")}
+            onKeyDown={(event) => handleTabKeyDown(event, "goals")}
+          >
+            <Target size={16} aria-hidden="true" /> {t("goalsTab")}
+          </button>
+        </div>
+
+        <div
+          id={`${uid}-panel-plans`}
+          role="tabpanel"
+          aria-labelledby={`${uid}-tab-plans`}
+          className="plans-tabpanel"
+          hidden={tab !== "plans"}
+        >
         <section className="card plan-create-card" aria-labelledby={`${uid}-create-title`}>
           <div className="settings-section-head">
             <IconTile icon={Plus} size={18} />
@@ -1111,6 +1177,22 @@ export default function PlansPanel({ notify }: { notify: Notify }) {
               </div>
             )}
           </section>
+        </div>
+        </div>
+
+        <div
+          id={`${uid}-panel-goals`}
+          role="tabpanel"
+          aria-labelledby={`${uid}-tab-goals`}
+          className="plans-tabpanel"
+          hidden={tab !== "goals"}
+        >
+          <GoalsTab
+            notify={notify}
+            active={tab === "goals"}
+            refreshNonce={goalsRefreshNonce}
+            onRefreshingChange={setGoalsRefreshing}
+          />
         </div>
       </div>
     </div>

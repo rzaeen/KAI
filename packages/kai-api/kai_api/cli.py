@@ -772,6 +772,101 @@ def cmd_mcp(args: argparse.Namespace) -> int:
             pass
 
 
+def cmd_goal(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+    from kai_agents import GoalNotFound, GoalValidationError
+
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    action = getattr(args, "goal_action", None) or "list"
+    want_json = bool(getattr(args, "goal_json", False))
+    rc = 0
+
+    async def run() -> int:
+        nonlocal rc
+        try:
+            if action == "start":
+                kwargs: dict[str, Any] = {}
+                for key, attr in (("max_rounds", "max_rounds"), ("max_seconds", "max_seconds"),
+                                  ("max_tokens", "max_tokens")):
+                    value = getattr(args, attr, None)
+                    if value is not None:
+                        kwargs[key] = value
+                goal = container.goal_runner.create_goal(args.goal, args.criteria, **kwargs)
+                final = await container.goal_runner.run(goal["id"])
+                if want_json:
+                    print(json.dumps({"goal": final}, ensure_ascii=False, indent=2))
+                else:
+                    print(f"Goal {final.get('id')} finished: {final.get('status')}")
+                    if final.get("error"):
+                        print(f"Reason: {final['error']}")
+                    for item in final.get("rounds") or []:
+                        print(f"  round {item['round_no']}\t[{item['approach']}]\t{item['evidence_status'] or '-'}\tok={item['ok']}")
+            elif action == "list":
+                goals = container.goal_runner.list_goals(limit=50)
+                if want_json:
+                    print(json.dumps({"goals": goals}, ensure_ascii=False, indent=2))
+                else:
+                    print(f"Goals ({len(goals)}):")
+                    for g in goals:
+                        prog = g.get("progress") or {}
+                        print(f"  {g['id']}\t{g['status']}\t{prog.get('current_round', 0)}/{prog.get('max_rounds', 0)}\t{g['goal'][:80]}")
+            elif action == "show":
+                try:
+                    goal_id = int(args.goal_id)
+                except (TypeError, ValueError):
+                    print("goal show: id must be an integer", file=sys.stderr)
+                    return 1
+                goal = container.goal_runner.get_goal(goal_id)
+                if goal is None:
+                    print(f"goal: goal '{goal_id}' not found", file=sys.stderr)
+                    return 1
+                if want_json:
+                    print(json.dumps({"goal": goal}, ensure_ascii=False, indent=2))
+                else:
+                    print(f"# Goal {goal['id']} — {goal['status']}")
+                    print(f"Goal: {goal['goal']}")
+                    print(f"Done criteria: {goal['done_criteria']}")
+                    print(f"Rounds: {goal['current_round']}/{goal['max_rounds']} | tokens: {goal['used_tokens']}/{goal['max_tokens']} | seconds: {goal['used_seconds']:.1f}/{goal['max_seconds']:g}")
+                    if goal.get("error"):
+                        print(f"Reason: {goal['error']}")
+                    for item in goal.get("rounds") or []:
+                        print(f"  round {item['round_no']}\t[{item['approach']}]\t{item['evidence_status'] or '-'}\tok={item['ok']}")
+            else:
+                print("unknown goal action", file=sys.stderr)
+                return 2
+        except (GoalValidationError, GoalNotFound, ValueError) as exc:
+            print(f"goal: {getattr(exc, 'message', None) or exc}", file=sys.stderr)
+            return 1
+        finally:
+            try:
+                await container.goal_runner.stop_all()
+            except Exception:
+                pass
+            try:
+                await container.plan_runner.stop_all()
+            except Exception:
+                pass
+            try:
+                await container.mcp.close()
+            except Exception:
+                pass
+        return rc
+
+    try:
+        return asyncio.run(run())
+    finally:
+        try:
+            container.plans.close()
+        except Exception:
+            pass
+        try:
+            container.bots.close()
+            container.memory.close()
+            container.scheduler_store.close()
+        except Exception:
+            pass
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
@@ -938,6 +1033,23 @@ def build_parser() -> argparse.ArgumentParser:
     md.add_argument("id")
     md.add_argument("--json", action="store_true", dest="mcp_json", default=argparse.SUPPRESS)
     mp.set_defaults(func=cmd_mcp)
+
+    gl = sub.add_parser("goal", help="manage persistent goals: start, list, show")
+    gl.add_argument("--json", action="store_true", dest="goal_json", default=False)
+    gla = gl.add_subparsers(dest="goal_action")
+    gl_start = gla.add_parser("start", help="create a persistent goal, run it and wait for the final status")
+    gl_start.add_argument("--goal", required=True)
+    gl_start.add_argument("--criteria", required=True)
+    gl_start.add_argument("--max-rounds", type=int, default=None, dest="max_rounds")
+    gl_start.add_argument("--max-seconds", type=float, default=None, dest="max_seconds")
+    gl_start.add_argument("--max-tokens", type=int, default=None, dest="max_tokens")
+    gl_start.add_argument("--json", action="store_true", dest="goal_json", default=argparse.SUPPRESS)
+    gl_list = gla.add_parser("list", help="list persistent goals with progress")
+    gl_list.add_argument("--json", action="store_true", dest="goal_json", default=argparse.SUPPRESS)
+    gl_show = gla.add_parser("show", help="show one goal and its rounds")
+    gl_show.add_argument("goal_id", help="goal id")
+    gl_show.add_argument("--json", action="store_true", dest="goal_json", default=argparse.SUPPRESS)
+    gl.set_defaults(func=cmd_goal)
 
     s = sub.add_parser("serve", help="run the gateway and desktop web UI")
     s.add_argument("--host", default="127.0.0.1")

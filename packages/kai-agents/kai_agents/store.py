@@ -14,7 +14,79 @@ RUN_STATUSES = ("queued", "running", "completed", "verified", "reported_done", "
 NODE_STATUSES = ("pending", "running", "done", "failed", "skipped")
 TERMINAL_RUN_STATUSES = ("completed", "verified", "reported_done", "failed", "stopped")
 
+GOAL_STATUSES = ("queued", "running", "paused", "completed", "completed_unverified", "failed", "stopped")
+TERMINAL_GOAL_STATUSES = ("completed", "completed_unverified", "failed", "stopped")
+GOAL_APPROACHES = ("direct", "stepwise", "verify-first")
+DEFAULT_GOAL_MAX_ROUNDS = 3
+DEFAULT_GOAL_MAX_SECONDS = 300
+DEFAULT_GOAL_MAX_TOKENS = 50000
+MIN_GOAL_MAX_ROUNDS, MAX_GOAL_MAX_ROUNDS = 1, 10
+MIN_GOAL_MAX_SECONDS, MAX_GOAL_MAX_SECONDS = 30, 3600
+MIN_GOAL_MAX_TOKENS, MAX_GOAL_MAX_TOKENS = 1000, 500000
+
 _UNSET = object()
+
+
+class GoalValidationError(ValueError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class GoalNotFound(KeyError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+    def __str__(self) -> str:
+        return self.message
+
+
+class GoalStateError(RuntimeError):
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+def _validate_goal_status(status: str) -> str:
+    if status not in GOAL_STATUSES:
+        raise ValueError(f"unsupported goal status '{status}'")
+    return status
+
+
+def validate_goal_input(goal: Any, done_criteria: Any, *,
+                        max_rounds: Any = DEFAULT_GOAL_MAX_ROUNDS,
+                        max_seconds: Any = DEFAULT_GOAL_MAX_SECONDS,
+                        max_tokens: Any = DEFAULT_GOAL_MAX_TOKENS) -> dict[str, Any]:
+    if not isinstance(goal, str):
+        raise GoalValidationError("goal must be a string")
+    goal_text = goal.strip()
+    if not (1 <= len(goal_text) <= 2000):
+        raise GoalValidationError("goal must be 1-2000 characters")
+    if not isinstance(done_criteria, str):
+        raise GoalValidationError("done_criteria must be a string")
+    criteria_text = done_criteria.strip()
+    if not (1 <= len(criteria_text) <= 2000):
+        raise GoalValidationError("done_criteria must be 1-2000 characters")
+    if isinstance(max_rounds, bool) or not isinstance(max_rounds, int):
+        raise GoalValidationError("max_rounds must be an integer between 1 and 10")
+    if not (MIN_GOAL_MAX_ROUNDS <= max_rounds <= MAX_GOAL_MAX_ROUNDS):
+        raise GoalValidationError("max_rounds must be between 1 and 10")
+    if isinstance(max_seconds, bool) or not isinstance(max_seconds, (int, float)):
+        raise GoalValidationError("max_seconds must be a number between 30 and 3600")
+    if not (MIN_GOAL_MAX_SECONDS <= float(max_seconds) <= MAX_GOAL_MAX_SECONDS):
+        raise GoalValidationError("max_seconds must be between 30 and 3600")
+    if isinstance(max_tokens, bool) or not isinstance(max_tokens, int):
+        raise GoalValidationError("max_tokens must be an integer between 1000 and 500000")
+    if not (MIN_GOAL_MAX_TOKENS <= max_tokens <= MAX_GOAL_MAX_TOKENS):
+        raise GoalValidationError("max_tokens must be between 1000 and 500000")
+    return {
+        "goal": goal_text,
+        "done_criteria": criteria_text,
+        "max_rounds": int(max_rounds),
+        "max_seconds": float(max_seconds),
+        "max_tokens": int(max_tokens),
+    }
 
 
 class PlanNotFound(KeyError):
@@ -79,6 +151,40 @@ class PlanStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_plan_nodes_run ON plan_nodes(run_id);
                 CREATE INDEX IF NOT EXISTS idx_plan_runs_created ON plan_runs(created_at);
+                CREATE TABLE IF NOT EXISTS goal_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    goal TEXT NOT NULL,
+                    done_criteria TEXT NOT NULL,
+                    max_rounds INTEGER NOT NULL DEFAULT 3,
+                    max_seconds REAL NOT NULL DEFAULT 300,
+                    max_tokens INTEGER NOT NULL DEFAULT 50000,
+                    used_seconds REAL NOT NULL DEFAULT 0,
+                    used_tokens INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'queued'
+                        CHECK (status IN ('queued','running','paused','completed','completed_unverified','failed','stopped')),
+                    current_round INTEGER NOT NULL DEFAULT 0,
+                    approach_history_json TEXT NOT NULL DEFAULT '[]',
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS goal_rounds (
+                    goal_id INTEGER NOT NULL REFERENCES goal_runs(id) ON DELETE CASCADE,
+                    round_no INTEGER NOT NULL,
+                    approach TEXT NOT NULL DEFAULT 'direct',
+                    prompt TEXT NOT NULL DEFAULT '',
+                    output TEXT NOT NULL DEFAULT '',
+                    evidence_status TEXT NOT NULL DEFAULT '',
+                    ok INTEGER NOT NULL DEFAULT 0,
+                    failure_signature TEXT NOT NULL DEFAULT '',
+                    tokens INTEGER NOT NULL DEFAULT 0,
+                    seconds REAL NOT NULL DEFAULT 0,
+                    started_at REAL,
+                    finished_at REAL,
+                    PRIMARY KEY (goal_id, round_no)
+                );
+                CREATE INDEX IF NOT EXISTS idx_goal_rounds_goal ON goal_rounds(goal_id, round_no);
+                CREATE INDEX IF NOT EXISTS idx_goal_runs_created ON goal_runs(created_at);
                 """
             )
             self._conn.commit()
@@ -287,6 +393,200 @@ class PlanStore:
         return self.get_plan(run_id)
 
 
+    # ------------------------------------------------------------ persistent goals
+    @staticmethod
+    def _goal_dict(row: sqlite3.Row, rounds: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        data = dict(row)
+        try:
+            history = json.loads(data.get("approach_history_json") or "[]")
+            if not isinstance(history, list):
+                history = []
+        except Exception:
+            history = []
+        out = {
+            "id": int(data["id"]),
+            "goal": str(data.get("goal") or ""),
+            "done_criteria": str(data.get("done_criteria") or ""),
+            "max_rounds": int(data.get("max_rounds") or DEFAULT_GOAL_MAX_ROUNDS),
+            "max_seconds": float(data.get("max_seconds") or DEFAULT_GOAL_MAX_SECONDS),
+            "max_tokens": int(data.get("max_tokens") or DEFAULT_GOAL_MAX_TOKENS),
+            "used_seconds": float(data.get("used_seconds") or 0.0),
+            "used_tokens": int(data.get("used_tokens") or 0),
+            "status": str(data.get("status") or "queued"),
+            "current_round": int(data.get("current_round") or 0),
+            "approach_history_json": data.get("approach_history_json") or "[]",
+            "approach_history": history,
+            "error": str(data.get("error") or ""),
+            "created_at": float(data.get("created_at") or 0.0),
+            "updated_at": float(data.get("updated_at") or 0.0),
+            "rounds": rounds if rounds is not None else [],
+        }
+        return out
+
+    @staticmethod
+    def _round_dict(row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        return {
+            "goal_id": int(data["goal_id"]),
+            "round_no": int(data["round_no"]),
+            "approach": str(data.get("approach") or "direct"),
+            "prompt": str(data.get("prompt") or ""),
+            "output": str(data.get("output") or ""),
+            "evidence_status": str(data.get("evidence_status") or ""),
+            "ok": bool(data.get("ok")),
+            "failure_signature": str(data.get("failure_signature") or ""),
+            "tokens": int(data.get("tokens") or 0),
+            "seconds": float(data.get("seconds") or 0.0),
+            "started_at": data.get("started_at"),
+            "finished_at": data.get("finished_at"),
+        }
+
+    def create_goal(self, goal: Any, done_criteria: Any, *, max_rounds: Any = DEFAULT_GOAL_MAX_ROUNDS,
+                    max_seconds: Any = DEFAULT_GOAL_MAX_SECONDS,
+                    max_tokens: Any = DEFAULT_GOAL_MAX_TOKENS) -> dict[str, Any]:
+        values = validate_goal_input(goal, done_criteria, max_rounds=max_rounds,
+                                     max_seconds=max_seconds, max_tokens=max_tokens)
+        now = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                """INSERT INTO goal_runs(goal, done_criteria, max_rounds, max_seconds, max_tokens,
+                                         used_seconds, used_tokens, status, current_round,
+                                         approach_history_json, error, created_at, updated_at)
+                   VALUES (?,?,?,?,?,0,0,'queued',0,'[]','',?,?)""",
+                (values["goal"], values["done_criteria"], values["max_rounds"], values["max_seconds"],
+                 values["max_tokens"], now, now),
+            )
+            self._conn.commit()
+            gid = int(cur.lastrowid)
+        return self.get_goal(gid) or {}
+
+    def get_goal(self, goal_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM goal_runs WHERE id=?", (int(goal_id),)).fetchone()
+            if row is None:
+                return None
+            rounds = self._conn.execute(
+                "SELECT * FROM goal_rounds WHERE goal_id=? ORDER BY round_no ASC", (int(goal_id),)
+            ).fetchall()
+            return self._goal_dict(row, [self._round_dict(r) for r in rounds])
+
+    def list_goals(self, limit: int = 50) -> list[dict[str, Any]]:
+        try:
+            limit_value = int(limit)
+        except (TypeError, ValueError):
+            limit_value = 50
+        limit_value = max(1, min(50, limit_value))
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM goal_runs ORDER BY created_at DESC, id DESC LIMIT ?", (limit_value,)
+            ).fetchall()
+            out: list[dict[str, Any]] = []
+            for row in rows:
+                item = self._goal_dict(row, None)
+                item.pop("rounds", None)
+                item["rounds_count"] = item["current_round"]
+                item["progress"] = {
+                    "current_round": item["current_round"],
+                    "max_rounds": item["max_rounds"],
+                    "used_tokens": item["used_tokens"],
+                    "max_tokens": item["max_tokens"],
+                    "used_seconds": item["used_seconds"],
+                    "max_seconds": item["max_seconds"],
+                }
+                out.append(item)
+            return out
+
+    def update_goal(self, goal_id: int, *, status: str | None = None,
+                    used_seconds: float | None = None, used_tokens: int | None = None,
+                    current_round: int | None = None, approach_history: list[Any] | None = None,
+                    error: str | None = None, updated_at: float | None = None) -> dict[str, Any] | None:
+        fields: list[str] = ["updated_at=?"]
+        params: list[Any] = [float(updated_at if updated_at is not None else time.time())]
+        if status is not None:
+            fields.append("status=?")
+            params.append(_validate_goal_status(status))
+        if used_seconds is not None:
+            fields.append("used_seconds=?")
+            params.append(max(0.0, float(used_seconds)))
+        if used_tokens is not None:
+            fields.append("used_tokens=?")
+            params.append(max(0, int(used_tokens)))
+        if current_round is not None:
+            fields.append("current_round=?")
+            params.append(max(0, int(current_round)))
+        if approach_history is not None:
+            if not isinstance(approach_history, (list, tuple)):
+                raise ValueError("approach_history must be a list")
+            fields.append("approach_history_json=?")
+            params.append(json.dumps(list(approach_history), ensure_ascii=False))
+        if error is not None:
+            fields.append("error=?")
+            params.append(str(error))
+        params.append(int(goal_id))
+        with self._lock:
+            cur = self._conn.execute(f"UPDATE goal_runs SET {', '.join(fields)} WHERE id=?", params)
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_goal(goal_id)
+
+    def add_goal_round(self, goal_id: int, *, round_no: int | None = None, approach: str = "direct",
+                       prompt: str = "", output: str = "", evidence_status: str = "", ok: bool = False,
+                       failure_signature: str = "", tokens: int = 0, seconds: float = 0.0,
+                       started_at: float | None = None, finished_at: float | None = None) -> dict[str, Any]:
+        gid = int(goal_id)
+        with self._lock:
+            if self._conn.execute("SELECT id FROM goal_runs WHERE id=?", (gid,)).fetchone() is None:
+                raise GoalNotFound(f"goal '{gid}' not found")
+            if round_no is None:
+                row = self._conn.execute(
+                    "SELECT COALESCE(MAX(round_no), 0) AS mx FROM goal_rounds WHERE goal_id=?", (gid,)
+                ).fetchone()
+                no = int(row["mx"] or 0) + 1
+            else:
+                no = int(round_no)
+            try:
+                self._conn.execute(
+                    """INSERT INTO goal_rounds(goal_id, round_no, approach, prompt, output, evidence_status,
+                                               ok, failure_signature, tokens, seconds, started_at, finished_at)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (gid, no, str(approach or "direct"), str(prompt or ""), str(output or ""),
+                     str(evidence_status or ""), 1 if ok else 0, str(failure_signature or ""),
+                     max(0, int(tokens or 0)), max(0.0, float(seconds or 0.0)), started_at, finished_at),
+                )
+                self._conn.commit()
+            except sqlite3.IntegrityError:
+                self._conn.rollback()
+                raise ValueError(f"goal round {no} already exists for goal {gid}") from None
+            row = self._conn.execute(
+                "SELECT * FROM goal_rounds WHERE goal_id=? AND round_no=?", (gid, no)
+            ).fetchone()
+            return self._round_dict(row)
+
+    def get_goal_round(self, goal_id: int, round_no: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM goal_rounds WHERE goal_id=? AND round_no=?", (int(goal_id), int(round_no))
+            ).fetchone()
+            return self._round_dict(row) if row else None
+
+    def list_goal_rounds(self, goal_id: int) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM goal_rounds WHERE goal_id=? ORDER BY round_no ASC", (int(goal_id),)
+            ).fetchall()
+            return [self._round_dict(r) for r in rows]
+
+    def delete_goal(self, goal_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM goal_runs WHERE id=?", (int(goal_id),))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+
 __all__ = [
     "PlanStore", "PlanNotFound", "RUN_STATUSES", "NODE_STATUSES", "TERMINAL_RUN_STATUSES",
+    "GOAL_STATUSES", "TERMINAL_GOAL_STATUSES", "GOAL_APPROACHES",
+    "DEFAULT_GOAL_MAX_ROUNDS", "DEFAULT_GOAL_MAX_SECONDS", "DEFAULT_GOAL_MAX_TOKENS",
+    "GoalValidationError", "GoalNotFound", "GoalStateError", "validate_goal_input",
 ]

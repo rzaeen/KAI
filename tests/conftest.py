@@ -72,6 +72,11 @@ def container(tmp_path, tmp_workspace):
                 _asyncio.run(c.mcp.close())
             except Exception:
                 pass
+        if getattr(c, "goal_runner", None) is not None:
+            try:
+                _asyncio.run(c.goal_runner.stop_all())
+            except Exception:
+                pass
         if getattr(c, "plan_runner", None) is not None:
             try:
                 _asyncio.run(c.plan_runner.stop_all())

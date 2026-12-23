@@ -189,6 +189,14 @@ class PlanCreateBody(BaseModel):
     max_parallel: Any = 2
 
 
+class GoalCreateBody(BaseModel):
+    goal: Any = None
+    done_criteria: Any = None
+    max_rounds: Any = None
+    max_seconds: Any = None
+    max_tokens: Any = None
+
+
 class McpServerBody(BaseModel):
     name: Any = None
     command: Any = None
@@ -1024,6 +1032,81 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             return {"plan": plan}
         except Exception as exc:
             raise _plan_error(exc)
+
+    # ---------------- persistent goals ----------------
+    def _goal_error(exc: Exception) -> HTTPException:
+        status = 400
+        message = "invalid goal operation"
+        try:
+            from kai_agents import GoalNotFound, GoalStateError, GoalValidationError
+            if isinstance(exc, GoalNotFound):
+                status = 404
+            elif isinstance(exc, (GoalValidationError, GoalStateError, ValueError)):
+                status = 400
+            message = getattr(exc, "message", None) or str(exc) or message
+        except Exception:
+            message = "invalid goal operation"
+        return HTTPException(status_code=status, detail=message)
+
+    @app.post("/api/goals", dependencies=auth)
+    def create_goal(body: GoalCreateBody) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {}
+        for key in ("max_rounds", "max_seconds", "max_tokens"):
+            value = getattr(body, key)
+            if value is not None:
+                kwargs[key] = value
+        try:
+            goal = container.goal_runner.create_goal(body.goal, body.done_criteria, **kwargs)
+        except Exception as exc:
+            raise _goal_error(exc)
+        return {"goal": goal}
+
+    @app.get("/api/goals", dependencies=auth)
+    def list_goals(limit: int = 50) -> dict[str, Any]:
+        try:
+            return {"goals": container.goal_runner.list_goals(limit=limit)}
+        except Exception as exc:
+            raise _goal_error(exc)
+
+    @app.get("/api/goals/{goal_id}", dependencies=auth)
+    def get_goal(goal_id: int) -> dict[str, Any]:
+        try:
+            goal = container.goal_runner.get_goal(goal_id)
+            if goal is None:
+                from kai_agents import GoalNotFound
+                raise GoalNotFound(f"goal '{goal_id}' not found")
+            return {"goal": goal}
+        except Exception as exc:
+            raise _goal_error(exc)
+
+    @app.post("/api/goals/{goal_id}/start", dependencies=auth)
+    async def start_goal(goal_id: int) -> dict[str, Any]:
+        try:
+            container.goal_runner.start(goal_id)
+            return {"goal": container.goal_runner.get_goal(goal_id)}
+        except Exception as exc:
+            raise _goal_error(exc)
+
+    @app.post("/api/goals/{goal_id}/pause", dependencies=auth)
+    async def pause_goal(goal_id: int) -> dict[str, Any]:
+        try:
+            return {"goal": await container.goal_runner.pause(goal_id)}
+        except Exception as exc:
+            raise _goal_error(exc)
+
+    @app.post("/api/goals/{goal_id}/resume", dependencies=auth)
+    async def resume_goal(goal_id: int) -> dict[str, Any]:
+        try:
+            return {"goal": await container.goal_runner.resume(goal_id)}
+        except Exception as exc:
+            raise _goal_error(exc)
+
+    @app.post("/api/goals/{goal_id}/stop", dependencies=auth)
+    async def stop_goal(goal_id: int) -> dict[str, Any]:
+        try:
+            return {"goal": await container.goal_runner.stop(goal_id)}
+        except Exception as exc:
+            raise _goal_error(exc)
 
     # ---------------- tasks ----------------
     @app.get("/api/tasks", dependencies=auth)

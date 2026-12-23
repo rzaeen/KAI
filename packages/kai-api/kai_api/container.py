@@ -11,7 +11,14 @@ import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from kai_agents import DelegateTaskTool, DelegationLimits, DelegationManager, PlanStore, TaskGraphRunner
+from kai_agents import (
+    DelegateTaskTool,
+    DelegationLimits,
+    DelegationManager,
+    PersistentGoalRunner,
+    PlanStore,
+    TaskGraphRunner,
+)
 from kai_core import (
     AgentLoop,
     ContextManager,
@@ -181,9 +188,10 @@ class AppContainer:
         self.bots = BotService(self)
         self.bot_dispatcher = BotDispatcher(self, self.bots)
 
-        # TaskGraph plan runs (plans.db) with a background runner.
+        # TaskGraph plan runs and persistent goals share plans.db, each with a background runner.
         self.plans = PlanStore(self.data_dir / "plans.db")
         self.plan_runner = TaskGraphRunner(self.plans, self._run_plan_node)
+        self.goal_runner = PersistentGoalRunner(self.plans, self._run_goal_round)
 
         self._start_channels = bool(start_channels)
         self.channels = None
@@ -433,6 +441,10 @@ class AppContainer:
             except Exception:
                 pass
         try:
+            await self.goal_runner.stop_all()
+        except Exception:
+            pass
+        try:
             await self.plan_runner.stop_all()
         except Exception:
             pass
@@ -588,6 +600,75 @@ class AppContainer:
             return {"ok": False, "output": content, "error": "; ".join(errors),
                     "evidence_status": evidence_status}
         return {"ok": True, "output": content, "error": "", "evidence_status": evidence_status}
+
+    async def _run_goal_round(self, prompt: str, child_session_id: str) -> dict[str, Any]:
+        """Headless child agent for one persistent-goal round (no delegation)."""
+        settings = self.settings
+        loop = AgentLoop(
+            router=self.router,
+            tools=self.tools.without({"delegate_task"}),
+            memory=self.memory,
+            permissions=PermissionEngine(
+                workspace=str(self.workspace),
+                auto_approve=set(settings.get("auto_approve") or []),
+                approval_callback=None,
+            ),
+            context=ContextManager(max_context_tokens=int(settings.get("max_context_tokens", 24000))),
+            workspace=str(self.workspace),
+            allowed_roots=[str(r) for r in (settings.get("allowed_roots") or [])],
+            max_steps=int(settings.get("max_steps", 12)),
+            max_seconds=float(settings.get("max_seconds", 180)),
+            max_tool_calls=int(settings.get("max_tool_calls", 24)),
+            max_tokens=int(settings.get("max_tokens", 60000)),
+            temperature=float(settings.get("temperature", 0.7)),
+            max_output_tokens=int(settings.get("max_output_tokens", 2048)),
+            skill_provider=self.skills,
+            skills_auto_route=bool(settings.get("skills_auto_route", True)),
+            routing_enabled=bool(settings.get("routing_enabled", False)),
+            routing_chains=settings.get("routing_chains") if isinstance(settings.get("routing_chains"), dict) else {},
+            memory_recall_tokens=int(settings.get("memory_recall_tokens", 600)),
+        )
+        started = time.monotonic()
+        content = ""
+        errors: list[str] = []
+        evidence_status = ""
+        tokens = 0
+        failed_tools: list[str] = []
+        async for ev in loop.run(
+            child_session_id, prompt, model_ref=self._model_ref(None), agent_mode=True,
+            session_source="subagent",
+        ):
+            kind = ev.get("type")
+            if kind == "done":
+                content = ev.get("content") or content
+                evidence_status = str(ev.get("evidence_status") or evidence_status)
+                usage = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
+                try:
+                    tokens = max(tokens, int(usage.get("total_tokens") or 0))
+                except (TypeError, ValueError):
+                    pass
+            elif kind == "error":
+                errors.append(str(ev.get("message") or "error"))
+            elif kind == "tool_result" and not ev.get("ok"):
+                failed_tools.append(str(ev.get("name") or "tool"))
+        seconds = time.monotonic() - started
+        if errors:
+            failure_signature = "error:" + " ".join(str(errors[0]).split())[:120]
+        elif evidence_status != "verified":
+            failure_signature = f"evidence:{evidence_status or 'missing'}"
+            if failed_tools:
+                failure_signature += ";tools=" + ",".join(sorted(set(failed_tools))[:5])
+        else:
+            failure_signature = ""
+        return {
+            "ok": not errors,
+            "output": content,
+            "error": "; ".join(errors),
+            "evidence_status": evidence_status,
+            "tokens": tokens,
+            "seconds": seconds,
+            "failure_signature": failure_signature,
+        }
 
     async def _run_subagent(self, task: str, child_session_id: str) -> str:
         parent_cb = self._approval_cb_var.get()

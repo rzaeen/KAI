@@ -532,6 +532,66 @@ export interface PlanCreatePayload {
   max_parallel?: number;
 }
 
+export type GoalStatus =
+  | "queued"
+  | "running"
+  | "paused"
+  | "completed"
+  | "completed_unverified"
+  | "failed"
+  | "stopped";
+
+export interface GoalSummary {
+  id: string | number;
+  goal: string;
+  done_criteria: string;
+  status: GoalStatus | string;
+  max_rounds: number;
+  current_round: number;
+  used_seconds: number;
+  used_tokens: number;
+  max_seconds: number;
+  max_tokens: number;
+  created_at: number | string;
+  updated_at: number | string;
+  error?: string | null;
+}
+
+export interface GoalRound {
+  round_no: number;
+  approach: string;
+  prompt: string;
+  output?: string | null;
+  evidence_status?: string | null;
+  ok: boolean | null;
+  failure_signature?: string | null;
+  tokens?: number | null;
+  seconds?: number | null;
+  started_at?: number | string | null;
+  finished_at?: number | string | null;
+}
+
+export interface GoalDetail extends GoalSummary {
+  approach_history?: unknown;
+  rounds?: GoalRound[];
+}
+
+export interface GoalsResponse {
+  goals: GoalSummary[];
+}
+
+export interface GoalResponse {
+  goal: GoalDetail | GoalSummary;
+}
+
+export interface GoalCreatePayload {
+  goal: string;
+  done_criteria: string;
+  max_rounds?: number;
+  max_seconds?: number;
+  max_tokens?: number;
+}
+
 export type SessionExportFormat = "markdown" | "json";
 
 export interface SessionExportResult {
