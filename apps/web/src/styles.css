@@ -579,6 +579,84 @@ button:disabled:not(.input):not(.select) { opacity: 0.55; }
 .skill-instructions { background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--kai-radius-md); padding: 0.8rem 1rem; overflow-wrap: anywhere; }
 .skill-instructions-empty { padding: 1.4rem 1rem; }
 
+.skill-tabs {
+  display: inline-flex; align-items: center; gap: 0.25rem; flex-wrap: wrap; padding: 3px;
+  background: var(--bg-elev); border: 1px solid var(--border); border-radius: 999px; margin-bottom: 1rem;
+}
+.skill-tab {
+  display: inline-flex; align-items: center; gap: 0.4rem; min-height: 34px; padding: 0.25rem 0.8rem;
+  border: none; border-radius: 999px; background: transparent; color: var(--text-muted);
+  font-size: 0.82rem; font-weight: 600;
+}
+.skill-tab:hover { color: var(--text); }
+.skill-tab.active { background: var(--accent-soft); color: var(--accent); }
+[data-theme="light"] .skill-tab.active { color: var(--kai-color-accent-text); }
+.skill-card-disabled { border-style: dashed; }
+.skill-actions { flex-wrap: wrap; }
+.skill-instructions-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.45rem; }
+.skill-instructions-head .skill-detail-heading { margin: 0; }
+.skill-raw-content {
+  margin: 0.5rem 0 0; padding: 0.7rem 0.85rem; background: var(--bg-input);
+  border: 1px solid var(--border); border-radius: var(--kai-radius-md);
+  font-family: var(--kai-font-mono); font-size: 0.78rem; line-height: 1.7;
+  white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; max-height: 50vh;
+  color: var(--text); text-align: start; unicode-bidi: plaintext;
+}
+.skill-warnings { display: grid; gap: 0.6rem; }
+.skill-catalog-toolbar { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; margin-bottom: 0.9rem; }
+.skill-search-wrap { position: relative; flex: 1; min-width: 210px; }
+.skill-search-icon { position: absolute; inset-inline-start: 10px; top: 50%; transform: translateY(-50%); color: var(--text-faint); pointer-events: none; }
+.skill-filter-select { width: auto; min-width: 140px; max-width: 210px; }
+.skill-files { display: grid; gap: 0.15rem; border-top: 1px solid var(--border); padding-top: 0.8rem; }
+.skill-files-body { display: grid; gap: 0.15rem; }
+.skill-file-list { list-style: none; margin: 0.3rem 0 0; padding: 0; display: grid; gap: 0.35rem; }
+.skill-file-row {
+  width: 100%; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+  min-height: 40px; padding: 0.5rem 0.6rem; text-align: start; color: var(--text);
+  background: var(--bg-panel); border: 1px solid var(--border-subtle); border-radius: var(--kai-radius-md);
+}
+.skill-file-row:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.skill-file-row[aria-pressed="true"] { border-color: var(--kai-color-border-accent); background: var(--accent-soft); }
+.skill-file-row > svg { color: var(--accent); flex-shrink: 0; }
+.skill-file-path { flex: 1; min-width: 120px; font-size: 0.8rem; overflow-wrap: anywhere; }
+.skill-file-size { font-size: 0.74rem; color: var(--text-muted); white-space: nowrap; }
+.skill-file-viewer { margin-top: 0.55rem; padding: 0.6rem 0.7rem; background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--kai-radius-md); }
+.skill-file-viewer-head { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; font-size: 0.8rem; }
+.skill-dialog-body { display: grid; gap: 0.8rem; }
+.skill-dialog-actions { display: flex; gap: 0.5rem; justify-content: flex-end; flex-wrap: wrap; margin-top: 0.2rem; }
+.skill-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.skill-source-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+.skill-source-option {
+  display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.6rem 0.65rem; cursor: pointer;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--kai-radius-md); font-size: 0.84rem;
+}
+.skill-source-option.selected { border-color: var(--kai-color-border-accent); background: var(--accent-soft); }
+.skill-source-option input { margin-top: 0.2rem; accent-color: var(--accent); flex-shrink: 0; }
+.skill-source-option > span { display: grid; gap: 0.12rem; min-width: 0; }
+.skill-source-hint { color: var(--text-muted); font-size: 0.74rem; line-height: 1.5; overflow-wrap: anywhere; }
+.skill-check { display: flex; align-items: flex-start; gap: 0.5rem; margin-top: 0.45rem; font-size: 0.82rem; line-height: 1.6; cursor: pointer; }
+.skill-check input { margin-top: 0.25rem; accent-color: var(--accent); flex-shrink: 0; }
+.skill-danger-box { border-color: color-mix(in srgb, var(--warn) 50%, transparent); }
+.skill-success-meta { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-top: 0.15rem; font-size: 0.84rem; }
+.skill-scan { display: grid; gap: 0.45rem; padding: 0.75rem 0.85rem; background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--kai-radius-md); }
+.skill-scan-head { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
+.skill-scan-head .skill-detail-heading { margin: 0; }
+.skill-finding-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.skill-finding {
+  display: flex; align-items: flex-start; gap: 0.5rem; flex-wrap: wrap; padding: 0.45rem 0.5rem;
+  background: var(--bg-panel); border: 1px solid var(--border-subtle); border-radius: var(--kai-radius-sm); font-size: 0.8rem;
+}
+.skill-finding-body { flex: 1; min-width: 180px; display: grid; gap: 0.12rem; }
+.skill-finding-rule { font-size: 0.72rem; color: var(--text-muted); }
+.skill-finding-msg { line-height: 1.55; overflow-wrap: anywhere; }
+.skill-finding-loc { font-size: 0.72rem; color: var(--text-muted); overflow-wrap: anywhere; }
+
+@media (max-width: 620px) {
+  .skill-source-options { grid-template-columns: 1fr; }
+  .skill-filter-select { flex: 1 1 150px; max-width: none; }
+  .skill-dialog-actions .btn { flex: 1 1 auto; }
+}
+
 /* ---------- connections ---------- */
 .conn-grid { display: grid; gap: 1rem; }
 .conn-load-error { margin-bottom: 1rem; }

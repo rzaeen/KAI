@@ -78,11 +78,38 @@ export interface SkillSummary {
   source_trusted?: boolean;
   /** فئة اختيارية إن وفّرها الخادم أو ملف المهارة. */
   category?: string;
+  /** حالة التفعيل من السجل (GET /api/skills و /api/skills/catalog). */
+  enabled?: boolean;
+  disabled?: boolean;
+  revoked?: boolean;
+  revocation_reason?: string;
+  tags?: string[];
+  triggers?: string[];
+  platforms?: string[];
+  related_skills?: string[];
+  requires_tools?: string[];
+  references_count?: number;
+  files_count?: number;
+  /** تظهر في استجابة الكتالوج. */
+  builtin?: boolean;
+  installed?: boolean;
+  managed?: boolean;
+}
+
+export interface SkillFile {
+  path: string;
+  kind: string;
+  size: number;
+  /** اختياري إن أضافه الخادم مستقبلاً لعرض محتوى المرجع. */
+  content?: string;
 }
 
 export interface SkillFull extends SkillSummary {
   instructions: string;
   metadata: Record<string, unknown>;
+  /** نص SKILL.md الخام كما يعيده GET /api/skills/{name}. */
+  content?: string;
+  files?: SkillFile[];
 }
 
 export interface RevokedSkill {
@@ -97,6 +124,65 @@ export interface SkillsResponse {
   errors: Record<string, string[]>;
   revoked?: RevokedSkill[];
   revocation_errors?: string[];
+  disabled?: string[];
+  disabled_errors?: string[];
+  lock_errors?: string[];
+}
+
+export interface SkillsCatalogResponse {
+  skills: SkillSummary[];
+  disabled: string[];
+  errors: Record<string, string[]>;
+  revocation_errors: string[];
+}
+
+export interface SkillScanFinding {
+  rule: string;
+  severity: string;
+  message: string;
+  path?: string;
+  line?: number;
+}
+
+export interface SkillScanResult {
+  severity: string;
+  findings: SkillScanFinding[];
+  scanned_files?: number;
+  scanned_bytes?: number;
+  truncated?: boolean;
+}
+
+export interface SkillMutationResult {
+  skill: SkillFull;
+  scan: SkillScanResult | null;
+}
+
+export interface SkillInstallPayload {
+  source: "local" | "github" | "zip";
+  identifier: string;
+  commit?: string;
+  allow_branch?: boolean;
+  allow_dangerous?: boolean;
+}
+
+export interface SkillUpdatePayload {
+  force?: boolean;
+  allow_dangerous?: boolean;
+}
+
+export interface SkillStateResponse {
+  name: string;
+  enabled: boolean;
+  disabled: boolean;
+  skill: SkillSummary | null;
+}
+
+export interface SkillFilesResponse {
+  name: string;
+  files: SkillFile[];
+  references_count: number;
+  enabled: boolean;
+  disabled: boolean;
 }
 
 export interface PendingConnectionRequest {

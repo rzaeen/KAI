@@ -1,17 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  AlertTriangle, Ban, BookOpen, FileText, Github, HardDrive, Package, Plus, RefreshCw,
-  ShieldAlert, Tag, Trash2, Wrench, type LucideIcon,
+  AlertTriangle, Ban, BookOpen, Download, FileText, FolderOpen, Github, HardDrive, Package, Plus,
+  Power, PowerOff, RefreshCw, Search, ShieldAlert, Tag, Trash2, Wrench, type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n, type Key } from "../i18n";
-import type { RevokedSkill, SkillFull, SkillSummary } from "../types";
+import type {
+  RevokedSkill, SkillFile, SkillFull, SkillMutationResult, SkillSummary,
+} from "../types";
 import { ErrorState, Modal, SkeletonCards, Spinner } from "../components/ui";
 import { Markdown } from "../components/Brand";
+import { SkillInstallDialog, SkillUpdateDialog } from "../components/SkillActionDialogs";
 
 type Notify = (msg: string, isError?: boolean) => void;
 
 const EMPTY_FORM = { name: "", description: "", instructions: "", version: "0.1.0", tools: "", dependencies: "" };
+
+const SYSTEM_ERROR_TITLES: Record<string, Key> = {
+  revoked_skills: "skillRevocationErrorsTitle",
+  disabled_skills: "skillDisabledErrorsTitle",
+  skills_lock: "skillLockErrorsTitle",
+};
 
 function toMessages(value: unknown): string[] {
   if (Array.isArray(value)) return value.map((item) => String(item)).filter((item) => item.trim());
@@ -23,12 +32,28 @@ function uniqueMessages(items: string[]): string[] {
   return Array.from(new Set(items.map((item) => item.trim()).filter(Boolean)));
 }
 
+function normalizeErrorMap(raw: unknown): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    const messages = toMessages(value);
+    if (messages.length > 0) out[name] = messages;
+  }
+  return out;
+}
+
 function normalizedPath(path: string | undefined): string {
   return (path || "").replace(/\\/g, "/");
 }
 
 function isBuiltinSkill(skill: SkillSummary): boolean {
-  return (skill.source || "").trim().toLowerCase() === "builtin" || normalizedPath(skill.path).includes("builtin_skills");
+  return skill.builtin === true
+    || (skill.source || "").trim().toLowerCase() === "builtin"
+    || normalizedPath(skill.path).includes("builtin_skills");
+}
+
+function isSkillEnabled(skill: SkillSummary | SkillFull): boolean {
+  return skill.enabled ?? !skill.disabled;
 }
 
 function categoryOf(skill: SkillSummary | SkillFull): string {
@@ -76,62 +101,241 @@ function SourceBadge({ skill }: { skill: SkillSummary }) {
   );
 }
 
+function splitSkillErrors(errors: Record<string, string[]>, skipNames: Set<string>): {
+  warnings: { key: Key; messages: string[] }[];
+  skillErrors: [string, string[]][];
+} {
+  const warnings: { key: Key; messages: string[] }[] = [];
+  for (const key of Object.keys(SYSTEM_ERROR_TITLES)) {
+    const messages = uniqueMessages(errors[key] || []);
+    if (messages.length > 0) warnings.push({ key: SYSTEM_ERROR_TITLES[key], messages });
+  }
+  const skillErrors = Object.entries(errors).filter(([name, messages]) => (
+    !(name in SYSTEM_ERROR_TITLES) && !skipNames.has(name) && messages.length > 0
+  ));
+  return { warnings, skillErrors };
+}
+
+function catalogStatusKey(entry: SkillSummary): "revoked" | "disabled" | "builtin" | "installed" | "other" {
+  if (entry.revoked) return "revoked";
+  if (entry.disabled) return "disabled";
+  if (entry.builtin) return "builtin";
+  if (entry.installed) return "installed";
+  return "other";
+}
+
+function formatBytes(size: number | undefined): string {
+  const n = typeof size === "number" && Number.isFinite(size) ? Math.max(0, size) : 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function SystemWarnings({ warnings }: { warnings: { key: Key; messages: string[] }[] }) {
+  const { t } = useI18n();
+  if (warnings.length === 0) return null;
+  return (
+    <div className="skill-warnings">
+      {warnings.map((warning) => (
+        <div key={warning.key} className="inline-alert warn skill-revocation-warning" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+          <div className="grow">
+            <strong>{t(warning.key)}</strong>
+            <ul className="skill-error-list">
+              {warning.messages.map((message, index) => (
+                <li key={`${index}-${message}`} dir="auto">{message}</li>
+              ))}
+            </ul>
+            {warning.key === "skillRevocationErrorsTitle" && (
+              <p className="skill-note">{t("skillRevocationErrorsHint")}</p>
+            )}
+            {warning.key !== "skillRevocationErrorsTitle" && (
+              <p className="skill-note">{t("skillSystemErrorsHint")}</p>
+            )}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ErrorCards({ entries }: { entries: [string, string[]][] }) {
+  const { t } = useI18n();
+  if (entries.length === 0) return null;
+  return (
+    <section className="skill-section" aria-labelledby="skills-errors-heading">
+      <div className="skill-section-head">
+        <h2 id="skills-errors-heading" className="skill-section-title">
+          <AlertTriangle size={17} aria-hidden="true" /> {t("skillErrorsSection")}
+          <span className="badge badge-danger">{entries.length}</span>
+        </h2>
+        <p className="skill-section-hint">{t("skillErrorsHint")}</p>
+      </div>
+      <div className="skill-grid">
+        {entries.map(([name, messages], index) => (
+          <article key={`${name}-${index}`} className="card skill-card skill-card-error">
+            <div className="skill-card-head">
+              <AlertTriangle size={17} color="var(--danger)" aria-hidden="true" />
+              <h3 className="skill-card-title mono" title={name}>{name}</h3>
+              <span className="badge badge-danger">{t("skillErrorBadge")}</span>
+            </div>
+            <div className="skill-reason skill-reason-error">
+              <span className="skill-reason-label">{t("skillErrorReason")}</span>
+              <ul className="skill-error-list">
+                {messages.map((message, messageIndex) => (
+                  <li key={messageIndex} dir="auto">{message}</li>
+                ))}
+              </ul>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default function SkillsPanel({ notify }: { notify: Notify }) {
   const { t } = useI18n();
+  const uid = useId();
+  const [activeTab, setActiveTab] = useState<"installed" | "catalog">("installed");
+
+  // بيانات تبويب «المثبتة»
   const [skills, setSkills] = useState<SkillSummary[]>([]);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [revoked, setRevoked] = useState<RevokedSkill[]>([]);
-  const [revocationErrors, setRevocationErrors] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [installedLoading, setInstalledLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+
+  // بيانات تبويب «الكتالوج»
+  const [catalog, setCatalog] = useState<SkillSummary[]>([]);
+  const [catalogErrors, setCatalogErrors] = useState<Record<string, string[]>>({});
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogLoadError, setCatalogLoadError] = useState("");
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const [catalogCategory, setCatalogCategory] = useState("all");
+  const [catalogStatus, setCatalogStatus] = useState("all");
+
+  // تفاصيل المهارة والملفات
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailName, setDetailName] = useState("");
   const [detail, setDetail] = useState<SkillFull | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
+  const [files, setFiles] = useState<SkillFile[] | null>(null);
+  const [filesReferences, setFilesReferences] = useState(0);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState("");
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [showRaw, setShowRaw] = useState(false);
   const detailRequest = useRef(0);
+
+  // الإنشاء والإجراءات
   const [showForm, setShowForm] = useState(false);
   const [tools, setTools] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [busyToggle, setBusyToggle] = useState<string | null>(null);
+  const [toggleAction, setToggleAction] = useState<"enable" | "disable" | null>(null);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [updatingName, setUpdatingName] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const loadInstalled = useCallback(async (silent = false) => {
+    if (!silent) setInstalledLoading(true);
     try {
       const data = await api.skills();
       const loadedSkills = Array.isArray(data.skills) ? data.skills : [];
       const loadedRevoked = (Array.isArray(data.revoked) ? data.revoked : []).filter((entry) => entry && entry.name);
-      const rawErrors = data.errors && typeof data.errors === "object"
-        ? (data.errors as Record<string, unknown>)
-        : {};
-      const normalizedErrors: Record<string, string[]> = {};
-      for (const [name, value] of Object.entries(rawErrors)) {
-        const messages = toMessages(value);
-        if (messages.length > 0) normalizedErrors[name] = messages;
-      }
-      const listMessages = uniqueMessages([
+      const rawErrors = normalizeErrorMap(data.errors);
+      const revokedListErrors = uniqueMessages([
         ...toMessages(data.revocation_errors),
-        ...(normalizedErrors.revoked_skills || []),
+        ...(rawErrors.revoked_skills || []),
       ]);
-      delete normalizedErrors.revoked_skills;
+      const disabledListErrors = uniqueMessages([
+        ...toMessages(data.disabled_errors),
+        ...(rawErrors.disabled_skills || []),
+      ]);
+      const lockListErrors = uniqueMessages([
+        ...toMessages(data.lock_errors),
+        ...(rawErrors.skills_lock || []),
+      ]);
+      const mergedErrors: Record<string, string[]> = { ...rawErrors };
+      delete mergedErrors.revoked_skills;
+      delete mergedErrors.disabled_skills;
+      delete mergedErrors.skills_lock;
+      if (revokedListErrors.length > 0) mergedErrors.revoked_skills = revokedListErrors;
+      if (disabledListErrors.length > 0) mergedErrors.disabled_skills = disabledListErrors;
+      if (lockListErrors.length > 0) mergedErrors.skills_lock = lockListErrors;
       setSkills(loadedSkills);
-      setErrors(normalizedErrors);
+      setErrors(mergedErrors);
       setRevoked(loadedRevoked);
-      setRevocationErrors(listMessages);
-      setLoadError("");
+      if (!silent) setLoadError("");
     } catch (e) {
-      setLoadError((e as Error).message);
+      if (!silent) setLoadError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (!silent) setInstalledLoading(false);
+    }
+  }, []);
+
+  const loadCatalog = useCallback(async (silent = false) => {
+    if (!silent) setCatalogLoading(true);
+    try {
+      const data = await api.skillCatalog();
+      const items = Array.isArray(data.skills) ? data.skills : [];
+      const rawErrors = normalizeErrorMap(data.errors);
+      const revokedListErrors = uniqueMessages([
+        ...toMessages(data.revocation_errors),
+        ...(rawErrors.revoked_skills || []),
+      ]);
+      const mergedErrors: Record<string, string[]> = { ...rawErrors };
+      delete mergedErrors.revoked_skills;
+      if (revokedListErrors.length > 0) mergedErrors.revoked_skills = revokedListErrors;
+      setCatalog(items);
+      setCatalogErrors(mergedErrors);
+      if (!silent) setCatalogLoadError("");
+    } catch (e) {
+      if (!silent) setCatalogLoadError((e as Error).message);
+    } finally {
+      if (!silent) setCatalogLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    load();
+    void loadInstalled();
+    void loadCatalog();
     api.tools().then((d) => setTools(d.tools.map((x) => x.name))).catch(() => undefined);
-  }, [load]);
+  }, [loadInstalled, loadCatalog]);
 
   useEffect(() => () => { detailRequest.current += 1; }, []);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([loadInstalled(), loadCatalog()]);
+  }, [loadInstalled, loadCatalog]);
+
+  const loadFiles = useCallback((name: string, requestId = detailRequest.current) => {
+    setFilesLoading(true);
+    setFilesError("");
+    setSelectedFile(null);
+    try {
+      api.skillFiles(name)
+        .then((data) => {
+          if (requestId !== detailRequest.current) return;
+          setFiles(Array.isArray(data.files) ? data.files : []);
+          setFilesReferences(typeof data.references_count === "number" ? data.references_count : 0);
+        })
+        .catch((e) => {
+          if (requestId !== detailRequest.current) return;
+          setFilesError((e as Error).message);
+        })
+        .finally(() => {
+          if (requestId !== detailRequest.current) return;
+          setFilesLoading(false);
+        });
+    } catch (e) {
+      if (requestId !== detailRequest.current) return;
+      setFilesError((e as Error).message);
+      setFilesLoading(false);
+    }
+  }, []);
 
   const openDetail = useCallback((name: string) => {
     const requestId = ++detailRequest.current;
@@ -140,6 +344,12 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     setDetail(null);
     setDetailError("");
     setDetailLoading(true);
+    setFiles(null);
+    setFilesReferences(0);
+    setFilesError("");
+    setFilesLoading(true);
+    setSelectedFile(null);
+    setShowRaw(false);
     api.skill(name)
       .then((data) => {
         if (requestId !== detailRequest.current) return;
@@ -153,14 +363,107 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
         if (requestId !== detailRequest.current) return;
         setDetailLoading(false);
       });
-  }, []);
+    loadFiles(name, requestId);
+  }, [loadFiles]);
 
   const closeDetail = useCallback(() => {
     detailRequest.current += 1;
     setDetailOpen(false);
     setDetailLoading(false);
     setDetailError("");
+    setFilesLoading(false);
+    setFilesError("");
   }, []);
+
+  const closeDetailForAction = useCallback(() => {
+    if (!detailOpen) return;
+    detailRequest.current += 1;
+    setDetailOpen(false);
+    setDetailLoading(false);
+    setFilesLoading(false);
+  }, [detailOpen]);
+
+  const startUpdate = useCallback((name: string) => {
+    if (busyToggle !== null || updatingName !== null) return;
+    closeDetailForAction();
+    setUpdatingName(name);
+  }, [busyToggle, updatingName, closeDetailForAction]);
+
+  const openInstall = useCallback(() => {
+    closeDetailForAction();
+    setInstallOpen(true);
+  }, [closeDetailForAction]);
+
+  const handleInstalled = useCallback(() => {
+    void loadInstalled(true);
+    void loadCatalog(true);
+  }, [loadInstalled, loadCatalog]);
+
+  const handleUpdated = useCallback((result: SkillMutationResult) => {
+    const updated = result.skill;
+    if (updated?.name) {
+      setSkills((prev) => prev.map((skill) => (
+        skill.name === updated.name
+          ? { ...skill, ...updated, enabled: skill.enabled, disabled: skill.disabled }
+          : skill
+      )));
+      setCatalog((prev) => prev.map((entry) => (
+        entry.name === updated.name
+          ? { ...entry, ...updated, builtin: entry.builtin, installed: entry.installed, managed: entry.managed }
+          : entry
+      )));
+      setDetail((prev) => (prev && prev.name === updated.name ? { ...prev, ...updated } : prev));
+    }
+    void loadInstalled(true);
+    void loadCatalog(true);
+  }, [loadInstalled, loadCatalog]);
+
+  const toggleSkill = async (skill: SkillSummary | SkillFull) => {
+    const name = skill.name;
+    if (busyToggle !== null) return;
+    const currentlyEnabled = isSkillEnabled(skill);
+    const nextEnabled = !currentlyEnabled;
+    const previousSkills = skills;
+    const previousCatalog = catalog;
+    const previousDetail = detail && detail.name === name ? detail : null;
+    setBusyToggle(name);
+    setToggleAction(nextEnabled ? "enable" : "disable");
+    setSkills((prev) => prev.map((item) => (
+      item.name === name ? { ...item, enabled: nextEnabled, disabled: !nextEnabled } : item
+    )));
+    setCatalog((prev) => prev.map((item) => (
+      item.name === name ? { ...item, enabled: nextEnabled, disabled: !nextEnabled } : item
+    )));
+    if (previousDetail) {
+      setDetail((prev) => (prev && prev.name === name ? { ...prev, enabled: nextEnabled, disabled: !nextEnabled } : prev));
+    }
+    try {
+      const res = nextEnabled ? await api.enableSkill(name) : await api.disableSkill(name);
+      setSkills((prev) => prev.map((item) => (
+        item.name === name
+          ? { ...item, ...(res.skill || {}), enabled: res.enabled, disabled: res.disabled }
+          : item
+      )));
+      setCatalog((prev) => prev.map((item) => (
+        item.name === name ? { ...item, enabled: res.enabled, disabled: res.disabled } : item
+      )));
+      if (previousDetail) {
+        setDetail((prev) => (prev && prev.name === name
+          ? { ...prev, ...(res.skill || {}), enabled: res.enabled, disabled: res.disabled }
+          : prev));
+      }
+      notify(nextEnabled ? t("skillEnabledToast") : t("skillDisabledToast"));
+    } catch (e) {
+      const message = (e as Error).message || t("errorOccurred");
+      setSkills(previousSkills);
+      setCatalog(previousCatalog);
+      if (previousDetail) setDetail(previousDetail);
+      notify(message, true);
+    } finally {
+      setBusyToggle(null);
+      setToggleAction(null);
+    }
+  };
 
   const canCreate = Boolean(form.name.trim() && form.description.trim() && form.instructions.trim());
 
@@ -177,7 +480,7 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
       notify(t("saved"));
       setForm(EMPTY_FORM);
       setShowForm(false);
-      await load();
+      await Promise.all([loadInstalled(true), loadCatalog(true)]);
     } catch (e) { notify((e as Error).message, true); } finally { setBusy(false); }
   };
 
@@ -189,20 +492,110 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
 
   const remove = async (name: string) => {
     if (!window.confirm(`${t("deleteSkillConfirm")} ${name}`)) return;
-    try { await api.deleteSkill(name); await load(); notify(t("saved")); } catch (e) { notify((e as Error).message, true); }
+    try {
+      await api.deleteSkill(name);
+      if (detailName === name) closeDetail();
+      await Promise.all([loadInstalled(true), loadCatalog(true)]);
+      notify(t("saved"));
+    } catch (e) { notify((e as Error).message, true); }
   };
 
   const selectedTools = form.tools.split(",").map((x) => x.trim()).filter(Boolean);
 
   const revokedNames = useMemo(() => new Set(revoked.map((entry) => entry.name)), [revoked]);
-  const skillErrors = useMemo(
-    () => Object.entries(errors).filter(([name, messages]) => !revokedNames.has(name) && messages.length > 0),
-    [errors, revokedNames],
+  const installedErrors = useMemo(() => splitSkillErrors(errors, revokedNames), [errors, revokedNames]);
+  const catalogRevokedNames = useMemo(
+    () => new Set(catalog.filter((entry) => entry.revoked).map((entry) => entry.name)),
+    [catalog],
   );
-  const hasAnyContent = skills.length > 0 || revoked.length > 0 || skillErrors.length > 0 || revocationErrors.length > 0;
+  const catalogErrorParts = useMemo(
+    () => splitSkillErrors(catalogErrors, catalogRevokedNames),
+    [catalogErrors, catalogRevokedNames],
+  );
+  const managedNames = useMemo(
+    () => new Set(catalog.filter((entry) => entry.managed).map((entry) => entry.name)),
+    [catalog],
+  );
+
+  const hasInstalledContent = skills.length > 0
+    || revoked.length > 0
+    || installedErrors.skillErrors.length > 0
+    || installedErrors.warnings.length > 0;
+
+  const categories = useMemo(() => {
+    const found = new Set<string>();
+    for (const entry of catalog) {
+      const category = categoryOf(entry);
+      if (category) found.add(category);
+    }
+    return Array.from(found).sort((a, b) => a.localeCompare(b, "ar"));
+  }, [catalog]);
+  const hasUncategorized = useMemo(() => catalog.some((entry) => !categoryOf(entry)), [catalog]);
+
+  const filteredCatalog = useMemo(() => {
+    const query = catalogQuery.trim().toLowerCase();
+    return catalog.filter((entry) => {
+      const category = categoryOf(entry);
+      if (catalogCategory === "__none" && category) return false;
+      if (catalogCategory !== "all" && catalogCategory !== "__none" && category !== catalogCategory) return false;
+      if (catalogStatus !== "all" && catalogStatusKey(entry) !== catalogStatus) return false;
+      if (!query) return true;
+      const haystack = [
+        entry.name, entry.description, category,
+        ...(entry.tags || []), ...(entry.tools || []),
+      ].join(" ").toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [catalog, catalogQuery, catalogCategory, catalogStatus]);
+  const catalogHasFilters = Boolean(catalogQuery.trim()) || catalogCategory !== "all" || catalogStatus !== "all";
+  const clearCatalogFilters = () => {
+    setCatalogQuery("");
+    setCatalogCategory("all");
+    setCatalogStatus("all");
+  };
+
+  const detailEnabled = detail ? isSkillEnabled(detail) : false;
   const detailCategory = detail ? categoryOf(detail) : "";
   const detailSource = detail ? sourceInfo(detail) : null;
   const detailRawSource = (detail?.source || "").trim();
+  const detailBuiltin = detail ? isBuiltinSkill(detail) : false;
+  const detailManaged = detail ? managedNames.has(detail.name) : false;
+  const detailToggling = Boolean(detail && busyToggle === detail.name);
+  const detailActionIsDisable = detailToggling ? toggleAction === "disable" : detailEnabled;
+  const detailToggleLabel = detailToggling
+    ? (toggleAction === "enable" ? t("skillEnabling") : t("skillDisabling"))
+    : (detailEnabled ? t("skillToggleDisable") : t("skillToggleEnable"));
+  const selectedFileObj = files?.find((file) => file.path === selectedFile) || null;
+
+  const kindLabel = (kind: string): string => {
+    switch (kind) {
+      case "references": return t("skillFileKindReference");
+      case "templates": return t("skillFileKindTemplate");
+      case "assets": return t("skillFileKindAsset");
+      case "scripts": return t("skillFileKindScript");
+      default: return kind || t("skillFileKindUnknown");
+    }
+  };
+
+  const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const next = e.key === "Home"
+      ? "installed"
+      : e.key === "End"
+        ? "catalog"
+        : (activeTab === "installed" ? "catalog" : "installed");
+    setActiveTab(next);
+    window.document.getElementById(`skills-tab-${next}`)?.focus();
+  };
+
+  const detailTitle = (
+    <span className="skill-modal-title">
+      <span>{t("skillDetailsTitle")}:</span>
+      <span className="mono">{detailName}</span>
+      {detail && <span className="badge mono">v{detail.version}</span>}
+    </span>
+  );
 
   return (
     <div className="panel-scroll">
@@ -213,266 +606,485 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
             <p className="panel-sub">{t("createSkillHint")}</p>
           </div>
           <div className="panel-actions">
-            <button type="button" className="btn" onClick={load} disabled={loading} aria-label={t("refresh")}>
-              <RefreshCw size={15} className={loading ? "spin" : ""} aria-hidden="true" /> {t("refresh")}
+            <button
+              type="button"
+              className="btn"
+              onClick={() => { void refreshAll(); }}
+              disabled={installedLoading || catalogLoading}
+              aria-label={t("refresh")}
+            >
+              <RefreshCw size={15} className={installedLoading || catalogLoading ? "spin" : ""} aria-hidden="true" /> {t("refresh")}
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => setShowForm((v) => !v)} aria-expanded={showForm}>
+            <button type="button" className="btn" onClick={openInstall}>
+              <Download size={15} aria-hidden="true" /> {t("skillInstallOpen")}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => { setActiveTab("installed"); setShowForm((v) => !v); }}
+              aria-expanded={showForm && activeTab === "installed"}
+            >
               <Plus size={16} aria-hidden="true" /> {t("createSkill")}
             </button>
           </div>
         </div>
 
-        {showForm && (
-          <div className="card fade-in" role="form" aria-label={t("createSkill")} style={{ marginBottom: "1.2rem", display: "grid", gap: "0.8rem" }}>
-            <div className="field-row-2" style={{ gridTemplateColumns: "2fr 1fr" }}>
-              <div className="field">
-                <label className="label" htmlFor="sk-name">{t("name")} <span style={{ color: "var(--danger)" }}>*</span></label>
-                <input id="sk-name" className="input mono" dir="ltr" placeholder="my-skill" required aria-required="true" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value.toLowerCase().replace(/\s+/g, "-") })} />
-                <div className="field-hint">{t("required")}</div>
-              </div>
-              <div className="field">
-                <label className="label" htmlFor="sk-ver">{t("version")}</label>
-                <input id="sk-ver" className="input mono" dir="ltr" value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} />
-              </div>
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="sk-desc">{t("description")} <span style={{ color: "var(--danger)" }}>*</span></label>
-              <input id="sk-desc" className="input" dir="auto" required aria-required="true" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-            </div>
-            <div className="field">
-              <label className="label" htmlFor="sk-inst">{t("instructions")} <span style={{ color: "var(--danger)" }}>*</span></label>
-              <textarea id="sk-inst" className="textarea" style={{ minHeight: 150 }} dir="auto" required aria-required="true" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} />
-            </div>
-            {tools.length > 0 && (
-              <div className="field">
-                <span className="label">{t("tools")} ({t("optional")})</span>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
-                  {tools.map((tool) => (
-                    <button
-                      key={tool}
-                      type="button"
-                      className={`badge ${selectedTools.includes(tool) ? "badge-accent" : ""}`}
-                      aria-pressed={selectedTools.includes(tool)}
-                      style={{ cursor: "pointer", padding: "0.3rem 0.65rem", minHeight: 28 }}
-                      onClick={() => toggleTool(tool)}
-                    >
-                      {tool}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="field">
-              <label className="label" htmlFor="sk-deps">{t("dependencies")} ({t("optional")})</label>
-              <input id="sk-deps" className="input mono" dir="ltr" placeholder="git, requests" value={form.dependencies} onChange={(e) => setForm({ ...form, dependencies: e.target.value })} />
-            </div>
-            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-              <button type="button" className="btn btn-primary" disabled={busy || !canCreate} onClick={create}>
-                {busy ? <Spinner /> : <BookOpen size={15} aria-hidden="true" />}
-                {busy ? t("creating") : t("createSkill")}
-              </button>
-              <button type="button" className="btn" onClick={() => setShowForm(false)} disabled={busy}>{t("cancel")}</button>
-              {!canCreate && <span className="field-hint" style={{ alignSelf: "center" }}>{t("required")}</span>}
-            </div>
-          </div>
-        )}
+        <div className="skill-tabs" role="tablist" aria-label={t("skills")} onKeyDown={onTabKeyDown}>
+          <button
+            type="button"
+            role="tab"
+            id="skills-tab-installed"
+            aria-selected={activeTab === "installed"}
+            aria-controls="skills-panel-installed"
+            tabIndex={activeTab === "installed" ? 0 : -1}
+            className={`skill-tab ${activeTab === "installed" ? "active" : ""}`}
+            onClick={() => setActiveTab("installed")}
+          >
+            {t("skillTabInstalled")} <span className="badge">{skills.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="skills-tab-catalog"
+            aria-selected={activeTab === "catalog"}
+            aria-controls="skills-panel-catalog"
+            tabIndex={activeTab === "catalog" ? 0 : -1}
+            className={`skill-tab ${activeTab === "catalog" ? "active" : ""}`}
+            onClick={() => setActiveTab("catalog")}
+          >
+            {t("skillTabCatalog")} <span className="badge">{catalog.length}</span>
+          </button>
+        </div>
 
-        {loading && !hasAnyContent ? (
-          <SkeletonCards count={3} lines={2} />
-        ) : (
-          <>
-            {loadError && (
-              <div className="skill-load-error">
-                <ErrorState message={loadError} onRetry={load} />
-              </div>
-            )}
-
-            {!hasAnyContent && !loadError && (
-              <div className="empty-state">
-                <BookOpen size={28} aria-hidden="true" />
-                <strong>{t("skillsEmpty")}</strong>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowForm(true)}>
-                  <Plus size={14} aria-hidden="true" /> {t("createSkill")}
-                </button>
-              </div>
-            )}
-
-            {revocationErrors.length > 0 && (
-              <div className="inline-alert warn skill-revocation-warning" role="alert">
-                <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-                <div className="grow">
-                  <strong>{t("skillRevocationErrorsTitle")}</strong>
-                  <ul className="skill-error-list">
-                    {revocationErrors.map((message, index) => (
-                      <li key={`${index}-${message}`} dir="auto">{message}</li>
-                    ))}
-                  </ul>
-                  <p className="skill-note">{t("skillRevocationErrorsHint")}</p>
-                </div>
-              </div>
-            )}
-
-            {revoked.length > 0 && (
-              <section className="skill-section" aria-labelledby="skills-revoked-heading">
-                <div className="skill-section-head">
-                  <h2 id="skills-revoked-heading" className="skill-section-title">
-                    <Ban size={17} aria-hidden="true" /> {t("skillRevokedSection")}
-                    <span className="badge badge-danger">{revoked.length}</span>
-                  </h2>
-                  <p className="skill-section-hint">{t("skillRevokedHint")}</p>
-                </div>
-                <div className="skill-grid">
-                  {revoked.map((entry, index) => {
-                    const versions = Array.isArray(entry.versions) ? entry.versions : [];
-                    return (
-                      <article key={`${entry.name}-${index}`} className="card skill-card skill-card-revoked">
-                        <div className="skill-card-head">
-                          <Ban size={17} color="var(--danger)" aria-hidden="true" />
-                          <h3 className="skill-card-title mono">{entry.name}</h3>
-                          <span className="badge badge-danger">{t("skillRevokedBadge")}</span>
-                        </div>
-                        <div className="skill-reason">
-                          <span className="skill-reason-label">{t("skillRevocationReason")}</span>
-                          <p className="skill-reason-text" dir="auto">{entry.reason?.trim() ? entry.reason : "—"}</p>
-                        </div>
-                        {(entry.revoked_at || versions.length > 0) && (
-                          <dl className="skill-facts skill-facts-compact">
-                            {entry.revoked_at && (
-                              <div className="skill-fact">
-                                <dt>{t("skillRevokedAt")}</dt>
-                                <dd><bdi className="mono" dir="ltr">{entry.revoked_at}</bdi></dd>
-                              </div>
-                            )}
-                            {versions.length > 0 && (
-                              <div className="skill-fact">
-                                <dt>{t("skillRevokedVersions")}</dt>
-                                <dd>
-                                  {versions.map((version) => (
-                                    <span key={version} className="badge mono">{version}</span>
-                                  ))}
-                                </dd>
-                              </div>
-                            )}
-                          </dl>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {skillErrors.length > 0 && (
-              <section className="skill-section" aria-labelledby="skills-errors-heading">
-                <div className="skill-section-head">
-                  <h2 id="skills-errors-heading" className="skill-section-title">
-                    <AlertTriangle size={17} aria-hidden="true" /> {t("skillErrorsSection")}
-                    <span className="badge badge-danger">{skillErrors.length}</span>
-                  </h2>
-                  <p className="skill-section-hint">{t("skillErrorsHint")}</p>
-                </div>
-                <div className="skill-grid">
-                  {skillErrors.map(([name, messages], index) => (
-                    <article key={`${name}-${index}`} className="card skill-card skill-card-error">
-                      <div className="skill-card-head">
-                        <AlertTriangle size={17} color="var(--danger)" aria-hidden="true" />
-                        <h3 className="skill-card-title mono" title={name}>{name}</h3>
-                        <span className="badge badge-danger">{t("skillErrorBadge")}</span>
-                      </div>
-                      <div className="skill-reason skill-reason-error">
-                        <span className="skill-reason-label">{t("skillErrorReason")}</span>
-                        <ul className="skill-error-list">
-                          {messages.map((message, messageIndex) => (
-                            <li key={messageIndex} dir="auto">{message}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {skills.length > 0 && (
-              <section className="skill-section" aria-labelledby="skills-loaded-heading">
-                <div className="skill-section-head">
-                  <h2 id="skills-loaded-heading" className="skill-section-title">
-                    <BookOpen size={17} aria-hidden="true" /> {t("skillLoadedSection")}
-                    <span className="badge">{skills.length}</span>
-                  </h2>
-                </div>
-                <div className="skill-grid">
-                  {skills.map((s) => {
-                    const category = categoryOf(s);
-                    const source = sourceInfo(s);
-                    return (
-                      <article key={s.name} className="card skill-card">
-                        <div className="skill-card-head">
-                          <FileText size={17} color="var(--accent)" aria-hidden="true" />
-                          <h3 className="skill-card-title mono">{s.name}</h3>
-                          <span className="badge mono">v{s.version}</span>
-                        </div>
-                        <div className="skill-chip-row">
-                          <SourceBadge skill={s} />
-                          {!source.trusted && source.raw && (
-                            <span className="badge mono skill-source-raw" title={source.raw}>{source.raw}</span>
-                          )}
-                          {category && (
-                            <span className="badge">
-                              <Tag size={11} aria-hidden="true" /><span dir="auto">{category}</span>
-                            </span>
-                          )}
-                        </div>
-                        <p className="skill-card-desc" dir="auto">{s.description}</p>
-                        {s.tools.length > 0 && (
-                          <div className="skill-chip-row" aria-label={t("tools")}>
-                            {s.tools.map((tool) => (
-                              <span key={tool} className="badge mono">
-                                <Wrench size={11} aria-hidden="true" />{tool}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        <div className="skill-actions">
+        <div
+          id="skills-panel-installed"
+          role="tabpanel"
+          aria-labelledby="skills-tab-installed"
+          hidden={activeTab !== "installed"}
+        >
+          {activeTab === "installed" && (
+            <>
+              {showForm && (
+                <div className="card fade-in" role="form" aria-label={t("createSkill")} style={{ marginBottom: "1.2rem", display: "grid", gap: "0.8rem" }}>
+                  <div className="field-row-2" style={{ gridTemplateColumns: "2fr 1fr" }}>
+                    <div className="field">
+                      <label className="label" htmlFor="sk-name">{t("name")} <span style={{ color: "var(--danger)" }}>*</span></label>
+                      <input id="sk-name" className="input mono" dir="ltr" placeholder="my-skill" required aria-required="true" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value.toLowerCase().replace(/\s+/g, "-") })} />
+                      <div className="field-hint">{t("required")}</div>
+                    </div>
+                    <div className="field">
+                      <label className="label" htmlFor="sk-ver">{t("version")}</label>
+                      <input id="sk-ver" className="input mono" dir="ltr" value={form.version} onChange={(e) => setForm({ ...form, version: e.target.value })} />
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label className="label" htmlFor="sk-desc">{t("description")} <span style={{ color: "var(--danger)" }}>*</span></label>
+                    <input id="sk-desc" className="input" dir="auto" required aria-required="true" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                  </div>
+                  <div className="field">
+                    <label className="label" htmlFor="sk-inst">{t("instructions")} <span style={{ color: "var(--danger)" }}>*</span></label>
+                    <textarea id="sk-inst" className="textarea" style={{ minHeight: 150 }} dir="auto" required aria-required="true" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} />
+                  </div>
+                  {tools.length > 0 && (
+                    <div className="field">
+                      <span className="label">{t("tools")} ({t("optional")})</span>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+                        {tools.map((tool) => (
                           <button
+                            key={tool}
                             type="button"
-                            className="btn btn-sm"
-                            onClick={() => openDetail(s.name)}
-                            aria-label={`${t("showDetails")}: ${s.name}`}
+                            className={`badge ${selectedTools.includes(tool) ? "badge-accent" : ""}`}
+                            aria-pressed={selectedTools.includes(tool)}
+                            style={{ cursor: "pointer", padding: "0.3rem 0.65rem", minHeight: 28 }}
+                            onClick={() => toggleTool(tool)}
                           >
-                            {t("showDetails")}
+                            {tool}
                           </button>
-                          {!isBuiltinSkill(s) && (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger btn-icon"
-                              onClick={() => remove(s.name)}
-                              aria-label={`${t("delete")}: ${s.name}`}
-                              title={t("delete")}
-                            >
-                              <Trash2 size={13} aria-hidden="true" />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <div className="field">
+                    <label className="label" htmlFor="sk-deps">{t("dependencies")} ({t("optional")})</label>
+                    <input id="sk-deps" className="input mono" dir="ltr" placeholder="git, requests" value={form.dependencies} onChange={(e) => setForm({ ...form, dependencies: e.target.value })} />
+                  </div>
+                  <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+                    <button type="button" className="btn btn-primary" disabled={busy || !canCreate} onClick={create}>
+                      {busy ? <Spinner /> : <BookOpen size={15} aria-hidden="true" />}
+                      {busy ? t("creating") : t("createSkill")}
+                    </button>
+                    <button type="button" className="btn" onClick={() => setShowForm(false)} disabled={busy}>{t("cancel")}</button>
+                    {!canCreate && <span className="field-hint" style={{ alignSelf: "center" }}>{t("required")}</span>}
+                  </div>
+                </div>
+              )}
+
+              {installedLoading && !hasInstalledContent ? (
+                <SkeletonCards count={3} lines={2} />
+              ) : (
+                <>
+                  {loadError && (
+                    <div className="skill-load-error">
+                      <ErrorState message={loadError} onRetry={() => { void loadInstalled(); }} />
+                    </div>
+                  )}
+
+                  {!hasInstalledContent && !loadError && (
+                    <div className="empty-state">
+                      <BookOpen size={28} aria-hidden="true" />
+                      <strong>{t("skillsEmpty")}</strong>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => { setActiveTab("installed"); setShowForm(true); }}
+                      >
+                        <Plus size={14} aria-hidden="true" /> {t("createSkill")}
+                      </button>
+                    </div>
+                  )}
+
+                  <SystemWarnings warnings={installedErrors.warnings} />
+
+                  {revoked.length > 0 && (
+                    <section className="skill-section" aria-labelledby="skills-revoked-heading">
+                      <div className="skill-section-head">
+                        <h2 id="skills-revoked-heading" className="skill-section-title">
+                          <Ban size={17} aria-hidden="true" /> {t("skillRevokedSection")}
+                          <span className="badge badge-danger">{revoked.length}</span>
+                        </h2>
+                        <p className="skill-section-hint">{t("skillRevokedHint")}</p>
+                      </div>
+                      <div className="skill-grid">
+                        {revoked.map((entry, index) => {
+                          const versions = Array.isArray(entry.versions) ? entry.versions : [];
+                          return (
+                            <article key={`${entry.name}-${index}`} className="card skill-card skill-card-revoked">
+                              <div className="skill-card-head">
+                                <Ban size={17} color="var(--danger)" aria-hidden="true" />
+                                <h3 className="skill-card-title mono">{entry.name}</h3>
+                                <span className="badge badge-danger">{t("skillRevokedBadge")}</span>
+                              </div>
+                              <div className="skill-reason">
+                                <span className="skill-reason-label">{t("skillRevocationReason")}</span>
+                                <p className="skill-reason-text" dir="auto">{entry.reason?.trim() ? entry.reason : "—"}</p>
+                              </div>
+                              {(entry.revoked_at || versions.length > 0) && (
+                                <dl className="skill-facts skill-facts-compact">
+                                  {entry.revoked_at && (
+                                    <div className="skill-fact">
+                                      <dt>{t("skillRevokedAt")}</dt>
+                                      <dd><bdi className="mono" dir="ltr">{entry.revoked_at}</bdi></dd>
+                                    </div>
+                                  )}
+                                  {versions.length > 0 && (
+                                    <div className="skill-fact">
+                                      <dt>{t("skillRevokedVersions")}</dt>
+                                      <dd>
+                                        {versions.map((version) => (
+                                          <span key={version} className="badge mono">{version}</span>
+                                        ))}
+                                      </dd>
+                                    </div>
+                                  )}
+                                </dl>
+                              )}
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  <ErrorCards entries={installedErrors.skillErrors} />
+
+                  {skills.length > 0 && (
+                    <section className="skill-section" aria-labelledby="skills-loaded-heading">
+                      <div className="skill-section-head">
+                        <h2 id="skills-loaded-heading" className="skill-section-title">
+                          <BookOpen size={17} aria-hidden="true" /> {t("skillLoadedSection")}
+                          <span className="badge">{skills.length}</span>
+                        </h2>
+                      </div>
+                      <div className="skill-grid">
+                        {skills.map((s) => {
+                          const category = categoryOf(s);
+                          const source = sourceInfo(s);
+                          const enabled = isSkillEnabled(s);
+                          const builtin = isBuiltinSkill(s);
+                          const managed = managedNames.has(s.name);
+                          const toggling = busyToggle === s.name;
+                          const actionIsDisable = toggling ? toggleAction === "disable" : enabled;
+                          const pendingToggleLabel = toggleAction === "enable" ? t("skillEnabling") : t("skillDisabling");
+                          const toggleLabel = toggling
+                            ? pendingToggleLabel
+                            : (enabled ? t("skillToggleDisable") : t("skillToggleEnable"));
+                          return (
+                            <article key={s.name} className={`card skill-card ${!enabled ? "skill-card-disabled" : ""}`}>
+                              <div className="skill-card-head">
+                                <FileText size={17} color="var(--accent)" aria-hidden="true" />
+                                <h3 className="skill-card-title mono">{s.name}</h3>
+                                <span className="badge mono">v{s.version}</span>
+                              </div>
+                              <div className="skill-chip-row">
+                                <SourceBadge skill={s} />
+                                {!source.trusted && source.raw && (
+                                  <span className="badge mono skill-source-raw" title={source.raw}>{source.raw}</span>
+                                )}
+                                {category && (
+                                  <span className="badge">
+                                    <Tag size={11} aria-hidden="true" /><span dir="auto">{category}</span>
+                                  </span>
+                                )}
+                                {!enabled && (
+                                  <span className="badge badge-warn">
+                                    <PowerOff size={11} aria-hidden="true" /> {t("skillDisabledBadge")}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="skill-card-desc" dir="auto">{s.description}</p>
+                              {s.tools.length > 0 && (
+                                <div className="skill-chip-row" aria-label={t("tools")}>
+                                  {s.tools.map((tool) => (
+                                    <span key={tool} className="badge mono">
+                                      <Wrench size={11} aria-hidden="true" />{tool}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              <div className="skill-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => { void toggleSkill(s); }}
+                                  disabled={busyToggle !== null}
+                                  aria-busy={toggling}
+                                  aria-label={`${toggleLabel}: ${s.name}`}
+                                >
+                                  {toggling ? <Spinner /> : actionIsDisable
+                                    ? <PowerOff size={13} aria-hidden="true" />
+                                    : <Power size={13} aria-hidden="true" />}
+                                  {toggleLabel}
+                                </button>
+                                {managed && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() => startUpdate(s.name)}
+                                    disabled={busyToggle !== null || updatingName !== null}
+                                    aria-label={`${t("skillUpdate")}: ${s.name}`}
+                                  >
+                                    {updatingName === s.name ? <Spinner /> : <RefreshCw size={13} aria-hidden="true" />}
+                                    {updatingName === s.name ? t("skillUpdating") : t("skillUpdate")}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => openDetail(s.name)}
+                                  aria-label={`${t("showDetails")}: ${s.name}`}
+                                >
+                                  {t("showDetails")}
+                                </button>
+                                {!builtin && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-danger btn-icon"
+                                    onClick={() => { void remove(s.name); }}
+                                    aria-label={`${t("delete")}: ${s.name}`}
+                                    title={t("delete")}
+                                  >
+                                    <Trash2 size={13} aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+
+        <div
+          id="skills-panel-catalog"
+          role="tabpanel"
+          aria-labelledby="skills-tab-catalog"
+          hidden={activeTab !== "catalog"}
+        >
+          {activeTab === "catalog" && (
+            <>
+              {catalogLoading && catalog.length === 0 ? (
+                <SkeletonCards count={3} lines={2} />
+              ) : catalogLoadError && catalog.length === 0 ? (
+                <div className="skill-load-error">
+                  <ErrorState message={catalogLoadError} onRetry={() => { void loadCatalog(); }} />
+                </div>
+              ) : (
+                <>
+                  {catalogLoadError && (
+                    <div className="skill-load-error">
+                      <ErrorState message={catalogLoadError} onRetry={() => { void loadCatalog(); }} />
+                    </div>
+                  )}
+
+                  {catalog.length === 0 && !catalogLoadError ? (
+                    <div className="empty-state">
+                      <Download size={28} aria-hidden="true" />
+                      <strong>{t("skillCatalogEmpty")}</strong>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={openInstall}>
+                        <Download size={14} aria-hidden="true" /> {t("skillInstallOpen")}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="skill-catalog-toolbar">
+                        <div className="skill-search-wrap">
+                          <input
+                            className="input"
+                            style={{ paddingInlineStart: "2.1rem" }}
+                            placeholder={t("skillCatalogSearch")}
+                            aria-label={t("skillCatalogSearch")}
+                            value={catalogQuery}
+                            onChange={(e) => setCatalogQuery(e.target.value)}
+                            dir="auto"
+                          />
+                          <Search size={15} aria-hidden="true" className="skill-search-icon" />
+                        </div>
+                        <select
+                          className="select skill-filter-select"
+                          aria-label={t("skillCategory")}
+                          value={catalogCategory}
+                          onChange={(e) => setCatalogCategory(e.target.value)}
+                        >
+                          <option value="all">{t("skillAllCategories")}</option>
+                          {categories.map((category) => (
+                            <option key={category} value={category} dir="auto">{category}</option>
+                          ))}
+                          {hasUncategorized && <option value="__none">{t("skillUncategorized")}</option>}
+                        </select>
+                        <select
+                          className="select skill-filter-select"
+                          aria-label={t("skillFilterStatus")}
+                          value={catalogStatus}
+                          onChange={(e) => setCatalogStatus(e.target.value)}
+                        >
+                          <option value="all">{t("skillAllStatuses")}</option>
+                          <option value="builtin">{t("builtin")}</option>
+                          <option value="installed">{t("skillInstalledBadge")}</option>
+                          <option value="disabled">{t("skillDisabledBadge")}</option>
+                          <option value="revoked">{t("skillRevokedBadge")}</option>
+                        </select>
+                        {catalogHasFilters && (
+                          <button type="button" className="btn btn-sm" onClick={clearCatalogFilters}>
+                            {t("skillClearFilters")}
+                          </button>
+                        )}
+                        <span className="badge">{filteredCatalog.length} / {catalog.length}</span>
+                      </div>
+
+                      <SystemWarnings warnings={catalogErrorParts.warnings} />
+                      <ErrorCards entries={catalogErrorParts.skillErrors} />
+
+                      {filteredCatalog.length === 0 ? (
+                        <div className="empty-state">
+                          <Search size={26} aria-hidden="true" />
+                          <strong>{t("noSearchResults")}</strong>
+                          {catalogHasFilters && (
+                            <button type="button" className="btn btn-sm" onClick={clearCatalogFilters}>
+                              {t("skillClearFilters")}
                             </button>
                           )}
                         </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-          </>
-        )}
+                      ) : (
+                        <div className="skill-grid" style={{ marginTop: "0.9rem" }}>
+                          {filteredCatalog.map((entry) => {
+                            const category = categoryOf(entry);
+                            const installed = Boolean(entry.installed && !entry.builtin);
+                            const disabled = Boolean(entry.disabled) && !entry.revoked;
+                            const canInstallHere = !entry.builtin && !entry.installed && !entry.revoked;
+                            return (
+                              <article key={entry.name} className={`card skill-card ${entry.revoked ? "skill-card-revoked" : ""} ${entry.disabled ? "skill-card-disabled" : ""}`}>
+                                <div className="skill-card-head">
+                                  <FileText size={17} color="var(--accent)" aria-hidden="true" />
+                                  <h3 className="skill-card-title mono">{entry.name}</h3>
+                                  <span className="badge mono">v{entry.version}</span>
+                                </div>
+                                <div className="skill-chip-row">
+                                  <SourceBadge skill={entry} />
+                                  {installed && (
+                                    <span className="badge badge-ok">
+                                      <Download size={11} aria-hidden="true" /> {t("skillInstalledBadge")}
+                                    </span>
+                                  )}
+                                  {disabled && (
+                                    <span className="badge badge-warn">
+                                      <PowerOff size={11} aria-hidden="true" /> {t("skillDisabledBadge")}
+                                    </span>
+                                  )}
+                                  {entry.revoked && (
+                                    <span className="badge badge-danger">
+                                      <Ban size={11} aria-hidden="true" /> {t("skillRevokedBadge")}
+                                    </span>
+                                  )}
+                                  {category && (
+                                    <span className="badge">
+                                      <Tag size={11} aria-hidden="true" /><span dir="auto">{category}</span>
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="skill-card-desc" dir="auto">{entry.description}</p>
+                                {entry.tags && entry.tags.length > 0 && (
+                                  <div className="skill-chip-row">
+                                    {entry.tags.slice(0, 4).map((tag) => (
+                                      <span key={tag} className="badge" dir="auto">{tag}</span>
+                                    ))}
+                                    {entry.tags.length > 4 && <span className="badge mono">+{entry.tags.length - 4}</span>}
+                                  </div>
+                                )}
+                                {entry.revoked && (
+                                  <div className="skill-reason">
+                                    <span className="skill-reason-label">{t("skillRevocationReason")}</span>
+                                    <p className="skill-reason-text" dir="auto">{entry.revocation_reason?.trim() ? entry.revocation_reason : "—"}</p>
+                                  </div>
+                                )}
+                                <div className="skill-actions">
+                                  {!entry.revoked && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      onClick={() => openDetail(entry.name)}
+                                      aria-label={`${t("showDetails")}: ${entry.name}`}
+                                    >
+                                      {t("showDetails")}
+                                    </button>
+                                  )}
+                                  {canInstallHere && (
+                                    <button type="button" className="btn btn-sm btn-primary" onClick={openInstall}>
+                                      <Download size={13} aria-hidden="true" /> {t("skillInstallSubmit")}
+                                    </button>
+                                  )}
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       <Modal
         open={detailOpen}
-        title={(
-          <span className="skill-modal-title">
-            <span>{t("skillDetailsTitle")}:</span>
-            <span className="mono">{detailName}</span>
-            {detail && <span className="badge mono">v{detail.version}</span>}
-          </span>
-        )}
+        title={detailTitle}
         onClose={closeDetail}
         maxWidth={720}
       >
@@ -492,6 +1104,11 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
               {detailCategory && (
                 <span className="badge">
                   <Tag size={11} aria-hidden="true" /><span dir="auto">{detailCategory}</span>
+                </span>
+              )}
+              {!detailEnabled && (
+                <span className="badge badge-warn">
+                  <PowerOff size={11} aria-hidden="true" /> {t("skillDisabledBadge")}
                 </span>
               )}
             </div>
@@ -532,6 +1149,45 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                 )}
               </dl>
             )}
+
+            <div className="skill-actions">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => { void toggleSkill(detail); }}
+                disabled={busyToggle !== null}
+                aria-busy={detailToggling}
+                aria-label={`${detailToggleLabel}: ${detail.name}`}
+              >
+                {detailToggling ? <Spinner /> : detailActionIsDisable
+                  ? <PowerOff size={13} aria-hidden="true" />
+                  : <Power size={13} aria-hidden="true" />}
+                {detailToggleLabel}
+              </button>
+              {detailManaged && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => startUpdate(detail.name)}
+                  disabled={busyToggle !== null || updatingName !== null}
+                  aria-label={`${t("skillUpdate")}: ${detail.name}`}
+                >
+                  <RefreshCw size={13} aria-hidden="true" /> {t("skillUpdate")}
+                </button>
+              )}
+              {!detailBuiltin && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  onClick={() => { void remove(detail.name); }}
+                  disabled={busyToggle !== null}
+                  aria-label={`${t("delete")}: ${detail.name}`}
+                >
+                  <Trash2 size={13} aria-hidden="true" /> {t("delete")}
+                </button>
+              )}
+            </div>
+
             {detail.tools.length > 0 && (
               <div>
                 <span className="label">{t("tools")}</span>
@@ -552,9 +1208,29 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                 </div>
               </div>
             )}
+
             <div>
-              <h3 className="skill-detail-heading">{t("instructions")}</h3>
-              {detail.instructions.trim() ? (
+              <div className="skill-instructions-head">
+                <h3 className="skill-detail-heading">{t("instructions")}</h3>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  aria-pressed={showRaw}
+                  onClick={() => setShowRaw((value) => !value)}
+                >
+                  {showRaw ? t("skillShowRendered") : t("skillRawContent")}
+                </button>
+              </div>
+              {showRaw ? (
+                detail.content?.trim() ? (
+                  <pre className="skill-raw-content" dir="auto">{detail.content}</pre>
+                ) : (
+                  <div className="empty-state skill-instructions-empty">
+                    <FileText size={24} aria-hidden="true" />
+                    <strong>{t("skillNoRawContent")}</strong>
+                  </div>
+                )
+              ) : detail.instructions.trim() ? (
                 <div className="skill-instructions">
                   <Markdown content={detail.instructions} />
                 </div>
@@ -565,9 +1241,96 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                 </div>
               )}
             </div>
+
+            <section className="skill-files" aria-labelledby={`${uid}-files-heading`}>
+              <div className="skill-instructions-head">
+                <h3 id={`${uid}-files-heading`} className="skill-detail-heading">
+                  <FolderOpen size={15} aria-hidden="true" style={{ verticalAlign: "-2px", marginInlineEnd: 5 }} />
+                  {t("skillFilesTitle")}
+                </h3>
+                {files && (
+                  <div className="skill-chip-row">
+                    <span className="badge">{files.length} {t("skillFilesLabel")}</span>
+                    {filesReferences > 0 && <span className="badge">{filesReferences} {t("skillReferencesLabel")}</span>}
+                  </div>
+                )}
+              </div>
+
+              {filesLoading ? (
+                <div className="skill-detail-loading" role="status" aria-live="polite">
+                  <Spinner />
+                  <span>{t("skillFilesLoading")}</span>
+                </div>
+              ) : filesError ? (
+                <ErrorState message={filesError} onRetry={() => loadFiles(detail.name)} />
+              ) : !files || files.length === 0 ? (
+                <div className="empty-state skill-instructions-empty">
+                  <FolderOpen size={24} aria-hidden="true" />
+                  <strong>{t("skillFilesEmpty")}</strong>
+                </div>
+              ) : (
+                <div className="skill-files-body">
+                  <ul className="skill-file-list">
+                    {files.map((file) => (
+                      <li key={file.path}>
+                        <button
+                          type="button"
+                          className="skill-file-row"
+                          aria-pressed={selectedFile === file.path}
+                          onClick={() => setSelectedFile((prev) => (prev === file.path ? null : file.path))}
+                        >
+                          <FileText size={14} aria-hidden="true" />
+                          <span className="mono skill-file-path" dir="ltr">{file.path}</span>
+                          <span className="badge">{kindLabel(file.kind)}</span>
+                          <span className="skill-file-size mono" dir="ltr">{formatBytes(file.size)}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {selectedFileObj && (
+                    <div className="skill-file-viewer">
+                      <div className="skill-file-viewer-head">
+                        <strong className="mono" dir="ltr">{selectedFileObj.path}</strong>
+                        <span className="badge">{kindLabel(selectedFileObj.kind)}</span>
+                        <span className="skill-file-size mono" dir="ltr">{formatBytes(selectedFileObj.size)}</span>
+                      </div>
+                      {typeof selectedFileObj.content === "string" && selectedFileObj.content.trim() ? (
+                        <pre className="skill-instructions" dir="auto" style={{ marginTop: "0.5rem" }}>{selectedFileObj.content}</pre>
+                      ) : (
+                        <p className="skill-note" style={{ marginTop: "0.5rem" }}>
+                          {t("skillFileContentUnavailable")}{" "}
+                          {detail.content?.trim() && !showRaw && (
+                            <button type="button" className="btn btn-sm" onClick={() => setShowRaw(true)}>
+                              {t("skillShowRawContent")}
+                            </button>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
           </div>
         ) : null}
       </Modal>
+
+      {installOpen && (
+        <SkillInstallDialog
+          onClose={() => setInstallOpen(false)}
+          onInstalled={handleInstalled}
+          notify={notify}
+        />
+      )}
+
+      {updatingName && (
+        <SkillUpdateDialog
+          name={updatingName}
+          onClose={() => setUpdatingName(null)}
+          onUpdated={handleUpdated}
+          notify={notify}
+        />
+      )}
     </div>
   );
 }

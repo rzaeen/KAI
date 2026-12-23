@@ -1,7 +1,8 @@
 import type {
   ConnectionAllowPayload, ConnectionInfo, ConnectionTestResult, ConnectionsResponse, ConnectionUpdate,
-  MemoryItem, ModelsResponse, RunInfo, SessionInfo, Settings, SkillFull, SkillsResponse,
-  StoredMessage, SystemInfo, TaskInfo, ToolInfo,
+  MemoryItem, ModelsResponse, RunInfo, SessionInfo, Settings, SkillFilesResponse, SkillFull,
+  SkillInstallPayload, SkillMutationResult, SkillsCatalogResponse, SkillsResponse, SkillStateResponse,
+  SkillUpdatePayload, StoredMessage, SystemInfo, TaskInfo, ToolInfo,
 } from "./types";
 
 const isTauri = typeof location !== "undefined" && (location.protocol === "tauri:" || location.hostname === "tauri.localhost");
@@ -68,7 +69,13 @@ export const api = {
   updateMemory: (id: number, patch: { content?: string; kind?: string; tags?: string }) => request<{ memory: MemoryItem }>(`/api/memories/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
   deleteMemory: (id: number) => request<{ deleted: boolean }>(`/api/memories/${id}`, { method: "DELETE" }),
   skills: () => request<SkillsResponse>("/api/skills"),
+  skillCatalog: () => request<SkillsCatalogResponse>("/api/skills/catalog"),
   skill: (name: string) => request<{ skill: SkillFull }>(`/api/skills/${encodeURIComponent(name)}`),
+  skillFiles: (name: string) => request<SkillFilesResponse>(`/api/skills/${encodeURIComponent(name)}/files`),
+  installSkill: (payload: SkillInstallPayload) => request<SkillMutationResult>("/api/skills/install", { method: "POST", body: JSON.stringify(payload) }),
+  updateSkill: (name: string, payload: SkillUpdatePayload = {}) => request<SkillMutationResult>(`/api/skills/${encodeURIComponent(name)}/update`, { method: "POST", body: JSON.stringify(payload) }),
+  enableSkill: (name: string) => request<SkillStateResponse>(`/api/skills/${encodeURIComponent(name)}/enable`, { method: "POST" }),
+  disableSkill: (name: string) => request<SkillStateResponse>(`/api/skills/${encodeURIComponent(name)}/disable`, { method: "POST" }),
   createSkill: (payload: { name: string; description: string; instructions: string; version?: string; tools?: string[]; dependencies?: string[] }) => request<{ skill: SkillFull }>("/api/skills", { method: "POST", body: JSON.stringify(payload) }),
   deleteSkill: (name: string) => request<{ deleted: boolean }>(`/api/skills/${encodeURIComponent(name)}`, { method: "DELETE" }),
   connections: () => request<ConnectionsResponse>("/api/connections"),
