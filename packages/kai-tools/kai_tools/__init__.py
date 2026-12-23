@@ -25,6 +25,7 @@ def create_default_registry(
     workspace: str | None = None,  # noqa: ARG001
     *,
     skill_provider: object | None = None,
+    http_allow_private: bool = False,
 ) -> ToolRegistry:
     """Build the builtin tool registry.
 
@@ -35,8 +36,9 @@ def create_default_registry(
     """
     reg = ToolRegistry()
     for cls in (FileManagerTool, TerminalTool, PythonRunnerTool, GitTool,
-                SystemInfoTool, WebSearchTool, HttpRequestTool, BrowserTool):
+                SystemInfoTool, WebSearchTool, BrowserTool):
         reg.register(cls())
+    reg.register(HttpRequestTool(allow_private=bool(http_allow_private)))
     reg.register(SkillsListTool(skill_provider))
     reg.register(SkillViewTool(skill_provider))
     return reg

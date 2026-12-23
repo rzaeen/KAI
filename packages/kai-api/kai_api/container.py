@@ -82,6 +82,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "routing_enabled": False,
     "routing_chains": default_routing_chains(),
     "memory_recall_tokens": 600,
+    "http_allow_private": False,
 }
 
 EDITABLE_SETTINGS = {
@@ -89,7 +90,7 @@ EDITABLE_SETTINGS = {
     "auto_approve", "allowed_roots", "max_steps", "max_seconds",
     "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
     "revoked_skills_file", "skills_auto_route", "routing_enabled", "routing_chains",
-    "memory_recall_tokens",
+    "memory_recall_tokens", "http_allow_private",
 }
 
 
@@ -147,7 +148,10 @@ class AppContainer:
         self.router.active_model = str(self.settings.get("active_model") or "")
         self.reload_providers()
 
-        self.tools = create_default_registry(str(self.workspace))
+        self.tools = create_default_registry(
+            str(self.workspace),
+            http_allow_private=bool(self.settings.get("http_allow_private", False)),
+        )
         self._approval_cb_var: contextvars.ContextVar[Any] = contextvars.ContextVar("kai_approval_cb", default=None)
         self._auto_approve_var: contextvars.ContextVar[Any] = contextvars.ContextVar(
             "kai_auto_approve_override", default=None
@@ -273,6 +277,10 @@ class AppContainer:
                                     self.settings[k] = max(100, min(4000, int(v)))
                                 except (TypeError, ValueError, OverflowError):
                                     pass
+                        elif k == "http_allow_private":
+                            parsed = _parse_bool_setting(v)
+                            if parsed is not None:
+                                self.settings[k] = parsed
                         else:
                             self.settings[k] = v
             except Exception:
@@ -352,8 +360,18 @@ class AppContainer:
                 except (TypeError, ValueError, OverflowError):
                     continue  # ignore invalid value safely, keep current
                 v = max(100, min(4000, v))
+            elif k == "http_allow_private":
+                parsed = _parse_bool_setting(v)
+                if parsed is None:
+                    continue  # ignore invalid value safely
+                v = parsed
             self.settings[k] = v
         self.save_settings()
+        if getattr(self, "tools", None) is not None and self.tools.has("http_request"):
+            try:
+                self.tools.get("http_request").allow_private = bool(self.settings.get("http_allow_private", False))
+            except Exception:
+                pass
         if "revoked_skills_file" in patch and getattr(self, "skills", None) is not None:
             self.reload_skills()
         return dict(self.settings)

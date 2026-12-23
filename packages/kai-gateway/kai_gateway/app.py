@@ -235,6 +235,7 @@ class SettingsBody(BaseModel):
     routing_enabled: bool | None = None
     routing_chains: dict[str, list[str]] | None = None
     memory_recall_tokens: int | None = None
+    http_allow_private: bool | None = None
 
 
 def _default_web_dist() -> Path:
