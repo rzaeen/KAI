@@ -153,4 +153,4 @@ PYTHONIOENCODING=utf-8 python -m pytest tests/unit/test_telegram_unit.py tests/s
 
 تغطي: استقبال `getUpdates` وحفظ `offset` واستعادته بعد إعادة التشغيل، قائمة السماح (مستخدم/محادثة/قائمة فارغة)، عزل الجلسات لكل محادثة و`/new`، أوامر `/start` و`/help`، دورة الموافقة (موافقة، رفض، مهلة، محاولة من غير مصرح له، محاولة من مستخدم آخر، تجاوز `auto_approve`)، تقطيع الرسائل الطويلة، تقنيع الأسرار والمسارات، عدم تسريب التوكن في الأخطاء والسجلات، ملف الحالة التالف، وسلامة أوامر CLI و`kai doctor`.
 
-طبقة القنوات وقسم الربط يغطيهما: `tests/unit/test_channels.py`، `tests/integration/test_connections_api.py`، `tests/security/test_connections_security.py`، و`apps/web/src/test/connections-panel.test.tsx`. المجموع الحالي: **548 اختبار pytest ناجحاً + 2 مُتخطّيان** (خارج E2E)، **166 اختبار Vitest**، **9 E2E**.
+طبقة القنوات وقسم الربط يغطيهما: `tests/unit/test_channels.py`، `tests/integration/test_connections_api.py`، `tests/security/test_connections_security.py`، و`apps/web/src/test/connections-panel.test.tsx`. المجموع الحالي: **603 اختبار pytest ناجحاً + 2 مُتخطّيان** (خارج E2E)، **166 اختبار Vitest**، **9 E2E**.
