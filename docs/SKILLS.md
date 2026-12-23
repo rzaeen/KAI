@@ -1,11 +1,11 @@
 # مهارات KAI — الدليل المرجعي (Skills)
 
 > آخر تحديث: 2026-12-23 · يخص هذه الوثيقة: **نظام المهارات** فقط.
-> الوثائق الشقيقة: [BOTS.md](BOTS.md) · [TELEGRAM.md](TELEGRAM.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · دراسة المرجعين والخطة الكاملة في `research/SKILLS_BOTS_DEEP_STUDY.md`.
+> الوثائق الشقيقة: [BOTS.md](BOTS.md) · [CONNECTIONS.md](CONNECTIONS.md) · [TELEGRAM.md](TELEGRAM.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · دراسة المرجعين والخطة الكاملة في `research/SKILLS_BOTS_DEEP_STUDY.md`.
 
 **رموز الحالة المستخدمة في هذا الدليل:**
 - ✅ **متوفر الآن** في الشجرة الحالية (v0.1.0).
-- ⏳ **مخطط** ضمن المراحل P0/P1/P2 ولم يُنفَّذ بعد؛ ما يرد عنه هنا تصميم مقترح قد يتغير عند التنفيذ.
+- ⏳ **قيد التنفيذ/الدمج أو مخطط** ضمن المراحل P0/P1/P2 ولم يُدمج بعد؛ ما يرد عنه هنا تصميم مقترح قد تتغير تفاصيله عند الإكمال والدمج.
 
 ---
 

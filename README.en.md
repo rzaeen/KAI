@@ -12,6 +12,9 @@
 <p align="center">
   <a href="README.md">العربية</a> ·
   <a href="docs/RUN_GUIDE.ar.md">Run guide</a> ·
+  <a href="docs/SKILLS.md">Skills</a> ·
+  <a href="docs/BOTS.md">Bots</a> ·
+  <a href="docs/CONNECTIONS.md">Connections</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/RELEASE_NOTES_v0.1.0.md">Release notes</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
@@ -52,7 +55,7 @@
 | Tools: `file_manager`, `terminal`, `python_runner`, `git`, `web_search`, `http_request`, `system_info`, `browser` (Playwright), `delegate_task` | ✅ (browser tool needs the optional Playwright extra) |
 | Permissions: automatic reads, write/execute approval, explicit approval for dangerous operations, hard deny-list for destructive commands, workspace jail | ✅ |
 | Memory: conversations, facts, preferences, session summaries, Arabic/English FTS5 search, secret redaction and refusal | ✅ |
-| Skills: `SKILL.md` with YAML metadata, validation, versioning, 5 built-in skills, user-created skills; a skill can only narrow tools | ✅ |
+| Skills: `SKILL.md` with YAML metadata, validation, versioning, 5 built-in skills, user-created skills; a skill can only narrow tools ([docs/SKILLS.md](docs/SKILLS.md)) | ✅ (categories, catalog, index and routing are in progress/planned) |
 | Subagents: parallel delegation, isolated child sessions hidden from history, limits and timeouts | ✅ |
 | Scheduler: once/interval/cron jobs, pause and resume, run history, UI notifications | ✅ |
 | Gateway: FastAPI REST + WebSocket streaming and approval cards, localhost by default, optional bearer token for LAN use | ✅ |
@@ -60,8 +63,11 @@
 | Desktop shell: Tauri 2 with a Windows NSIS installer | ✅ |
 | CLI: `kai serve`, `kai chat`, `kai telegram`, `kai doctor`, `kai models`, `kai version` | ✅ |
 | Native Telegram bridge: long polling with no webhook, user/chat allowlist, an independent session per chat, `/start` `/help` `/new` commands, and inline-button approvals bound to the requesting user | ✅ (needs a BotFather token — [docs/TELEGRAM.md](docs/TELEGRAM.md)) |
+| In-app Connections & integrations section: Telegram card over `/api/connections` (hidden token, allowlist, `getMe` test, start/stop inside `kai serve`, pending requests with Allow, disconnect) | 🚧 being integrated (backend + UI) — [docs/CONNECTIONS.md](docs/CONNECTIONS.md) |
+| KAI bots (profile, persona, model and skills per bot; multi-bot Telegram) and skills upgrade (categories and references, catalog and safe installer, index and on-demand loading, skill router) | ⏳ in progress/planned — not merged yet ([docs/BOTS.md](docs/BOTS.md) · [docs/SKILLS.md](docs/SKILLS.md)) |
 | Tests: pytest, Vitest, Playwright E2E, GitHub Actions CI | ✅ 185 pytest (plus 2 live Ollama tests when enabled) · 30 Vitest · 9 E2E |
-| Discord, vector memory, voice, installers for every OS | ⏳ later releases, see [ROADMAP.md](ROADMAP.md) |
+| Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams channels | ⏳ coming, not implemented — [docs/CONNECTIONS.md](docs/CONNECTIONS.md) |
+| Vector memory, voice, installers for every OS | ⏳ later releases, see [ROADMAP.md](ROADMAP.md) |
 
 ## App screenshots
 
@@ -163,6 +169,8 @@ kai telegram --allow-user 123456789
 
 The bot answers nobody outside its allowlist (`--allow-user` / `--allow-chat` or `KAI_TELEGRAM_ALLOWED_USERS` / `KAI_TELEGRAM_ALLOWED_CHATS`), and every write, execute or dangerous action needs your explicit inline-button approval bound to your account. Stop with `Ctrl+C`. Full guide (BotFather, security, commands, limits): [docs/TELEGRAM.md](docs/TELEGRAM.md).
 
+**In-app Connections & integrations section 🚧 being integrated:** it will manage chat channels from inside `kai serve`, starting with a Telegram card (hidden token that is never returned, allowlist where an empty list means the bot answers nobody, `getMe` test, start/stop, pending requests with an Allow button, and disconnect) over `/api/connections`. The other channels (Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Teams) are **coming** and will appear only as inactive cards. Until the integration lands, the CLI flow above is the available path. Details: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/BOTS.md](docs/BOTS.md).
+
 ## Architecture
 
 ```mermaid
@@ -182,7 +190,7 @@ flowchart LR
     C --> SC["kai-scheduler"]
 ```
 
-Read the full design and technical decisions in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Read the full design and technical decisions in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Detailed guides: [Skills](docs/SKILLS.md) · [Bots](docs/BOTS.md) · [Connections](docs/CONNECTIONS.md).
 
 ## Project layout
 
@@ -200,9 +208,10 @@ KAI/
 │   ├── kai-agents/        # Subagent delegation
 │   ├── kai-scheduler/     # Scheduled and recurring tasks
 │   ├── kai-gateway/       # FastAPI REST + WebSocket gateway
+│   ├── kai-telegram/      # Native Telegram bridge (long polling)
 │   └── kai-api/           # Application container + CLI
 ├── assets/brand/          # Official KAI identity and character assets
-├── docs/                  # Architecture, development guide, release notes
+├── docs/                  # Architecture, skills/bots/connections guides, development guide, release notes
 ├── research/              # Reference study and license audit
 ├── tests/                 # unit / integration / security / e2e
 ├── scripts/               # Installation and release helpers
@@ -258,7 +267,9 @@ Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.m
 
 ## Roadmap
 
-Coming in `v0.2.0`: task-aware model routing, reviewed memory with written reasons and token limits, DAG task graphs and persistent goals, an evidence ledger before claiming done, containerized execution, and conversation export. Later releases add integrations (Discord, MCP); the Telegram bridge is available now and desktop installers for every platform. See [ROADMAP.md](ROADMAP.md).
+**In progress (not released yet):** the skills upgrade (categories and references, catalog and safe installer/scanner, index and on-demand loading, Arabic/English skill router — [docs/SKILLS.md](docs/SKILLS.md)) and the Telegram card in the Connections & integrations section over `/api/connections` ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)).
+
+**Planned:** KAI bots with profiles, personas and per-bot skills plus multi-bot Telegram ([docs/BOTS.md](docs/BOTS.md)); Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams channels (coming, not working yet); and for `v0.2.0`: task-aware model routing, reviewed memory with written reasons and token limits, DAG task graphs and persistent goals, an evidence ledger before claiming done, containerized execution, and conversation export. The Telegram bridge via `kai telegram` is available now. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

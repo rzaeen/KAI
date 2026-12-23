@@ -1,6 +1,6 @@
 # KAI Roadmap
 
-The roadmap lists planned work; everything marked ✅ shipped in **v0.1.0** and was tested. Items marked ⏳ are not implemented yet.
+The roadmap lists planned work; everything marked ✅ shipped in **v0.1.0** and was tested. Items marked 🚧 are in progress/integration and not merged yet; items marked ⏳ are planned and not implemented yet. Guides: [docs/SKILLS.md](docs/SKILLS.md), [docs/BOTS.md](docs/BOTS.md), [docs/CONNECTIONS.md](docs/CONNECTIONS.md).
 
 ## v0.1.0 — First usable release (current)
 
@@ -19,6 +19,16 @@ The roadmap lists planned work; everything marked ✅ shipped in **v0.1.0** and 
 - ✅ Tauri 2 desktop shell with NSIS bundle configuration
 - ✅ pytest, Vitest, Playwright E2E, GitHub Actions CI
 
+## In progress / planned — Skills, bots and connections (not released)
+
+None of the items below is part of the current release. What ships in the current release: 5 builtin skills plus user create/delete (`docs/SKILLS.md`), no bot profiles or multi-bot framework (`docs/BOTS.md`), and the native Telegram bridge via `kai telegram` (`docs/TELEGRAM.md`). The in-app connections section and skills work below are under implementation/integration (KAI-Core backend, KAI-UI interface) and have not been merged.
+
+- 🚧 **Skills — format and catalog (P0, in progress)**: loader v2 (categories, optional fields, `references/templates/assets/scripts` with path containment), a lightweight progressive-disclosure index (~1200-token budget), safe package installer from local folder/zip/GitHub@commit with zip-slip and size guards, `skills_lock.json`, a static safety scanner (safe/caution/dangerous), a reversible disable list, proposed APIs (`/api/skills/catalog`, install, update, enable/disable, files) and `kai skills ...` CLI, a catalog tab in the skills panel, and 18 original Arabic-first KAI skills. Design and status legend: `docs/SKILLS.md`.
+- ⏳ **Skills — on-demand loading and routing (P1, planned)**: `skills_list` and `skill_view` read-only tools, deterministic Arabic/English skill router (normalisation, triggers, BM25, thresholds; explicit user choice always wins), token budgets, and `skill_loaded` / `skill_candidates` events. Design: `docs/SKILLS.md`.
+- 🚧 **Connections center — Telegram first (backend + UI in progress)**: `packages/kai-channels` and REST `/api/connections` (`GET`, `GET/PUT/DELETE /{id}`, `POST /{id}/test`, `POST /{id}/allow`) with a Telegram card in the app: write-only hidden token, allowlist (empty = the bot answers nobody), real `getMe` test, start/stop inside `kai serve`, pending requests with an Allow action, and disconnect; `ConnectionsPanel` in the UI. The Telegram CLI bridge already ships; the in-app section is not merged yet. Design and agreed contract: `docs/CONNECTIONS.md`.
+- ⏳ **KAI bots (P2, planned)**: `packages/kai-bots` profile store and dispatcher (persona, model, per-bot skills, workspace subdir, approval policy), default-bot migration, 6 original bot templates, multi-bot Telegram bridge with per-bot allowlists/sessions/approvals and group rules (mention-only, exclusive mentions, topics, loop guard), proposed REST `/api/bots`, CLI `kai bots ...` and `kai chat --bot`, BotsPanel and BotSwitcher. No bot framework exists in the current tree. Design: `docs/BOTS.md`.
+- ⏳ **More channels (P3, planned)**: Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams adapters over the unified channel framework (cards show as "coming" and cannot connect), plus an original thread mode proposed through a `propose_threads` tool (not a text-block protocol). None of these are implemented. Design: `docs/CONNECTIONS.md`.
+
 ## v0.2.0 — Task-aware routing, reviewed memory, task graphs
 
 Planned after studying oh-my-hermes (`b73bc07b`, MIT) as a conceptual reference only; no code, prompts, names or assets are reused. See `research/OH_MY_HERMES_STUDY.md` for the original KAI design of each item.
@@ -34,7 +44,7 @@ Planned after studying oh-my-hermes (`b73bc07b`, MIT) as a conceptual reference 
 
 ## v0.3.0 — Integrations
 
-- ⏳ Discord gateway built on `kai-gateway` (Telegram shipped as the native `kai-telegram` bridge)
+- ⏳ Channel adapters for Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams on the connections framework (Telegram ships as the native `kai-telegram` bridge; the in-app Telegram connection card is under integration — see `docs/CONNECTIONS.md`)
 - ⏳ MCP client and MCP server for shared memory
 - ⏳ Webhook routines
 - ⏳ LSP-backed code tools (definitions, references, rename) as an optional tool pack
