@@ -95,3 +95,16 @@
 - كلها مغطاة باختبارات جديدة أو قائمة: **130 passed, 2 skipped**.
 - مكافئات التزامات Hermes الثلاثة المطلوبة منفَّذة بكود KAI مستقل وموثقة أعلاه وفي `docs/BACKEND_HARDENING.md`.
 - لم يُجرَ أي تعديل على `apps/web/src` أو `apps/desktop`.
+
+---
+
+## 6) إضافة لاحقة: قائمة سحب المهارات المحلية (`revoked_skills.json`)
+
+> تحديث بعد مراقبة مستودع Hermes من `3178c1b6` إلى `383114b6` (21 التزاماً). الفهم فقط من الالتزامات `e3725fcb, 8885dca8, 9c3ff4ea, 59707ede, 4af3c8e7, 40d09731, 25d84db1, fb49aa4f, 3f6c80cc, 064c0c9d`؛ **لم يُنسخ أي كود أو نص أو أسماء أو قائمة بيانات** من Hermes.
+
+- `packages/kai-skills/kai_skills/revocation.py` (جديد): `SkillRevocations` + `RevocationEntry` + `revocation_refusal`، صيغة KAI خاصة `{"schema": 1, "revoked": [{"name", "reason", "revoked_at"?, "versions"?}]}` في `<data_dir>/revoked_skills.json` مع أولوية: وسيط الحاوية > `KAI_REVOKED_SKILLS` > إعداد `revoked_skills_file` > المسار الافتراضي.
+- `registry.py`: المهارة المسحوبة تُرفض عند التحميل (لا تظهر ولا تُشغَّل ولا تُقيّد الأدوات) ويُسجَّل السبب في `errors[<name>]`؛ `create()`/`overwrite` يرفضان الاسم/الإصدار المسحوب؛ الملف التالف/المفقود لا يعطّل المهارات الأخرى (`revocation_errors` + `errors["revoked_skills"]`)؛ دعم تحديد إصدارات معنية؛ إعادة القراءة عبر `reload()` / `configure_revocations()`.
+- `kai-api/container.py`: التحميل من `data_dir` + متغير البيئة + الإعداد + وسيط اختياري، و`reload_skills()`، وتحديث الإعداد يعيد التحميل فوراً.
+- `kai-gateway/app.py`: `GET /api/skills` يعرض `revoked` و`revocation_errors`، `GET /api/skills/{name}` يرجع 404 مع السبب، `POST /api/skills` يرجع 400 مع السبب، وحقل `revoked_skills_file` في إعدادات API.
+- اختبارات: `tests/security/test_skill_revocation.py` (19 اختباراً)، منها اختبار يمنع وجود أي أثر لأسماء/ملفات/قوائم Hermes في الحزم. الإجمالي بعد الإضافة: **149 passed, 2 skipped**.
+- التوثيق: القسم 8 في `docs/BACKEND_HARDENING.md`.

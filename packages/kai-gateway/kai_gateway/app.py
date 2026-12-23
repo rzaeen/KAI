@@ -98,6 +98,7 @@ class SettingsBody(BaseModel):
     temperature: float | None = None
     max_output_tokens: int | None = None
     max_context_tokens: int | None = None
+    revoked_skills_file: str | None = None
 
 
 def _default_web_dist() -> Path:
@@ -291,12 +292,20 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     # ---------------- skills ----------------
     @app.get("/api/skills", dependencies=auth)
     def list_skills() -> dict[str, Any]:
-        return {"skills": container.skills.list(), "errors": container.skills.errors}
+        return {
+            "skills": container.skills.list(),
+            "errors": container.skills.errors,
+            "revoked": container.skills.revoked(),
+            "revocation_errors": container.skills.revocation_errors,
+        }
 
     @app.get("/api/skills/{name}", dependencies=auth)
     def get_skill(name: str) -> dict[str, Any]:
         skill = container.skills.get(name)
         if not skill:
+            reason = container.skills.revocation_reason(name)
+            if reason:
+                raise HTTPException(status_code=404, detail=f"skill '{name}' is revoked: {reason}")
             raise HTTPException(status_code=404, detail="skill not found")
         return {"skill": skill.to_dict()}
 

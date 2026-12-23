@@ -108,9 +108,54 @@ Module: `packages/kai-tools/kai_tools/builtin/terminal.py` (`run_process` is sha
 - LIKE fallbacks escape `%`/`_`, memory updates refuse empty content.
 - `FileManagerTool` refuses deleting/moving the workspace root or an allowed root itself.
 
-## 8. Test commands
+## 8. Local skill revocation list
+
+Module: `packages/kai-skills/kai_skills/revocation.py` (KAI-native design and data, no
+upstream list or format copied).
+
+- **File:** JSON at `<data_dir>/revoked_skills.json` by default. Resolution order:
+  `AppContainer(revoked_skills_path=...)` > env `KAI_REVOKED_SKILLS` > setting
+  `revoked_skills_file` (absolute, or relative to `data_dir`; editable via `PUT /api/settings`,
+  which reloads skills immediately) > default path. `KAI_REVOKED_SKILLS` and the setting are
+  handy for administrators/CI.
+- **Format:**
+  ```json
+  {
+    "schema": 1,
+    "revoked": [
+      {"name": "some-skill", "reason": "Why it must not be used",
+       "revoked_at": "2026-12-23", "versions": ["1.0.0"]}
+    ]
+  }
+  ```
+  `name` and a written `reason` are required. `revoked_at` is optional metadata. `versions` is
+  optional: omitted or empty revokes every version; otherwise only the listed exact versions
+  are refused (a fixed release can be installed under the same name).
+- **At load:** a revoked skill (builtin or user copy, matched by frontmatter name or folder
+  name) is excluded from `names()/get()/list()` and cannot be activated or narrow tools in the
+  agent loop; `errors[<name>] = ["skill '<name>' is revoked: <reason>"]`. Files on disk are left
+  untouched: it is disabled, not deleted. Other skills load normally.
+- **Create / overwrite:** `SkillsRegistry.create()` and `POST /api/skills` refuse a revoked
+  name/version with HTTP 400 and the revocation reason, even with `overwrite=True`; no file is
+  created or replaced.
+- **Corrupt or invalid file:** never disables other skills. A missing file means nothing is
+  revoked (not an error). Unreadable JSON, wrong schema/shape, a directory path, or individual
+  bad entries (missing reason, invalid name, bad version) are reported in
+  `revocation_errors`, mirrored in `errors["revoked_skills"]`, and any remaining valid entries
+  still apply. `errors` keys shown to users are skill names (reserved key `revoked_skills` for
+  list-level problems; skill names cannot contain `_`).
+- **API:** `GET /api/skills` returns `skills`, `errors`, `revoked` (entries) and
+  `revocation_errors`; `GET /api/skills/<name>` returns 404 with the revocation reason for a
+  revoked skill; `POST /api/skills` returns 400 with the reason. `kai doctor` already prints
+  registry errors. `SkillsRegistry.reload()` / `AppContainer.reload_skills()` re-read the list.
+- **Tests:** `tests/security/test_skill_revocation.py` covers load refusal with reason, other
+  skills unaffected, shadow attempts, version-scoped entries, create/overwrite refusal, agent
+  activation, corrupt/missing/mixed files, container precedence, settings reload, API responses,
+  and the absence of any upstream data artifacts.
+
+## 9. Test commands
 
 ```bash
-python -m pytest tests/unit tests/integration tests/security -q
-# 130 passed, 2 skipped (live Ollama test needs KAI_TEST_OLLAMA=1)
+PYTHONIOENCODING=utf-8 python -m pytest tests/unit tests/integration tests/security -o addopts="" -q
+# 149 passed, 2 skipped (live Ollama test needs KAI_TEST_OLLAMA=1)
 ```

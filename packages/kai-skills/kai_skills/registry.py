@@ -9,19 +9,68 @@ import yaml
 
 from kai_core.errors import SkillError
 from .loader import NAME_RE, Skill, load_skill_file, validate_skill
+from .revocation import SkillRevocations, revocation_refusal
 from .sources import source_refusal_notice, validate_install_source
 
 class SkillsRegistry:
-    def __init__(self, dirs: list[str | Path], known_tools: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        dirs: list[str | Path],
+        known_tools: list[str] | None = None,
+        *,
+        revocations: SkillRevocations | None = None,
+        revoked_path: str | Path | None = None,
+    ) -> None:
         self.dirs = [Path(d) for d in dirs]
         self.known_tools = known_tools
         self._skills: dict[str, Skill] = {}
         self.errors: dict[str, list[str]] = {}
+        self._fixed_revocations: SkillRevocations | None = revocations
+        self.revoked_path: Path | None = Path(revoked_path).expanduser() if revoked_path is not None else None
+        self.revocations: SkillRevocations = revocations or SkillRevocations()
+        self.revocation_errors: list[str] = []
         self.load()
+
+    def _refresh_revocations(self) -> None:
+        if self._fixed_revocations is not None:
+            self.revocations = self._fixed_revocations
+        elif self.revoked_path is not None:
+            self.revocations = SkillRevocations.load(self.revoked_path)
+        else:
+            self.revocations = SkillRevocations()
+        self.revocation_errors = list(self.revocations.errors)
+
+    def configure_revocations(
+        self,
+        *,
+        revocations: SkillRevocations | None = None,
+        revoked_path: str | Path | None = None,
+    ) -> None:
+        """Replace the revocation source and reload every skill."""
+        self._fixed_revocations = revocations
+        self.revoked_path = Path(revoked_path).expanduser() if revoked_path is not None else None
+        self.load()
+
+    def revocation_reason(self, name: str, version: str | None = None) -> str:
+        return self.revocations.reason(name, version)
+
+    def revocation_entry(self, name: str):
+        return self.revocations.entry(name)
+
+    def is_revoked(self, name: str, version: str | None = None) -> bool:
+        return self.revocations.is_revoked(name, version)
+
+    def revoked(self) -> list[dict[str, Any]]:
+        return self.revocations.list()
 
     def load(self) -> None:
         self._skills = {}
         self.errors = {}
+        self._refresh_revocations()
+        if self.revocation_errors:
+            # reserved key (skill names cannot contain underscores) so CLI/API
+            # error surfaces show a corrupt list next to per-skill problems
+            self.errors["revoked_skills"] = list(self.revocation_errors)
         for root in self.dirs:
             if not root.is_dir():
                 continue
@@ -30,6 +79,15 @@ class SkillsRegistry:
                     skill = load_skill_file(skill_md)
                 except Exception as e:
                     self.errors[skill_md.parent.name] = [str(e)]
+                    continue
+                reason = (
+                    self.revocations.reason(skill.name, version=skill.version)
+                    or self.revocations.reason(skill_md.parent.name, version=skill.version)
+                )
+                if reason:
+                    # Refuse every copy (builtin or user) and keep files on disk
+                    # untouched; the name stays globally unusable while revoked.
+                    self.errors[skill.name] = [revocation_refusal(skill.name, reason)]
                     continue
                 errs = validate_skill(skill, known_tools=self.known_tools, skills_root=str(root))
                 if errs:
@@ -73,6 +131,9 @@ class SkillsRegistry:
             raise SkillError(refusal)
         if not NAME_RE.match(name or ""):
             raise SkillError("skill name must be 2-49 chars: lowercase letters, digits and hyphen")
+        revoked_reason = self.revocations.reason(name, version=version)
+        if revoked_reason:
+            raise SkillError(revocation_refusal(name, revoked_reason))
         if not self.dirs:
             raise SkillError("no skills directory configured")
         if not isinstance(tools, (list, type(None))) or not isinstance(dependencies, (list, type(None))):

@@ -17,7 +17,7 @@ from kai_gateway.app import create_app  # noqa: F401  (re-exported convenience)
 from kai_memory import MemoryStore
 from kai_models import ProviderStore, build_provider, build_providers
 from kai_scheduler import Scheduler, SchedulerStore
-from kai_skills import SkillsRegistry
+from kai_skills import DEFAULT_REVOCATION_FILENAME, SkillsRegistry
 from kai_skills.paths import builtin_skills_dir
 from kai_tools import create_default_registry
 from kai_tools.builtin.system_info import collect_system_info
@@ -38,11 +38,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "temperature": 0.7,
     "max_output_tokens": 2048,
     "max_context_tokens": 24000,
+    "revoked_skills_file": "",
 }
 
 EDITABLE_SETTINGS = {
     "language", "theme", "auto_approve", "allowed_roots", "max_steps", "max_seconds",
     "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
+    "revoked_skills_file",
 }
 
 
@@ -63,7 +65,7 @@ def repo_root() -> Path:
 
 class AppContainer:
     def __init__(self, data_dir: str | Path | None = None, workspace: str | Path | None = None,
-                 *, start_scheduler: bool = True) -> None:
+                 *, start_scheduler: bool = True, revoked_skills_path: str | Path | None = None) -> None:
         self.data_dir = resolve_data_dir(str(data_dir) if data_dir else None)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         default_ws = self.data_dir / "workspace"
@@ -84,7 +86,15 @@ class AppContainer:
         self._approval_cb_var: contextvars.ContextVar[Any] = contextvars.ContextVar("kai_approval_cb", default=None)
         self.delegation = DelegationManager(self._run_subagent, DelegationLimits(max_parallel=3, max_tasks=6, timeout_seconds=120))
         self.tools.register(DelegateTaskTool(self.delegation))
-        self.skills = SkillsRegistry([builtin_skills_dir(), self.data_dir / "skills"], known_tools=self.tools.names())
+        self._revoked_skills_explicit = (
+            Path(revoked_skills_path).expanduser() if revoked_skills_path else None
+        )
+        self.revoked_skills_path = self._resolve_revoked_skills_path()
+        self.skills = SkillsRegistry(
+            [builtin_skills_dir(), self.data_dir / "skills"],
+            known_tools=self.tools.names(),
+            revoked_path=self.revoked_skills_path,
+        )
 
         self.scheduler_store = SchedulerStore(self.data_dir / "scheduler.db")
         self.scheduler = Scheduler(self.scheduler_store, self._scheduler_executor)
@@ -94,6 +104,24 @@ class AppContainer:
         self._scheduler_started = False
 
     # -- settings ------------------------------------------------------------
+    def _resolve_revoked_skills_path(self) -> Path:
+        """Precedence: constructor arg > KAI_REVOKED_SKILLS > settings > data_dir default."""
+        if self._revoked_skills_explicit is not None:
+            return self._revoked_skills_explicit
+        env = os.environ.get("KAI_REVOKED_SKILLS", "").strip()
+        if env:
+            return Path(env).expanduser()
+        setting = str(self.settings.get("revoked_skills_file") or "").strip()
+        if setting:
+            p = Path(setting).expanduser()
+            return p if p.is_absolute() else self.data_dir / p
+        return self.data_dir / DEFAULT_REVOCATION_FILENAME
+
+    def reload_skills(self) -> None:
+        """Reload skills from disk, re-reading the revocation list source."""
+        self.revoked_skills_path = self._resolve_revoked_skills_path()
+        self.skills.configure_revocations(revoked_path=self.revoked_skills_path)
+
     def _settings_path(self) -> Path:
         return self.data_dir / "settings.json"
 
@@ -136,8 +164,12 @@ class AppContainer:
                 v = v if v in ("dark", "light") else "dark"
             elif k == "language":
                 v = v if v in ("ar", "en") else "ar"
+            elif k == "revoked_skills_file":
+                v = str(v or "").strip()[:1024]
             self.settings[k] = v
         self.save_settings()
+        if "revoked_skills_file" in patch and getattr(self, "skills", None) is not None:
+            self.reload_skills()
         return dict(self.settings)
 
     # -- providers -----------------------------------------------------------
