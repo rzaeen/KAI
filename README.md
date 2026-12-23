@@ -1,205 +1,250 @@
-# KAI · كاي
+<p align="center">
+  <img src="assets/brand/kai-icon-256.png" width="128" alt="KAI logo" />
+</p>
 
-**An open-source, extensible, Arabic-first autonomous AI agent framework.**
+<h1 align="center">KAI · كاي</h1>
 
-*Built by Arabs. For a Smarter Future.*
+<p align="center">
+  <strong>إطار عمل مفتوح المصدر وقابل للتوسعة لوكلاء الذكاء الاصطناعي، عربي أولاً.</strong><br/>
+  <em>Built by Arabs. For a Smarter Future.</em>
+</p>
 
-[العربية](README.ar.md) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Roadmap](ROADMAP.md)
+<p align="center">
+  <a href="README.en.md">English</a> ·
+  <a href="docs/ARCHITECTURE.md">المعمارية</a> ·
+  <a href="docs/RELEASE_NOTES_v0.1.0.md">ملاحظات الإصدار</a> ·
+  <a href="ROADMAP.md">خارطة الطريق</a> ·
+  <a href="CONTRIBUTING.md">المساهمة</a> ·
+  <a href="SECURITY.md">الأمان</a>
+</p>
 
-![KAI chat interface](docs/screenshots/01-chat-ar.png)
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.1.0-00C2FF?style=for-the-badge" alt="الإصدار 0.1.0" />
+  <img src="https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge" alt="رخصة Apache 2.0" />
+  <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/tests-130_pytest_%C2%B7_30_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="الاختبارات" />
+  <img src="https://img.shields.io/badge/interface-Arabic_first-00C2FF?style=for-the-badge" alt="عربي أولاً" />
+</p>
 
-KAI runs a real agent loop on top of local models (Ollama) or cloud models (OpenAI, OpenRouter, Anthropic, any OpenAI-compatible endpoint). It uses tools with explicit permission gates, remembers conversations in SQLite + FTS5, loads validated skills, delegates work to subagents, schedules recurring tasks, and ships with a professional bilingual (Arabic RTL / English LTR) desktop interface.
+![واجهة محادثة كاي بالعربية](docs/screenshots/01-chat-ar.png)
 
-> KAI is an independent implementation. It studies Hermes Agent's architecture for ideas only; no Hermes code, assets or UI were copied. See [research/](research/).
+**كاي (KAI)** وكيل ذكاء اصطناعي حقيقي يعمل على جهازك أو مع النماذج السحابية التي تختارها. يشغّل حلقة وكيل كاملة مع بث الردود واستدعاء الأدوات، ويتذكر المحادثات في SQLite مع بحث عربي وإنجليزي، ويحمّل مهارات موثّقة، ويفوّض المهام لوكلاء فرعيين، ويجدول المهام المتكررة، ويأتي بواجهة سطح مكتب عربية RTL وإنجليزية LTR بتصميم داكن كهربائي.
 
-## What works in v0.1.0
+> **استقلال كامل:** KAI تنفيذ أصلي مكتوب من الصفر. ندرس Hermes Agent وoh-my-hermes كمراجع معمارية للأفكار فقط، دون نسخ أي كود أو أصول أو نصوص أو شعارات. التفاصيل في [research/](research/).
 
-| Area | Status |
+## لماذا KAI؟
+
+| | |
 |---|---|
-| Agent loop with streaming, tool calling, cancellation, retries, timeouts and hard budgets (steps / time / tool calls / tokens) | ✅ implemented & tested |
-| Model providers: Ollama (local), OpenAI, OpenRouter, Anthropic, custom OpenAI-compatible endpoints; connection tests; masked API keys stored outside the repo | ✅ |
-| Tools: `file_manager`, `terminal`, `python_runner`, `git`, `web_search`, `http_request`, `system_info`, `browser` (Playwright), `delegate_task` | ✅ (browser tool needs the optional Playwright extra) |
-| Permission engine: `read` auto, `write`/`execute` need approval, `dangerous` needs explicit approval; hard deny-list for destructive shell commands; workspace jail | ✅ |
-| Memory: conversations, preferences/facts, session summaries, Arabic + English full-text search, secret redaction & refusal | ✅ |
-| Skills: `SKILL.md` + YAML manifest, validation, versioning, 5 built-in skills, user skill creation; skills can only narrow tool access | ✅ |
-| Subagents: parallel delegation, isolated child sessions, limits and timeouts | ✅ |
-| Scheduler: one-shot, interval and cron jobs, pause/resume, run history, UI notifications | ✅ |
-| Gateway: FastAPI REST + WebSocket streaming + approval cards, localhost by default, optional bearer token for LAN | ✅ |
-| Desktop UI: React + TypeScript + Vite + Tailwind, RTL/LTR, dark/light, chat, history, tasks, skills, memory, models, tools, settings, system health | ✅ |
-| Desktop shell: Tauri 2 wrapper (`apps/desktop`) | ✅ (see [Desktop](#desktop-tauri)) |
-| CLI: `kai serve`, `kai chat`, `kai doctor`, `kai models`, `kai version` | ✅ |
-| Tests: pytest (130 tests), Vitest (30 tests), Playwright E2E (9 tests), GitHub Actions CI | ✅ |
-| Messaging bots, vector memory, voice, packaged installers for every OS | ⏳ later releases (see [ROADMAP.md](ROADMAP.md)) |
+| **عربي أولاً** | واجهة RTL كاملة، خطوط عربية مضمّنة، وتبديل فوري بين العربية والإنجليزية دون إعادة تحميل. |
+| **محلي أولاً** | يعمل مع Ollama بلا مفتاح API وبلا إنترنت. المزودون السحابيون اختياريون بالكامل. |
+| **آمن افتراضياً** | القراءة تلقائية، الكتابة والتشغيل يحتاجان موافقة، الأوامر المدمّرة مرفوضة صلبة، ومجلد العمل محمي. |
+| **قابل للتوسعة** | 9 حزم Python مستقلة، مهارات `SKILL.md`، أدوات مسجّلة، وكلاء فرعيون، ومجدول مهام مدمج. |
+| **سطح مكتب حقيقي** | واجهة React + TypeScript + Tailwind داخل غلاف Tauri 2 خفيف. |
 
-## Quick start
+## ما يعمل في v0.1.0
 
-Requirements: **Python 3.11+**, **Node.js 20+** (only for the web UI build), **Ollama** (optional, for local models).
+| المجال | الحالة |
+|---|---|
+| حلقة الوكيل: بث الردود، استدعاء الأدوات، الإلغاء، إعادة المحاولة، المهل الزمنية، وحدود صارمة للخطوات والوقت والاستدعاءات والرموز | ✅ منفّذ ومختبَر |
+| مزودو النماذج: Ollama المحلي، OpenAI، OpenRouter، Anthropic، وأي نقطة نهاية متوافقة مع OpenAI مع اختبار اتصال وحفظ آمن للمفاتيح | ✅ |
+| الأدوات: `file_manager`، `terminal`، `python_runner`، `git`، `web_search`، `http_request`، `system_info`، `browser` (Playwright)، `delegate_task` | ✅ (أداة المتصفح تحتاج تثبيت Playwright الاختياري) |
+| الصلاحيات: قراءة تلقائية، كتابة وتشغيل بموافقة، عمليات خطرة بموافقة صريحة، قائمة منع صلبة للأوامر المدمّرة، وسجن مجلد العمل | ✅ |
+| الذاكرة: محادثات وحقائق وتفضيلات وملخصات جلسات، بحث FTS5 عربي وإنجليزي، إخفاء الأسرار ورفض تخزينها | ✅ |
+| المهارات: `SKILL.md` مع بيانات YAML، تحقق وإصدارات، 5 مهارات مدمجة، وإنشاء مهارات للمستخدم؛ المهارة تضيّق الأدوات ولا توسّعها | ✅ |
+| الوكلاء الفرعيون: تفويض متوازٍ، جلسات فرعية معزولة ومخفية من السجل، حدود ومهل | ✅ |
+| المجدول: مهام مرة واحدة أو كل فترة أو Cron، إيقاف مؤقت واستئناف، سجل تنفيذ، وإشعارات واجهة | ✅ |
+| البوابة: FastAPI REST + WebSocket للبث وبطاقات الموافقة، محلية افتراضياً، ورمز حامل اختياري للشبكة المحلية | ✅ |
+| الواجهة: محادثة، سجل، مسودات لكل محادثة، محادثات مثبتة، طابور رسائل محلي، مهام، مهارات، ذاكرة، نماذج، أدوات، إعدادات، وصحة النظام | ✅ |
+| هيكل سطح المكتب: Tauri 2 مع مُثبّت Windows NSIS | ✅ |
+| سطر الأوامر: `kai serve`، `kai chat`، `kai doctor`، `kai models`، `kai version` | ✅ |
+| الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 130 pytest (واختبارا Ollama حيّان عند تفعيلهما) · 30 Vitest · 9 E2E |
+| بوتات المراسلة، الذاكرة المتجهية، الصوت، وحزم لكل الأنظمة | ⏳ إصدارات لاحقة، انظر [ROADMAP.md](ROADMAP.md) |
+
+<details>
+<summary>لقطة إضافية: الإعدادات والأمان</summary>
+
+![إعدادات كاي](docs/screenshots/02-settings-en.png)
+
+</details>
+
+## البدء السريع
+
+المتطلبات: **Python 3.11+**، و**Node.js 20+** لبناء الواجهة فقط، و**Ollama** اختياري للنماذج المحلية.
 
 ```bash
-git clone <your-fork-url> KAI
+git clone https://github.com/YOUR_USERNAME/KAI.git
 cd KAI
 
-# 1) Python environment
+# 1) بيئة بايثون
 python -m venv .venv
-# Windows: .venv\Scripts\activate     Linux/macOS: source .venv/bin/activate
+# ويندوز: .venv\Scripts\activate
+# لينكس / ماك: source .venv/bin/activate
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory \
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents \
             -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-api
 
-# 2) Web UI (built files are served by the gateway)
+# 2) بناء الواجهة (تقدمها البوابة بعد ذلك)
 cd apps/web && npm install && npm run build && cd ../..
 
-# 3) Run
-kai serve --open            # http://127.0.0.1:8765
+# 3) التشغيل
+kai serve --open          # http://127.0.0.1:8765
 ```
 
-Or use the helper scripts:
+> استبدل `YOUR_USERNAME` باسم مستخدم GitHub الذي سينشر عليه المستودع.
+
+أو استخدم سكربتات التثبيت الجاهزة:
 
 ```powershell
-# Windows (PowerShell)
-.\scripts\install.ps1      # creates .venv, installs packages, builds web UI
-.\scripts\dev.ps1          # installs if needed, then runs `kai serve --open`
+# ويندوز (PowerShell)
+.\scripts\install.ps1
+.\scripts\dev.ps1
 ```
 
 ```bash
-# Linux / macOS
+# لينكس / ماك
 ./scripts/install.sh
 ./scripts/dev.sh
 ```
 
-### Use a local model with Ollama
+### نموذج محلي عبر Ollama
 
 ```bash
-ollama pull qwen2.5:3b      # or any tool-capable model you like
-ollama serve                # usually already running as a service
-kai models list             # shows local models and the active one
+ollama pull qwen2.5:3b      # أو أي نموذج يدعم استدعاء الأدوات
+ollama serve                # غالباً يعمل تلقائياً كخدمة
+kai models list
 kai models active ollama:qwen2.5:3b
-kai chat                    # terminal chat with approvals
+kai chat                    # محادثة من الطرفية مع بطاقات الموافقة
 ```
 
-KAI never needs an API key to work with Ollama. If no model is selected, KAI picks the first local Ollama model on startup.
+لا يحتاج كاي إلى أي مفتاح API مع Ollama، وإذا لم تختر نموذجاً يختار أول نموذج محلي متاح عند التشغيل.
 
-### Cloud providers
+### المزودون السحابيون
 
-Open **Models → Add provider** in the UI (or edit `providers.json` in the data folder):
+من الواجهة: **النماذج ← إضافة مزود**، أو عدّل `providers.json` في مجلد بيانات كاي:
 
-- **OpenAI**: base URL `https://api.openai.com/v1`
-- **OpenRouter**: base URL `https://openrouter.ai/api/v1`
-- **Anthropic**: base URL `https://api.anthropic.com`
-- **Custom**: any OpenAI-compatible `/v1` endpoint (local servers like vLLM or LM Studio need no key)
+| المزود | رابط الأساس |
+|---|---|
+| OpenAI | `https://api.openai.com/v1` |
+| OpenRouter | `https://openrouter.ai/api/v1` |
+| Anthropic | `https://api.anthropic.com` |
+| مخصص | أي نقطة نهاية متوافقة مع OpenAI (vLLM أو LM Studio مثلاً) |
 
-API keys are stored only in the KAI data folder (`%APPDATA%\KAI` on Windows, `~/.kai` elsewhere) with owner-only permissions where supported. They are never written to the repository, and every API response masks them.
+تتحفظ المفاتيح فقط في مجلد بيانات كاي (`%APPDATA%\KAI` في ويندوز أو `~/.kai` في غيره)، خارج المستودع، وتُخفيها كل واجهات API والسجلات.
 
-## CLI
+## الاستخدام
 
-```text
-kai serve [--host 127.0.0.1] [--port 8765] [--open]
-kai chat [--model provider:model] [--session ID] [--no-agent] [--skill NAME]
-kai doctor [--json]
-kai models [list | active provider:model | test provider]
-kai version
-```
+| الأمر | الوظيفة |
+|---|---|
+| `kai serve [--host 127.0.0.1] [--port 8765] [--open]` | تشغيل البوابة والواجهة |
+| `kai chat [--model provider:model] [--session ID] [--no-agent] [--skill NAME]` | محادثة من الطرفية |
+| `kai doctor [--json]` | فحص التثبيت وقاعدة البيانات وOllama |
+| `kai models [list \| active provider:model \| test provider]` | إدارة النماذج والمزودين |
+| `kai version` | عرض الإصدار |
 
-Global options: `--data-dir PATH`, `--workspace PATH`.
+خيارات عامة: `--data-dir PATH` و`--workspace PATH`.
 
-## Project layout
-
-```text
-KAI/
-├── apps/
-│   ├── web/               # React + TypeScript + Vite + Tailwind interface
-│   └── desktop/           # Tauri 2 shell around the web interface
-├── packages/
-│   ├── kai-core/          # Agent loop, permissions, context, model router, types
-│   ├── kai-models/        # Ollama, OpenAI-compatible, Anthropic providers + settings store
-│   ├── kai-memory/        # SQLite + FTS5 memory with secret protection
-│   ├── kai-tools/         # Tool registry and 8 built-in tools
-│   ├── kai-skills/        # SKILL.md registry, validation, 5 built-in skills
-│   ├── kai-agents/        # Subagent delegation
-│   ├── kai-scheduler/     # Scheduled / recurring tasks
-│   ├── kai-gateway/       # FastAPI REST + WebSocket gateway
-│   └── kai-api/           # Application container + CLI
-├── assets/brand/          # Official KAI character & derived brand assets
-├── docs/                  # Architecture, development guide, release notes
-├── research/              # Hermes Agent study + license audit (clone excluded from release)
-├── tests/                 # unit / integration / security / e2e
-├── scripts/               # installers and release helpers
-├── examples/              # Example skill, custom tool, scheduled task
-├── configs/               # Example environment / settings files
-└── .github/               # CI, release workflow, templates
-```
-
-## Tests
-
-```bash
-# Python: 130 tests (unit, integration with a real FastAPI TestClient, security)
-pip install pytest pytest-asyncio
-python -m pytest
-
-# Live Ollama test (optional; needs Ollama running)
-KAI_TEST_OLLAMA=1 KAI_TEST_MODEL=qwen2.5:3b python -m pytest tests/integration/test_ollama_live.py
-
-# Frontend unit/component tests (Vitest)
-cd apps/web && npm test
-
-# End-to-end browser tests (Playwright, starts an in-process gateway with a scripted model)
-pip install playwright && python -m playwright install chromium
-python -m pytest tests/e2e -m e2e
-```
-
-The exact results of the last local run are recorded in [PROJECT_STATUS.md](PROJECT_STATUS.md) (final v0.1.0 gate: 132 pytest passed including 2 live Ollama tests, 30 Vitest tests, 9 Playwright E2E tests, Tauri NSIS installer built).
-
-## Desktop (Tauri)
-
-```bash
-# 1) Start the engine
-kai serve
-
-# 2) Build the desktop shell (requires Rust + WebView2 on Windows)
-cd apps/desktop
-npm install
-npm run build          # produces the installer under src-tauri/target/release/bundle/
-```
-
-The desktop shell loads the same web UI and talks to the KAI engine at `http://127.0.0.1:8765`. Development mode: `npm run dev` (starts Vite + Tauri).
-
-## Architecture in one picture
+## المعمارية
 
 ```mermaid
 flowchart LR
-    U["Web / Tauri UI"] -->|WebSocket + REST| G["kai-gateway (FastAPI)"]
-    CLI["kai CLI"] --> C["kai-api container"]
+    U["واجهة الويب / Tauri"] -->|WebSocket + REST| G["kai-gateway (FastAPI)"]
+    CLI["kai CLI"] --> C["حاوية kai-api"]
     G --> C
     C --> L["kai-core AgentLoop"]
     L --> R["ModelRouter"]
     R --> P1["Ollama"]
     R --> P2["OpenAI-compatible"]
     R --> P3["Anthropic"]
-    L --> T["kai-tools + PermissionEngine"]
+    L --> T["kai-tools + محرك الصلاحيات"]
     L --> M["kai-memory (SQLite + FTS5)"]
     L --> S["kai-skills"]
-    T --> A["kai-agents (subagents)"]
+    T --> A["kai-agents (وكلاء فرعيون)"]
     C --> SC["kai-scheduler"]
 ```
 
-Read the full design and technical decisions in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+التصميم الكامل والقرارات التقنية في [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Security highlights
+## هيكل المشروع
 
-- Sensitive tools never run without an explicit approval, and the approval card shows the exact tool and arguments.
-- Dangerous shell patterns (`rm -rf /`, `mkfs`, `dd ... of=/dev/...`, `shutdown`, `format`, registry deletion, ...) are hard-denied even if approved.
-- File operations are jailed to the workspace and optional `allowed_roots`.
-- Terminal / Python tools run with scrubbed environment variables (no API keys or tokens), timeouts and a workspace-only working directory.
-- Web and file content is treated as untrusted data by the system prompt.
-- Secrets are redacted from stored messages and refused in long-term memory.
-- The gateway binds `127.0.0.1` by default; set `KAI_TOKEN` to require a bearer token for LAN use.
+```text
+KAI/
+├── apps/
+│   ├── web/               # واجهة React + TypeScript + Vite + Tailwind
+│   └── desktop/           # غلاف Tauri 2 للواجهة
+├── packages/
+│   ├── kai-core/          # حلقة الوكيل، الصلاحيات، السياق، موجه النماذج
+│   ├── kai-models/        # مزودو Ollama وOpenAI المتوافق وAnthropic
+│   ├── kai-memory/        # ذاكرة SQLite + FTS5 مع حماية الأسرار
+│   ├── kai-tools/         # سجل الأدوات والأدوات المدمجة
+│   ├── kai-skills/        # سجل SKILL.md والتحقق والمهارات المدمجة
+│   ├── kai-agents/        # تفويض الوكلاء الفرعيين
+│   ├── kai-scheduler/     # المهام المجدولة والمتكررة
+│   ├── kai-gateway/       # بوابة FastAPI REST + WebSocket
+│   └── kai-api/           # حاوية التطبيق + CLI
+├── assets/brand/          # هوية كاي وشخصيته الرسمية
+├── docs/                  # المعمارية، دليل التطوير، ملاحظات الإصدار
+├── research/              # دراسة المراجع وتدقيق التراخيص
+├── tests/                 # وحدة / تكامل / أمان / e2e
+├── scripts/               # التثبيت والإصدار
+├── examples/              # مهارة وأداة ومهمة مجدولة نموذجية
+└── configs/               # أمثلة إعدادات
+```
 
-Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+## الاختبارات
 
-## Contributing
+```bash
+# بايثون: وحدة + تكامل + أمان
+pip install pytest pytest-asyncio
+python -m pytest tests/unit tests/integration tests/security -o addopts="" -q
 
-Contributions in Arabic and English are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and the good-first-issues in [ROADMAP.md](ROADMAP.md).
+# اختبار Ollama الحي (اختياري، يتطلب Ollama يعمل)
+KAI_TEST_OLLAMA=1 KAI_TEST_MODEL=qwen2.5:3b python -m pytest tests/integration/test_ollama_live.py
 
-## License
+# الواجهة (Vitest)
+cd apps/web && npm test -- --run
 
-Apache License 2.0 — see [LICENSE](LICENSE). KAI's brand assets are derived from the official KAI character reference supplied by the project owner.
+# المتصفح الشامل (Playwright)
+pip install playwright && python -m playwright install chromium
+python -m pytest tests/e2e
+```
+
+نتيجة بوابة v0.1.0: **130 اختبار pytest ناجحاً** (واختبارا Ollama حيّان يُتخطيان تلقائياً دون `KAI_TEST_OLLAMA=1`)، **30 اختبار Vitest**، **9 اختبارات Playwright E2E**، وبناء مُثبّت Tauri NSIS. التفاصيل الكاملة في [PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+## سطح المكتب (Tauri)
+
+```bash
+# 1) شغّل المحرك
+kai serve
+
+# 2) ابنِ الغلاف (يتطلب Rust وWebView2 في ويندوز)
+cd apps/desktop
+npm install
+npm run build             # المُثبّت في src-tauri/target/release/bundle/
+```
+
+يحمّل غلاف سطح المكتب نفس الواجهة ويتصل بمحرك كاي على `http://127.0.0.1:8765`. للتطوير: `npm run dev`.
+
+## الأمان
+
+- الأدوات الحساسة لا تعمل دون موافقة صريحة، وبطاقة الموافقة تعرض الأداة والمعاملات بدقة.
+- أنماط الأوامر المدمّرة (`rm -rf /`، `mkfs`، `dd ... of=/dev/...`، `shutdown`، `format`، حذف مفاتيح التسجيل...) مرفوضة صلبة حتى لو وافق المستخدم.
+- عمليات الملفات محصورة في مجلد العمل والمجلدات المسموح بها، وتُرفض إزالة جذر مجلد العمل أو نقله.
+- أدوات الطرفية وبايثون تعمل ببيئة منظّفة من المفاتيح والرموز، وبمهلة زمنية، ومع قتل شجرة العمليات عند الإلغاء.
+- محتوى الويب والملفات يُعامل كبيانات غير موثوقة، واتصالات WebSocket تتحقق من الأصل وتقارن الرموز بزمن ثابت.
+- الأسرار تُخفى من الرسائل المخزّنة وتُرفض في الذاكرة طويلة المدى.
+- البوابة تستمع على `127.0.0.1` افتراضياً؛ عيّن `KAI_TOKEN` لطلب رمز حامل عند الاستخدام عبر الشبكة المحلية.
+
+أبلغ عن الثغرات بشكل خاص وفق [SECURITY.md](SECURITY.md).
+
+## خارطة الطريق
+
+قادم في `v0.2.0`: توجيه النماذج حسب نوع المهمة، مراجعة الذاكرة بأسباب مكتوبة وحدود رموز، مخططات مهام DAG وأهداف مستمرة، سجل أدلة قبل إعلان الإنجاز، عزل التنفيذ في حاويات، وتصدير المحادثات. ثم التكاملات (Telegram وDiscord وMCP) وحزم سطح المكتب لكل نظام. التفاصيل في [ROADMAP.md](ROADMAP.md).
+
+## المساهمة
+
+المساهمات بالعربية والإنجليزية مرحّب بها. ابدأ من [CONTRIBUTING.md](CONTRIBUTING.md) و[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) و[GOVERNANCE.md](GOVERNANCE.md)، واختر مهمة من [ROADMAP.md](ROADMAP.md).
+
+## الترخيص
+
+رخصة [Apache 2.0](LICENSE) مع ملف [NOTICE](NOTICE). أصول العلامة وشخصية كاي مشتقة من الصورة الرسمية التي زوّد بها مالك المشروع.
