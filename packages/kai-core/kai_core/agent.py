@@ -14,6 +14,7 @@ from typing import Any, AsyncIterator
 from .budget import RunBudget
 from .context import ContextManager
 from .error_policy import classify_exception
+from .evidence import EvidenceLedger
 from .errors import KaiError
 from .prompt import (
     SKILL_INSTRUCTIONS_CHAR_BUDGET,
@@ -271,6 +272,15 @@ class AgentLoop:
         budget.start(time.monotonic())
         usage = Usage()
         run_id = uuid.uuid4().hex[:12]
+        ledger = EvidenceLedger()
+
+        def evidence_event() -> dict[str, Any]:
+            return {
+                "type": "evidence",
+                "entries": ledger.to_entries(),
+                "status": ledger.compute_status(),
+            }
+
         yield {"type": "start", "session_id": session_id, "run_id": run_id, "bot_id": bot_id}
 
         def cancelled() -> bool:
@@ -308,8 +318,10 @@ class AgentLoop:
                 provider = self.router.provider(provider_name)
         except KaiError as e:
             yield {"type": "error", "code": e.code, "message": e.message}
+            yield evidence_event()
             yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict(),
-                   "bot_id": bot_id, "task_class": task_class}
+                   "bot_id": bot_id, "task_class": task_class,
+                   "evidence_status": ledger.compute_status(), "evidence": ledger.to_entries()}
             return
 
         self._ensure_session(session_id, user_text, source=session_source)
@@ -525,6 +537,7 @@ class AgentLoop:
                 result = await self._execute_tool(
                     tc, session_id=session_id, allowed=allowed, cancel_event=cancel_event, budget=budget,
                 )
+                ledger.record_tool_result(tc.name, result)
                 yield {
                     "type": "tool_result",
                     "id": tc.id,
@@ -558,6 +571,7 @@ class AgentLoop:
             final_msg = Message(role="assistant", content=final_content)
             if self.memory:
                 self.memory.add_message(session_id, final_msg)
+        yield evidence_event()
         yield {
             "type": "done",
             "content": final_content,
@@ -568,6 +582,8 @@ class AgentLoop:
             "active_skills": active_skills,
             "bot_id": bot_id,
             "task_class": task_class,
+            "evidence_status": ledger.compute_status(),
+            "evidence": ledger.to_entries(),
         }
 
     async def _execute_tool(

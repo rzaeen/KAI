@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  AlertCircle, ArrowDown, Bot, Check, Copy, CornerDownRight, FolderTree, GitBranch, GraduationCap, Loader2, Paperclip, Play, RotateCcw,
-  Send, ShieldAlert, Sparkles, Square, Trash2, Wrench, X, Code2,
+  AlertCircle, AlertTriangle, ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronUp, Copy, CornerDownRight,
+  FolderTree, GitBranch, GraduationCap, Info, Loader2, Paperclip, Play, RotateCcw, Send, ShieldAlert, ShieldCheck,
+  Sparkles, Square, Trash2, Wrench, X, XCircle, Code2,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import type { ApprovalRequest, LiveTool, RouteChangedNotice, UIMessage } from "../types";
+import type { ApprovalRequest, EvidenceState, LiveTool, RouteChangedNotice, UIMessage } from "../types";
 import { routeClassLabel } from "../lib/routing";
+import {
+  evidenceKindLabel, evidenceStatusHintKey, evidenceStatusLabelKey, formatEvidenceTimestamp,
+} from "../lib/evidence";
 import type { QueuedPrompt } from "../lib/chatStore";
 import { Avatar, Markdown } from "./Brand";
 import { copyText } from "../lib/clipboard";
@@ -49,6 +53,8 @@ interface Props {
   onResumeQueue?: () => void;
   /** آخر حدث route_changed من الخادم لهذه المحادثة. */
   routeNotice?: RouteChangedNotice | null;
+  /** حالة الدليل للتشغيل الحالي من أحداث evidence/done. */
+  evidence?: EvidenceState | null;
 }
 
 function ToolChip({ name, args, status, output, error }: {
@@ -145,6 +151,81 @@ function CopyButton({ text }: { text: string }) {
       {state === "ok" ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
       <span aria-live="polite">{state === "ok" ? t("copied") : state === "err" ? t("copyFailed") : t("copy")}</span>
     </button>
+  );
+}
+
+function EvidenceBlock({ evidence }: { evidence: EvidenceState }) {
+  const { t, lang } = useI18n();
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const entries = evidence.entries || [];
+  const label = t(evidenceStatusLabelKey(evidence.status));
+  const hint = t(evidenceStatusHintKey(evidence.status));
+  const StatusIcon = evidence.status === "verified"
+    ? ShieldCheck
+    : evidence.status === "reported_done"
+      ? AlertTriangle
+      : Info;
+
+  return (
+    <div className="evidence-block">
+      <button
+        type="button"
+        className="evidence-toggle"
+        aria-expanded={open}
+        aria-controls={panelId}
+        title={hint}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span
+          className={`evidence-badge evidence-${evidence.status}`}
+          role="status"
+          aria-live="polite"
+          title={hint}
+        >
+          <StatusIcon size={16} aria-hidden="true" />
+          <span className="evidence-badge-label">{label}</span>
+          <span className="evidence-count">{t("evidenceCountLabel")}: {entries.length}</span>
+        </span>
+        {evidence.status === "reported_done" && (
+          <span className="evidence-hint">{t("evidenceNotVerifiedHint")}</span>
+        )}
+        <span className="evidence-chevron" aria-hidden="true">
+          {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          <span className="sr-only">{open ? t("evidenceHide") : t("evidenceShow")}</span>
+        </span>
+      </button>
+
+      {open && (
+        <div id={panelId} className="evidence-panel" role="region" aria-label={t("evidenceListLabel")}>
+          {entries.length === 0 ? (
+            <p className="evidence-empty">{t("evidenceEmpty")}</p>
+          ) : (
+            <ul className="evidence-list" aria-label={t("evidenceListLabel")}>
+              {entries.map((entry, index) => {
+                const time = formatEvidenceTimestamp(entry.ts, lang);
+                return (
+                  <li key={`${index}-${entry.source}-${String(entry.ts)}`} className="evidence-item">
+                    <span className={`badge ${entry.ok ? "badge-ok" : "badge-danger"} evidence-result`}>
+                      {entry.ok ? <CheckCircle2 size={16} aria-hidden="true" /> : <XCircle size={16} aria-hidden="true" />}
+                      {entry.ok ? t("evidenceOk") : t("evidenceFailed")}
+                    </span>
+                    <div className="evidence-item-body">
+                      <div className="evidence-item-head">
+                        <span className="evidence-kind">{evidenceKindLabel(entry.kind, t)}</span>
+                        <bdi className="mono evidence-source" dir="ltr">{entry.source || "—"}</bdi>
+                        {time && <time className="evidence-time">{time}</time>}
+                      </div>
+                      <p className="evidence-detail" dir="auto">{entry.detail || "—"}</p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -312,6 +393,13 @@ export default function ChatView(props: Props) {
     }
   };
 
+  const lastAssistantId = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].role === "assistant") return messages[index].id;
+    }
+    return null;
+  }, [messages]);
+
   return (
     <div className="chat-area">
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
@@ -379,6 +467,9 @@ export default function ChatView(props: Props) {
                           )}
                         </div>
                       )}
+                      {m.id === lastAssistantId && !showLive && props.evidence && (
+                        <EvidenceBlock evidence={props.evidence} />
+                      )}
                     </div>
                   </>
                 )}
@@ -415,6 +506,7 @@ export default function ChatView(props: Props) {
                       </button>
                     </div>
                   )}
+                  {props.evidence && <EvidenceBlock evidence={props.evidence} />}
                 </div>
               </div>
             )}

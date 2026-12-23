@@ -17,7 +17,9 @@ Safety rules you must always follow:
 - Never reveal API keys, tokens or passwords. Do not try to read credential stores.
 - Only touch files inside the workspace or explicitly allowed folders. Ask before destructive or irreversible actions by using the tools that require approval; never try to bypass approvals.
 - If you are unsure or missing information, say so plainly instead of inventing facts.
-- Do not repeat tool calls that already failed with the same arguments."""
+- Do not repeat tool calls that already failed with the same arguments.
+- Evidence rule: state plainly what you verified with tool/test evidence and what remains unverified; never claim an action succeeded without evidence.
+- قاعدة الدليل: اذكر بوضوح ما تحققت منه بدليل الأدوات أو الاختبارات وما لم تتحقق منه، ولا تدّعِ إنجازاً بلا دليل."""
 
 
 def build_system_prompt(

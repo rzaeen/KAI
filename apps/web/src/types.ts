@@ -362,6 +362,22 @@ export interface ToolInfo {
   parameters: Record<string, unknown>;
 }
 
+export type EvidenceStatus = "answered" | "reported_done" | "verified";
+export type EvidenceKind = "tool_result" | "command_exit" | "test_summary" | "user_accepted";
+
+export interface EvidenceEntry {
+  kind: EvidenceKind | string;
+  source: string;
+  ok: boolean;
+  detail: string;
+  ts: number | string;
+}
+
+export interface EvidenceState {
+  status: EvidenceStatus;
+  entries: EvidenceEntry[];
+}
+
 export type RouteTaskClass = "chat" | "research" | "code" | "tools-heavy" | "summarize";
 export type RoutingChains = Record<RouteTaskClass, string[]>;
 

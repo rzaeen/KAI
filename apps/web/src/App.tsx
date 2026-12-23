@@ -7,7 +7,7 @@ import {
 import { api, wsUrl } from "./api";
 import { useI18n, type Lang } from "./i18n";
 import type {
-  ApprovalRequest, BotInfo, BotsResponse, ModelsResponse, ResolvedTheme, RouteChangedNotice, SessionInfo, Settings, SystemInfo, UIMessage,
+  ApprovalRequest, BotInfo, BotsResponse, EvidenceState, ModelsResponse, ResolvedTheme, RouteChangedNotice, SessionInfo, Settings, SystemInfo, UIMessage,
 } from "./types";
 import Sidebar, { type View } from "./components/Sidebar";
 import ChatView, { type LiveState } from "./components/ChatView";
@@ -17,6 +17,7 @@ import { Modal } from "./components/ui";
 import {
   applyAppearance, normalizeAppearance, resolveTheme, subscribeAppearance,
 } from "./lib/appearance";
+import { parseEvidenceEvent, parseEvidenceState } from "./lib/evidence";
 import { toUIMessages } from "./lib/convert";
 import {
   loadChatStore, newQueuedPrompt, removeSessionData, saveDraft, saveQueue, scopeKey, setPinnedSession,
@@ -61,6 +62,7 @@ export default function App() {
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("general");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [routeNotice, setRouteNotice] = useState<RouteChangedNotice | null>(null);
+  const [evidence, setEvidence] = useState<EvidenceState | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [dataDir, setDataDir] = useState("");
@@ -295,6 +297,10 @@ export default function App() {
             setSessionId((cur) => cur ?? sid);
           }
           setLive({ ...EMPTY_LIVE, sessionId: sid || null, status: "thinking" });
+          setEvidence(null);
+        } else if (type === "evidence") {
+          const nextEvidence = parseEvidenceEvent(ev);
+          if (nextEvidence) setEvidence(nextEvidence);
         } else if (type === "route_changed") {
           setRouteNotice({
             task_class: String(ev.task_class || "chat"),
@@ -341,11 +347,14 @@ export default function App() {
           setLive((prev) => ({ ...prev, status: "error", error: `${ev.code ? `[${ev.code}] ` : ""}${ev.message || t("errorOccurred")}` }));
         } else if (type === "cancelled") {
           setLive((prev) => ({ ...prev, status: "error", error: t("interrupted") }));
+          setEvidence(null);
         } else if (type === "done") {
           const sid = String(ev.session_id || sessionRef.current || "");
           const snapshot = liveRef.current;
           const finalContent = String(ev.content || snapshot.content || "");
           const finishedUsage = (ev.usage as LiveState["usage"]) || snapshot.usage;
+          const finishedEvidence = parseEvidenceState(ev.evidence_status, ev.evidence);
+          if (finishedEvidence) setEvidence(finishedEvidence);
           setRunning(false);
           setApprovals([]);
           if (sid) {
@@ -391,7 +400,7 @@ export default function App() {
       }
     }
     setView("chat"); setSessionId(id); sessionRef.current = id; setLive(EMPTY_LIVE); setApprovals([]);
-    setMessages([]); setQueuePaused(false); setRouteNotice(null);
+    setMessages([]); setQueuePaused(false); setRouteNotice(null); setEvidence(null);
     if (isMobile) setSidebarOpen(false);
     await loadSessionMessages(id);
   }, [isMobile, loadSessionMessages, notify, t]);
@@ -403,7 +412,7 @@ export default function App() {
     setRunning(false);
     setSessionId(null); sessionRef.current = null;
     setMessages([]); setLive(EMPTY_LIVE); setApprovals([]); setLoadingSession(false);
-    setQueuePaused(false); setRouteNotice(null);
+    setQueuePaused(false); setRouteNotice(null); setEvidence(null);
     setView("chat");
     if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
@@ -441,6 +450,7 @@ export default function App() {
     runningRef.current = true;
     lastUserTextRef.current = text;
     setApprovals([]);
+    setEvidence(null);
     const starting: LiveState = { ...EMPTY_LIVE, status: "thinking" };
     setLive(starting);
     liveRef.current = starting;
@@ -510,6 +520,7 @@ export default function App() {
     }
     // الإيقاف يجمّد الطابور حتى يستأنف المستخدم، ولا يرسل ما بعده تلقائياً
     setQueuePaused(true);
+    setEvidence(null);
   }, []);
 
   const retry = useCallback(() => {
@@ -929,7 +940,7 @@ export default function App() {
             queue={currentQueue} queuePaused={queuePaused}
             onEnqueue={enqueueMessage} onRemoveQueued={removeQueued}
             onSendQueued={sendQueuedNow} onResumeQueue={resumeQueue}
-            routeNotice={routeNotice}
+            routeNotice={routeNotice} evidence={evidence}
           />
         )}
         {view === "history" && (

@@ -1047,6 +1047,45 @@ button:disabled:not(.input):not(.select) { opacity: 0.55; }
   .theme-card .choice-card-body { flex: 1; }
 }
 
+/* ---------- evidence ---------- */
+.evidence-block { margin-top: 0.55rem; display: grid; justify-items: start; gap: 0.35rem; max-width: 100%; }
+.evidence-toggle {
+  display: inline-flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; max-width: 100%;
+  padding: 0.35rem 0.55rem; background: transparent; color: var(--text); text-align: start;
+  border: 1px solid var(--border-subtle); border-radius: var(--kai-radius-md); cursor: pointer;
+  transition: background var(--kai-duration-fast) var(--kai-ease-standard), border-color var(--kai-duration-fast) var(--kai-ease-standard);
+}
+.evidence-toggle:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.evidence-badge {
+  display: inline-flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;
+  padding: 0.15rem 0.5rem; border-radius: 999px; border: 1px solid var(--border);
+  font-size: 0.78rem; font-weight: 700; line-height: 1.5;
+}
+.evidence-badge.verified { color: var(--ok); background: var(--kai-color-success-soft); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.evidence-badge.reported_done { color: var(--warn); background: var(--kai-color-warning-soft); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.evidence-badge.answered { color: var(--text-muted); background: var(--bg-elev); border-color: var(--border); }
+.evidence-badge > svg { flex-shrink: 0; }
+.evidence-count { font-size: 0.72rem; font-weight: 600; opacity: 0.9; }
+.evidence-hint { font-size: 0.76rem; color: var(--warn); line-height: 1.5; }
+.evidence-chevron { display: inline-flex; align-items: center; color: var(--text-muted); margin-inline-start: auto; }
+.evidence-panel {
+  width: 100%; padding: 0.55rem; background: var(--bg-elev); border: 1px solid var(--border-subtle);
+  border-radius: var(--kai-radius-md);
+}
+.evidence-empty { margin: 0; color: var(--text-muted); font-size: 0.8rem; line-height: 1.6; }
+.evidence-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.evidence-item {
+  display: flex; align-items: flex-start; gap: 0.5rem; flex-wrap: wrap; padding: 0.5rem 0.55rem;
+  background: var(--bg-panel); border: 1px solid var(--border-subtle); border-radius: var(--kai-radius-sm);
+}
+.evidence-result { flex-shrink: 0; }
+.evidence-item-body { flex: 1; min-width: 180px; display: grid; gap: 0.2rem; }
+.evidence-item-head { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; font-size: 0.78rem; }
+.evidence-kind { font-weight: 700; color: var(--text); }
+.evidence-source { color: var(--text-muted); font-size: 0.74rem; overflow-wrap: anywhere; }
+.evidence-time { color: var(--text-faint); font-size: 0.72rem; margin-inline-start: auto; white-space: nowrap; }
+.evidence-detail { margin: 0; color: var(--text-muted); font-size: 0.8rem; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+
 /* ---------- routing & route notice ---------- */
 .routing-chains-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 0.8rem; margin-top: 0.55rem; }
 .routing-models-note { display: flex; align-items: center; gap: 0.45rem; color: var(--text-muted); font-size: 0.8rem; }
