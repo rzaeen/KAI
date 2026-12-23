@@ -73,7 +73,7 @@
 Requirements: **Python 3.11+**, **Node.js 20+** only to build the web UI, and **Ollama** optionally for local models.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/KAI.git
+git clone https://github.com/rzaeen/KAI.git
 cd KAI
 
 # 1) Python environment
@@ -91,7 +91,6 @@ cd apps/web && npm install && npm run build && cd ../..
 kai serve --open          # http://127.0.0.1:8765
 ```
 
-> Replace `YOUR_USERNAME` with the GitHub account that publishes the repository.
 
 Or use the helper scripts:
 

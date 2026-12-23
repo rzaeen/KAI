@@ -73,7 +73,7 @@
 المتطلبات: **Python 3.11+**، و**Node.js 20+** لبناء الواجهة فقط، و**Ollama** اختياري للنماذج المحلية.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/KAI.git
+git clone https://github.com/rzaeen/KAI.git
 cd KAI
 
 # 1) بيئة بايثون
@@ -91,7 +91,6 @@ cd apps/web && npm install && npm run build && cd ../..
 kai serve --open          # http://127.0.0.1:8765
 ```
 
-> استبدل `YOUR_USERNAME` باسم مستخدم GitHub الذي سينشر عليه المستودع.
 
 أو استخدم سكربتات التثبيت الجاهزة:
 
