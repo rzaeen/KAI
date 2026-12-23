@@ -66,6 +66,14 @@ def container(tmp_path, tmp_workspace):
     c.settings["active_model"] = "fake-1"
     yield c
     try:
+        if getattr(c, "plan_runner", None) is not None:
+            import asyncio as _asyncio
+            try:
+                _asyncio.run(c.plan_runner.stop_all())
+            except Exception:
+                pass
+        if getattr(c, "plans", None) is not None:
+            c.plans.close()
         if getattr(c, "bots", None) is not None:
             c.bots.close()
         c.memory.close()

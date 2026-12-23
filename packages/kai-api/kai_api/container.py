@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from kai_agents import DelegateTaskTool, DelegationLimits, DelegationManager
+from kai_agents import DelegateTaskTool, DelegationLimits, DelegationManager, PlanStore, TaskGraphRunner
 from kai_core import (
     AgentLoop,
     ContextManager,
@@ -176,6 +176,10 @@ class AppContainer:
         self._bot_context_var: contextvars.ContextVar[Any] = contextvars.ContextVar("kai_bot_context", default=None)
         self.bots = BotService(self)
         self.bot_dispatcher = BotDispatcher(self, self.bots)
+
+        # TaskGraph plan runs (plans.db) with a background runner.
+        self.plans = PlanStore(self.data_dir / "plans.db")
+        self.plan_runner = TaskGraphRunner(self.plans, self._run_plan_node)
 
         self._start_channels = bool(start_channels)
         self.channels = None
@@ -416,6 +420,14 @@ class AppContainer:
                 await self.channels.stop_all()
             except Exception:
                 pass
+        try:
+            await self.plan_runner.stop_all()
+        except Exception:
+            pass
+        try:
+            self.plans.close()
+        except Exception:
+            pass
         await self.scheduler.stop()
         try:
             self.bots.close()
@@ -512,6 +524,58 @@ class AppContainer:
             if ev["type"] in ("tool_call", "tool_result", "error"):
                 events.append(ev)
         return {"content": content, "events": events, "session_id": session_id, "bot_id": resolved_bot_id}
+
+    async def _run_plan_node(self, prompt: str, child_session_id: str) -> dict[str, Any]:
+        """Headless child agent for one TaskGraph node.
+
+        Uses the current KAI workspace/settings and ``auto_approve`` only; no
+        interactive approver is attached, so write/execute/dangerous actions that
+        are not explicitly auto-approved are denied safely (hard-denies still run
+        first in PermissionEngine). Delegation is removed so nodes cannot spawn
+        extra subagents.
+        """
+        settings = self.settings
+        loop = AgentLoop(
+            router=self.router,
+            tools=self.tools.without({"delegate_task"}),
+            memory=self.memory,
+            permissions=PermissionEngine(
+                workspace=str(self.workspace),
+                auto_approve=set(settings.get("auto_approve") or []),
+                approval_callback=None,
+            ),
+            context=ContextManager(max_context_tokens=int(settings.get("max_context_tokens", 24000))),
+            workspace=str(self.workspace),
+            allowed_roots=[str(r) for r in (settings.get("allowed_roots") or [])],
+            max_steps=int(settings.get("max_steps", 12)),
+            max_seconds=float(settings.get("max_seconds", 180)),
+            max_tool_calls=int(settings.get("max_tool_calls", 24)),
+            max_tokens=int(settings.get("max_tokens", 60000)),
+            temperature=float(settings.get("temperature", 0.7)),
+            max_output_tokens=int(settings.get("max_output_tokens", 2048)),
+            skill_provider=self.skills,
+            skills_auto_route=bool(settings.get("skills_auto_route", True)),
+            routing_enabled=bool(settings.get("routing_enabled", False)),
+            routing_chains=settings.get("routing_chains") if isinstance(settings.get("routing_chains"), dict) else {},
+            memory_recall_tokens=int(settings.get("memory_recall_tokens", 600)),
+        )
+        content = ""
+        errors: list[str] = []
+        evidence_status = ""
+        async for ev in loop.run(
+            child_session_id, prompt, model_ref=self._model_ref(None), agent_mode=True,
+            session_source="subagent",
+        ):
+            kind = ev.get("type")
+            if kind == "done":
+                content = ev.get("content") or content
+                evidence_status = str(ev.get("evidence_status") or evidence_status)
+            elif kind == "error":
+                errors.append(str(ev.get("message") or "error"))
+        if errors:
+            return {"ok": False, "output": content, "error": "; ".join(errors),
+                    "evidence_status": evidence_status}
+        return {"ok": True, "output": content, "error": "", "evidence_status": evidence_status}
 
     async def _run_subagent(self, task: str, child_session_id: str) -> str:
         parent_cb = self._approval_cb_var.get()

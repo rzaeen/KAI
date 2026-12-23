@@ -183,6 +183,12 @@ class RoutePreviewBody(BaseModel):
     text: str = Field(min_length=1)
 
 
+class PlanCreateBody(BaseModel):
+    goal: Any = None
+    nodes: Any = None
+    max_parallel: Any = 2
+
+
 class TaskBody(BaseModel):
     name: str = "Task"
     prompt: str = Field(min_length=1)
@@ -887,6 +893,67 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     @app.get("/api/tools", dependencies=auth)
     def list_tools() -> dict[str, Any]:
         return {"tools": container.tools.describe()}
+
+    # ---------------- plans (TaskGraph DAG) ----------------
+    def _plan_error(exc: Exception) -> HTTPException:
+        status = 400
+        message = "invalid plan operation"
+        try:
+            from kai_agents import GraphValidationError, PlanNotFound
+            if isinstance(exc, PlanNotFound):
+                status = 404
+            elif isinstance(exc, GraphValidationError):
+                status = 400
+            message = getattr(exc, "message", None) or str(exc) or message
+        except Exception:
+            message = "invalid plan operation"
+        return HTTPException(status_code=status, detail=message)
+
+    @app.post("/api/plans", dependencies=auth)
+    def create_plan(body: PlanCreateBody) -> dict[str, Any]:
+        try:
+            plan = container.plans.create_plan(body.model_dump())
+        except Exception as exc:
+            raise _plan_error(exc)
+        return {"plan": plan}
+
+    @app.get("/api/plans", dependencies=auth)
+    def list_plans(limit: int = 50) -> dict[str, Any]:
+        try:
+            return {"plans": container.plans.list_plans(limit=limit)}
+        except Exception as exc:
+            raise _plan_error(exc)
+
+    @app.get("/api/plans/{plan_id}", dependencies=auth)
+    def get_plan(plan_id: int) -> dict[str, Any]:
+        try:
+            from kai_agents import PlanNotFound
+            plan = container.plans.get_plan(plan_id)
+            if plan is None:
+                raise PlanNotFound(f"plan '{plan_id}' not found")
+            return {"plan": plan}
+        except Exception as exc:
+            raise _plan_error(exc)
+
+    @app.post("/api/plans/{plan_id}/run", dependencies=auth)
+    async def run_plan(plan_id: int) -> dict[str, Any]:
+        try:
+            container.plan_runner.start(plan_id)
+            plan = container.plans.get_plan(plan_id)
+            if plan is None:
+                from kai_agents import PlanNotFound
+                raise PlanNotFound(f"plan '{plan_id}' not found")
+            return {"plan": plan}
+        except Exception as exc:
+            raise _plan_error(exc)
+
+    @app.post("/api/plans/{plan_id}/stop", dependencies=auth)
+    async def stop_plan(plan_id: int) -> dict[str, Any]:
+        try:
+            plan = await container.plan_runner.stop(plan_id)
+            return {"plan": plan}
+        except Exception as exc:
+            raise _plan_error(exc)
 
     # ---------------- tasks ----------------
     @app.get("/api/tasks", dependencies=auth)

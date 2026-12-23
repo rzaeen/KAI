@@ -578,6 +578,88 @@ def cmd_route(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_plan(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    rc = 0
+    action = getattr(args, "plan_action", None) or "list"
+    want_json = bool(getattr(args, "plan_json", False))
+    try:
+        if action == "list":
+            plans = container.plans.list_plans(limit=50)
+            if want_json:
+                print(json.dumps({"plans": plans}, ensure_ascii=False, indent=2))
+            else:
+                print(f"Plans ({len(plans)}):")
+                for p in plans:
+                    print(f"  {p['id']}\t{p['status']}\t{p['done_count']}/{p['node_count']}\t{p['goal'][:80]}")
+        elif action == "show":
+            try:
+                plan_id = int(args.plan_id)
+            except (TypeError, ValueError):
+                print("plan show: id must be an integer", file=sys.stderr)
+                return 1
+            plan = container.plans.get_plan(plan_id)
+            if plan is None:
+                print(f"plan: plan '{plan_id}' not found", file=sys.stderr)
+                return 1
+            if want_json:
+                print(json.dumps({"plan": plan}, ensure_ascii=False, indent=2))
+            else:
+                print(f"# Plan {plan['id']} — {plan['status']}")
+                print(f"Goal: {plan['goal']}")
+                if plan.get("error"):
+                    print(f"Error: {plan['error']}")
+                for node in plan["nodes"]:
+                    extra = f" — {node['error']}" if node.get("error") else ""
+                    print(f"  {node['node_id']}\t{node['status']}\t{node['title']}{extra}")
+        elif action == "run":
+            from pathlib import Path
+            path = Path(str(args.file)).expanduser()
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except OSError:
+                print(f"plan: cannot read file '{args.file}'", file=sys.stderr)
+                return 1
+            except Exception:
+                print("plan: invalid JSON file", file=sys.stderr)
+                return 1
+            try:
+                plan = container.plans.create_plan(data)
+            except Exception as exc:
+                print(f"plan: {getattr(exc, 'message', None) or exc}", file=sys.stderr)
+                return 1
+            plan = asyncio.run(container.plan_runner.run(plan["id"]))
+            if want_json:
+                print(json.dumps({"plan": plan}, ensure_ascii=False, indent=2))
+            else:
+                print(f"Plan {plan['id']} finished: {plan['status']}")
+                if plan.get("error"):
+                    print(f"Error: {plan['error']}")
+                for node in plan["nodes"]:
+                    print(f"  {node['node_id']}\t{node['status']}\t{node['title']}")
+        else:
+            print("unknown plan action", file=sys.stderr)
+            rc = 2
+    finally:
+        try:
+            asyncio.run(container.plan_runner.stop_all())
+        except Exception:
+            pass
+        try:
+            container.plans.close()
+        except Exception:
+            pass
+        try:
+            container.bots.close()
+            container.memory.close()
+            container.scheduler_store.close()
+        except Exception:
+            pass
+    return rc
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
@@ -704,6 +786,19 @@ def build_parser() -> argparse.ArgumentParser:
     rtp.add_argument("text", help="user message text to classify")
     rtp.add_argument("--json", action="store_true", dest="route_json", default=argparse.SUPPRESS)
     rt.set_defaults(func=cmd_route)
+
+    pl = sub.add_parser("plan", help="manage TaskGraph plans: run, list, show")
+    pl.add_argument("--json", action="store_true", dest="plan_json", default=False)
+    pla = pl.add_subparsers(dest="plan_action")
+    pl_run = pla.add_parser("run", help="create a plan from a JSON file and wait for it to finish")
+    pl_run.add_argument("file", help="path to plan JSON {goal, nodes, max_parallel?}")
+    pl_run.add_argument("--json", action="store_true", dest="plan_json", default=argparse.SUPPRESS)
+    pl_list = pla.add_parser("list", help="list saved plans")
+    pl_list.add_argument("--json", action="store_true", dest="plan_json", default=argparse.SUPPRESS)
+    pl_show = pla.add_parser("show", help="show one plan and its nodes")
+    pl_show.add_argument("plan_id", help="plan id")
+    pl_show.add_argument("--json", action="store_true", dest="plan_json", default=argparse.SUPPRESS)
+    pl.set_defaults(func=cmd_plan)
 
     s = sub.add_parser("serve", help="run the gateway and desktop web UI")
     s.add_argument("--host", default="127.0.0.1")

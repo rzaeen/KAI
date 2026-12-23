@@ -230,9 +230,9 @@ describe("App command palette integration", () => {
     expect(input).toHaveFocus();
 
     const options = within(dialog).getAllByRole("option");
-    expect(options.length).toBe(14);
+    expect(options.length).toBe(15);
     for (const name of [
-      /محادثة جديدة/, /فتح سجل المحادثات/, /فتح المهام/, /فتح المهارات/, /فتح البوتات/,
+      /محادثة جديدة/, /فتح سجل المحادثات/, /فتح المهام/, /فتح الخطط/, /فتح المهارات/, /فتح البوتات/,
       /فتح الربط/, /فتح الذاكرة/, /فتح النماذج/, /فتح الأدوات/, /فتح الإعدادات/,
       /اختصارات لوحة المفاتيح/, /تبديل اللغة/, /تبديل الوضع الداكن\/الفاتح/, /استيراد محادثة/,
     ]) {

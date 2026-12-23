@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, History, Keyboard, Languages, Link2, Menu,
   MessageSquarePlus, MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
-  Settings as SettingsIcon, Sparkles, Sun, Upload, Wrench, X,
+  Settings as SettingsIcon, Sparkles, Sun, Upload, Workflow, Wrench, X,
 } from "lucide-react";
 import { api, wsUrl } from "./api";
 import { useI18n, type Lang } from "./i18n";
@@ -26,6 +26,7 @@ import {
   NEW_SCOPE, type QueuedPrompt,
 } from "./lib/chatStore";
 import TasksPanel from "./panels/TasksPanel";
+import PlansPanel from "./panels/PlansPanel";
 import SkillsPanel from "./panels/SkillsPanel";
 import BotsPanel from "./panels/BotsPanel";
 import ConnectionsPanel from "./panels/ConnectionsPanel";
@@ -792,6 +793,12 @@ export default function App() {
       onRun: () => navigateToPanel("tasks"),
     },
     {
+      id: "view-plans", group: t("commandGroupPanels"), icon: Workflow,
+      label: `${t("cmdOpen")} ${t("plans")}`,
+      keywords: "plans dag workflow الخطط مخططات خطة",
+      onRun: () => navigateToPanel("plans"),
+    },
+    {
       id: "view-skills", group: t("commandGroupPanels"), icon: BookOpen,
       label: `${t("cmdOpen")} ${t("skills")}`,
       keywords: "skills المهارات مهارات",
@@ -1121,6 +1128,7 @@ export default function App() {
           </div>
         )}
         {view === "tasks" && <TasksPanel notify={notify} />}
+        {view === "plans" && <PlansPanel notify={notify} />}
         {view === "skills" && <SkillsPanel notify={notify} />}
         {view === "bots" && (
           <BotsPanel

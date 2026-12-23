@@ -432,6 +432,65 @@ export interface ToolInfo {
   parameters: Record<string, unknown>;
 }
 
+export type PlanStatus = "queued" | "running" | "completed" | "verified" | "reported_done" | "failed" | "stopped";
+export type PlanNodeStatus = "pending" | "running" | "done" | "failed" | "skipped";
+
+export interface PlanSummary {
+  id: string | number;
+  goal: string;
+  status: PlanStatus | string;
+  nodes_total?: number;
+  nodes_done?: number;
+  nodes_failed?: number;
+  /** أسماء بديلة تعيدها بعض إصدارات الخادم في ملخص القائمة. */
+  node_count?: number;
+  done_count?: number;
+  max_parallel: number;
+  created_at: number | string;
+  updated_at: number | string;
+  error?: string | null;
+}
+
+export interface PlanNode {
+  node_id: string;
+  title: string;
+  prompt: string;
+  depends_on: string[];
+  verify: boolean;
+  status: PlanNodeStatus | string;
+  output?: string | null;
+  error?: string | null;
+  evidence_status?: string | null;
+  started_at?: number | string | null;
+  finished_at?: number | string | null;
+}
+
+export interface PlanDetail extends PlanSummary {
+  nodes: PlanNode[];
+}
+
+export interface PlansResponse {
+  plans: PlanSummary[];
+}
+
+export interface PlanResponse {
+  plan: PlanDetail | PlanSummary;
+}
+
+export interface PlanCreateNodePayload {
+  id: string;
+  title: string;
+  prompt: string;
+  depends_on: string[];
+  verify?: boolean;
+}
+
+export interface PlanCreatePayload {
+  goal: string;
+  nodes: PlanCreateNodePayload[];
+  max_parallel?: number;
+}
+
 export type SessionExportFormat = "markdown" | "json";
 
 export interface SessionExportResult {
