@@ -10,15 +10,28 @@ Files under assets/brand/ and apps/web/public/brand/ are derived from the
 official KAI character reference image (IMG_2720.png) supplied by the project
 owner. They are not taken from any third-party project.
 
-Research
---------
-The project studied the architecture of Hermes Agent
-(https://github.com/NousResearch/hermes-agent, MIT License,
-Copyright (c) 2025 Nous Research) and oh-my-hermes
-(https://github.com/rlaope/oh-my-hermes, MIT License) for ideas only.
-No source code, documentation text, UI or assets from these projects are
-included in KAI. The research clone under research/hermes-agent/ is not part
-of the distribution or release archives.
+Research and architectural study
+-------------------------------
+KAI is an independent project. Its architecture, skills and bots design, and
+roadmap were informed by studying two open-source projects. No source code,
+documentation text, skill catalog, prompt, dataset, UI or asset from either
+project is included in KAI or in its release archives.
+
+- Hermes Agent - https://github.com/NousResearch/hermes-agent - MIT License,
+  Copyright (c) 2025 Nous Research. Studied baselines: 89c52017 and 8b4caefc
+  (2026-12-23). Findings: research/HERMES_ANALYSIS.md,
+  research/SKILLS_BOTS_DEEP_STUDY.md.
+- oh-my-hermes - https://github.com/rlaope/oh-my-hermes - MIT License,
+  Copyright (c) 2026 oh-my-hermes contributors. Studied baseline: b73bc07b
+  (2026-12-23). The upstream README and THIRD_PARTY_NOTICES state that the
+  Kami mascot and the oh-my-hermes / omher logos are brand assets not covered
+  by the MIT license; none are used or approximated in KAI. Findings:
+  research/OH_MY_HERMES_STUDY.md, research/SKILLS_BOTS_DEEP_STUDY.md,
+  research/LICENSE_AND_DEPENDENCY_AUDIT.md.
+
+The research clones under research/hermes-agent/ and research/oh-my-hermes/
+are kept for study only, are excluded from Git and from distribution and
+release archives.
 
 Third-party dependencies (installed separately, not vendored)
 --------------------------------------------------------------
