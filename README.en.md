@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/kai-logo.png" width="112" alt="KAI logo" />
+  <img src="assets/brand/kai-logo.png" width="132" alt="KAI logo" />
 </p>
 
 <h1 align="center">KAI · كاي</h1>
