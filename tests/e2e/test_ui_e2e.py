@@ -88,7 +88,7 @@ def test_panels_skills_models_tools_tasks(page):
 
     page.get_by_role("button", name="المهام", exact=True).click()
     page.wait_for_selector(".panel-title:has-text('المهام')")
-    page.get_by_role("button", name="إنشاء مهمة", exact=True).click()
+    page.locator(".panel-actions button:has-text('إنشاء مهمة')").click()
     page.fill("#task-name", "مهمة اختبار")
     page.fill("#task-prompt", "اكتب ملخصاً قصيراً")
     page.fill("#task-expr", "300")
