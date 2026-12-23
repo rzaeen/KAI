@@ -72,11 +72,86 @@ export interface SkillSummary {
   author: string;
   license: string;
   path: string;
+  /** المصدر المعلن في SKILL.md (builtin / local / github / رابط…). */
+  source?: string;
+  /** هل المصدر ضمن قائمة المصادر الموثوقة في الخادم؟ */
+  source_trusted?: boolean;
+  /** فئة اختيارية إن وفّرها الخادم أو ملف المهارة. */
+  category?: string;
 }
 
 export interface SkillFull extends SkillSummary {
   instructions: string;
   metadata: Record<string, unknown>;
+}
+
+export interface RevokedSkill {
+  name: string;
+  reason: string;
+  revoked_at?: string;
+  versions?: string[];
+}
+
+export interface SkillsResponse {
+  skills: SkillSummary[];
+  errors: Record<string, string[]>;
+  revoked?: RevokedSkill[];
+  revocation_errors?: string[];
+}
+
+export interface PendingConnectionRequest {
+  user_id: number;
+  chat_id: number;
+  username?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  seen_at?: number | string | null;
+}
+
+export interface ConnectionInfo {
+  id: string;
+  name: string;
+  description: string;
+  available: boolean;
+  configured: boolean;
+  token_set?: boolean;
+  enabled: boolean;
+  running: boolean;
+  bot_username?: string | null;
+  bot_name?: string | null;
+  allowed_users?: number[];
+  allowed_chats?: number[];
+  allowlist_empty?: boolean;
+  pending_requests?: PendingConnectionRequest[];
+  last_error?: string | null;
+  poll_timeout?: number;
+  approval_timeout?: number;
+}
+
+export interface ConnectionsResponse {
+  connections: ConnectionInfo[];
+}
+
+export interface ConnectionUpdate {
+  token?: string;
+  allowed_users?: number[];
+  allowed_chats?: number[];
+  enabled?: boolean;
+  poll_timeout?: number;
+  approval_timeout?: number;
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  bot_username?: string | null;
+  bot_name?: string | null;
+  bot_id?: number | string | null;
+  error?: string | null;
+}
+
+export interface ConnectionAllowPayload {
+  user_id?: number;
+  chat_id?: number;
 }
 
 export interface TaskInfo {

@@ -15,6 +15,7 @@ import {
 } from "./lib/chatStore";
 import TasksPanel from "./panels/TasksPanel";
 import SkillsPanel from "./panels/SkillsPanel";
+import ConnectionsPanel from "./panels/ConnectionsPanel";
 import MemoryPanel from "./panels/MemoryPanel";
 import ModelsPanel from "./panels/ModelsPanel";
 import ToolsPanel from "./panels/ToolsPanel";
@@ -753,6 +754,7 @@ export default function App() {
         )}
         {view === "tasks" && <TasksPanel notify={notify} />}
         {view === "skills" && <SkillsPanel notify={notify} />}
+        {view === "connections" && <ConnectionsPanel notify={notify} />}
         {view === "memory" && <MemoryPanel notify={notify} />}
         {view === "models" && <ModelsPanel notify={notify} onChanged={() => { refreshModels(); refreshSystem(); }} />}
         {view === "tools" && <ToolsPanel notify={notify} />}

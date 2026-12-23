@@ -1,5 +1,6 @@
 import type {
-  MemoryItem, ModelsResponse, RunInfo, SessionInfo, Settings, SkillFull, SkillSummary,
+  ConnectionAllowPayload, ConnectionInfo, ConnectionTestResult, ConnectionsResponse, ConnectionUpdate,
+  MemoryItem, ModelsResponse, RunInfo, SessionInfo, Settings, SkillFull, SkillsResponse,
   StoredMessage, SystemInfo, TaskInfo, ToolInfo,
 } from "./types";
 
@@ -66,10 +67,15 @@ export const api = {
   addMemory: (content: string, kind: string, tags: string) => request<{ memory: MemoryItem }>("/api/memories", { method: "POST", body: JSON.stringify({ content, kind, tags }) }),
   updateMemory: (id: number, patch: { content?: string; kind?: string; tags?: string }) => request<{ memory: MemoryItem }>(`/api/memories/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
   deleteMemory: (id: number) => request<{ deleted: boolean }>(`/api/memories/${id}`, { method: "DELETE" }),
-  skills: () => request<{ skills: SkillSummary[]; errors: Record<string, string[]> }>("/api/skills"),
+  skills: () => request<SkillsResponse>("/api/skills"),
   skill: (name: string) => request<{ skill: SkillFull }>(`/api/skills/${encodeURIComponent(name)}`),
   createSkill: (payload: { name: string; description: string; instructions: string; version?: string; tools?: string[]; dependencies?: string[] }) => request<{ skill: SkillFull }>("/api/skills", { method: "POST", body: JSON.stringify(payload) }),
   deleteSkill: (name: string) => request<{ deleted: boolean }>(`/api/skills/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  connections: () => request<ConnectionsResponse>("/api/connections"),
+  updateConnection: (id: string, payload: ConnectionUpdate) => request<{ connection: ConnectionInfo }>(`/api/connections/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(payload) }),
+  testConnection: (id: string, token?: string) => request<ConnectionTestResult>(`/api/connections/${encodeURIComponent(id)}/test`, { method: "POST", body: JSON.stringify(token ? { token } : {}) }),
+  allowConnection: (id: string, payload: ConnectionAllowPayload) => request<{ connection: ConnectionInfo }>(`/api/connections/${encodeURIComponent(id)}/allow`, { method: "POST", body: JSON.stringify(payload) }),
+  disconnectConnection: (id: string) => request<{ connection: ConnectionInfo }>(`/api/connections/${encodeURIComponent(id)}`, { method: "DELETE" }),
   tools: () => request<{ tools: ToolInfo[] }>("/api/tools"),
   tasks: () => request<{ tasks: TaskInfo[]; runs: RunInfo[] }>("/api/tasks"),
   createTask: (payload: { name: string; prompt: string; schedule_type: string; schedule_expr: string; notify?: boolean }) => request<{ task: TaskInfo }>("/api/tasks", { method: "POST", body: JSON.stringify(payload) }),
