@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Bot, Menu, MessagesSquare, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Sparkles, X } from "lucide-react";
+import {
+  AlertTriangle, BookOpen, Bot, Brain, CalendarClock, Cpu, History, Keyboard, Languages, Link2, Menu,
+  MessageSquarePlus, MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
+  Settings as SettingsIcon, Sparkles, Sun, Wrench, X,
+} from "lucide-react";
 import { api, wsUrl } from "./api";
 import { useI18n, type Lang } from "./i18n";
 import type {
-  ApprovalRequest, ModelsResponse, SessionInfo, Settings, SystemInfo, UIMessage,
+  ApprovalRequest, BotInfo, BotsResponse, ModelsResponse, ResolvedTheme, SessionInfo, Settings, SystemInfo, UIMessage,
 } from "./types";
 import Sidebar, { type View } from "./components/Sidebar";
 import ChatView, { type LiveState } from "./components/ChatView";
+import BotSwitcher from "./components/BotSwitcher";
+import CommandPalette, { type CommandAction } from "./components/CommandPalette";
 import { Modal } from "./components/ui";
+import {
+  applyAppearance, normalizeAppearance, resolveTheme, subscribeAppearance,
+} from "./lib/appearance";
 import { toUIMessages } from "./lib/convert";
 import {
   loadChatStore, newQueuedPrompt, removeSessionData, saveDraft, saveQueue, scopeKey, setPinnedSession,
@@ -15,11 +24,12 @@ import {
 } from "./lib/chatStore";
 import TasksPanel from "./panels/TasksPanel";
 import SkillsPanel from "./panels/SkillsPanel";
+import BotsPanel from "./panels/BotsPanel";
 import ConnectionsPanel from "./panels/ConnectionsPanel";
 import MemoryPanel from "./panels/MemoryPanel";
 import ModelsPanel from "./panels/ModelsPanel";
 import ToolsPanel from "./panels/ToolsPanel";
-import SettingsPanel from "./panels/SettingsPanel";
+import SettingsPanel, { type SettingsGroup } from "./panels/SettingsPanel";
 
 const EMPTY_LIVE: LiveState = { sessionId: null, content: "", tools: [], error: "", status: "idle", usage: null };
 const MOBILE_QUERY = "(max-width: 860px)";
@@ -42,7 +52,14 @@ export default function App() {
   const [agentMode, setAgentMode] = useState(true);
   const [modelsData, setModelsData] = useState<ModelsResponse | null>(null);
   const [selectedModel, setSelectedModel] = useState("");
+  const [bots, setBots] = useState<BotInfo[]>([]);
+  const [defaultBotId, setDefaultBotId] = useState("");
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+  const [botCreateSignal, setBotCreateSignal] = useState(0);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>("dark");
+  const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("general");
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [dataDir, setDataDir] = useState("");
@@ -73,11 +90,19 @@ export default function App() {
   const toastTimer = useRef<number | undefined>(undefined);
   const queuesRef = useRef(queues);
   const pinnedRef = useRef(pinned);
+  const selectedBotRef = useRef<string | null>(null);
+  const defaultBotIdRef = useRef("");
+  const botsRef = useRef<BotInfo[]>([]);
+  const sessionsRef = useRef<SessionInfo[]>([]);
   sessionRef.current = sessionId;
   runningRef.current = running;
   liveRef.current = live;
   queuesRef.current = queues;
   pinnedRef.current = pinned;
+  selectedBotRef.current = selectedBotId;
+  defaultBotIdRef.current = defaultBotId;
+  botsRef.current = bots;
+  sessionsRef.current = sessions;
 
   /** تحديث طابور محادثة واحدة ومزامنته مع التخزين المحلي (دون فقدان طوابير المحادثات الأخرى). */
   const updateScopeQueue = useCallback((forScope: string, updater: (list: QueuedPrompt[]) => QueuedPrompt[]) => {
@@ -153,9 +178,31 @@ export default function App() {
     try { setSystem(await api.system()); } catch { /* keep last known */ }
   }, []);
 
-  const refreshSessions = useCallback(async () => {
-    try { const d = await api.sessions(); setSessions(d.sessions); } catch { /* keep last known */ }
+  const refreshSessions = useCallback(async (botIdOverride?: string | null) => {
+    const botId = botIdOverride !== undefined ? botIdOverride : selectedBotRef.current;
+    try {
+      const d = await api.sessions(botId || undefined);
+      const list = botId ? d.sessions.filter((session) => session.bot_id === botId) : d.sessions;
+      setSessions(list);
+    } catch { /* keep last known */ }
   }, []);
+
+  const syncBots = useCallback((payload: BotsResponse) => {
+    const list = Array.isArray(payload.bots) ? payload.bots : [];
+    const defaultId = payload.default_bot_id || list.find((bot) => bot.is_default)?.id || "";
+    const removed = botsRef.current.some((bot) => !list.some((next) => next.id === bot.id));
+    setBots(list);
+    setDefaultBotId(defaultId);
+    defaultBotIdRef.current = defaultId;
+    botsRef.current = list;
+    const active = selectedBotRef.current;
+    if (active && (active === defaultId || !list.some((bot) => bot.id === active))) {
+      selectedBotRef.current = null;
+      setSelectedBotId(null);
+    }
+    // حذف بوت يحذف محادثاته أيضاً، فأعد جلب القائمة حتى لا تبقى جلسات يتيمة في الشريط.
+    if (removed) void refreshSessions();
+  }, [refreshSessions]);
 
   const refreshModels = useCallback(async () => {
     try { setModelsData(await api.models()); } catch { /* keep last known */ }
@@ -170,24 +217,41 @@ export default function App() {
       return;
     }
     try {
-      const [sys, sess, st, md] = await Promise.all([api.system(), api.sessions(), api.settings(), api.models()]);
+      const botsPromise = typeof api.bots === "function"
+        ? Promise.resolve().then(() => api.bots()).catch(() => null)
+        : Promise.resolve(null);
+      const [sys, sess, st, md, botsData] = await Promise.all([
+        api.system(), api.sessions(), api.settings(), api.models(), botsPromise,
+      ]);
       setSystem(sys); setSessions(sess.sessions); setSettings(st.settings); setWorkspace(st.workspace);
       setDataDir(st.data_dir); setModelsData(md);
+      if (botsData) syncBots(botsData); else { setBots([]); setDefaultBotId(""); }
       if (st.settings.language === "ar" || st.settings.language === "en") setLang(st.settings.language as Lang);
-      if (st.settings.theme) document.documentElement.dataset.theme = st.settings.theme;
+      applyAppearance(st.settings);
+      setResolvedTheme(resolveTheme(st.settings.theme));
       setConnected(true);
     } catch (e) {
       notify((e as Error).message, true);
       setConnected(false);
     }
-  }, [notify, setLang]);
+  }, [notify, setLang, syncBots]);
+
+  // إعادة جلب المحادثات مفلترة حسب البوت النشط عند تغييره (الافتراضي يبقي السلوك القديم)
+  const skipInitialSessionsFetch = useRef(true);
+  useEffect(() => {
+    if (skipInitialSessionsFetch.current) { skipInitialSessionsFetch.current = false; return; }
+    void refreshSessions(selectedBotId);
+  }, [refreshSessions, selectedBotId]);
 
   useEffect(() => { bootstrap(); }, [bootstrap]);
 
-  // keep theme in sync
+  // تطبيق المظهر (ثيم/أكسنت/حجم/كثافة/حركة) ومتابعة تفضيل النظام عند System
   useEffect(() => {
-    if (settings?.theme) document.documentElement.dataset.theme = settings.theme;
-  }, [settings?.theme]);
+    const unsubscribe = subscribeAppearance((state) => setResolvedTheme(state.resolvedTheme));
+    applyAppearance(settings);
+    setResolvedTheme(resolveTheme(settings?.theme));
+    return unsubscribe;
+  }, [settings]);
 
   const loadSessionMessages = useCallback(async (sid: string) => {
     setLoadingSession(true);
@@ -302,6 +366,20 @@ export default function App() {
 
   const openSession = useCallback(async (id: string) => {
     if (runningRef.current) { notify(t("running"), true); return; }
+    const target = sessionsRef.current.find((session) => session.id === id);
+    const targetBot = target?.bot_id || null;
+    if (targetBot) {
+      const defaultId = defaultBotIdRef.current;
+      if (targetBot === defaultId) {
+        if (selectedBotRef.current !== null) {
+          selectedBotRef.current = null;
+          setSelectedBotId(null);
+        }
+      } else if (targetBot !== selectedBotRef.current && botsRef.current.some((bot) => bot.id === targetBot)) {
+        selectedBotRef.current = targetBot;
+        setSelectedBotId(targetBot);
+      }
+    }
     setView("chat"); setSessionId(id); sessionRef.current = id; setLive(EMPTY_LIVE); setApprovals([]);
     setMessages([]); setQueuePaused(false);
     if (isMobile) setSidebarOpen(false);
@@ -319,6 +397,25 @@ export default function App() {
     setView("chat");
     if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
+
+  const selectBot = useCallback((id: string | null) => {
+    if (runningRef.current) { notify(t("running"), true); return; }
+    const normalized = id && id !== defaultBotIdRef.current ? id : null;
+    if (normalized === selectedBotRef.current) return;
+    selectedBotRef.current = normalized;
+    setSelectedBotId(normalized);
+    // تبديل البوت يبدأ محادثة جديدة حتى لا تختلط جلسات البوتات
+    newChat();
+  }, [newChat, notify, t]);
+
+  const openNewBot = useCallback(() => {
+    if (runningRef.current) { notify(t("running"), true); return; }
+    setView("bots");
+    if (isMobile) setSidebarOpen(false);
+    setBotCreateSignal((value) => value + 1);
+  }, [isMobile, notify, t]);
+
+  const handleBotCreateSignal = useCallback(() => setBotCreateSignal(0), []);
 
   const sendMessage = useCallback((raw: string): boolean => {
     const text = raw.trim();
@@ -338,12 +435,13 @@ export default function App() {
     setLive(starting);
     liveRef.current = starting;
     setMessages((prev) => [...prev, { id: `u-live-${Date.now()}`, role: "user", content: text }]);
+    const activeBotId = selectedBotRef.current;
 
     void (async () => {
       let sid = sessionRef.current;
       if (!sid) {
         try {
-          const created = await api.createSession(text.replace(/\s+/g, " ").slice(0, 40));
+          const created = await api.createSession(text.replace(/\s+/g, " ").slice(0, 40), activeBotId || undefined);
           sid = created.session.id;
           setSessionId(sid);
           sessionRef.current = sid;
@@ -360,10 +458,12 @@ export default function App() {
         setLive({ ...EMPTY_LIVE, status: "error", error: t("notConnected") });
         return;
       }
-      ws.send(JSON.stringify({
+      const payload: Record<string, unknown> = {
         type: "user_message", session_id: sid, text, agent_mode: agentMode,
         model: selectedModel || null,
-      }));
+      };
+      if (activeBotId) payload.bot_id = activeBotId;
+      ws.send(JSON.stringify(payload));
       if (isMobile) setSidebarOpen(false);
     })();
     return true;
@@ -444,7 +544,7 @@ export default function App() {
   const applySettings = useCallback((s: Settings) => {
     setSettings(s);
     if (s.language === "ar" || s.language === "en") setLang(s.language as Lang);
-    document.documentElement.dataset.theme = s.theme;
+    applyAppearance(s);
   }, [setLang]);
 
   const toggleAgent = useCallback(() => setAgentMode((v) => !v), []);
@@ -462,19 +562,34 @@ export default function App() {
   }, [isMobile]);
 
   const toggleTheme = useCallback(async () => {
+    if (!settings) return;
     const prev = settings;
-    const nextTheme = prev?.theme === "light" ? "dark" : "light";
-    setSettings({ ...(prev || {}), theme: nextTheme } as Settings);
-    document.documentElement.dataset.theme = nextTheme;
+    const nextTheme = resolvedTheme === "light" ? "dark" : "light";
+    const optimistic: Settings = { ...prev, theme: nextTheme };
+    setSettings(optimistic);
+    applyAppearance(optimistic);
     try {
       const res = await api.updateSettings({ theme: nextTheme });
-      if (res?.settings) setSettings(res.settings);
+      if (res?.settings) {
+        const merged: Settings = { ...optimistic, ...res.settings };
+        const normalized = normalizeAppearance(merged);
+        setSettings({ ...merged, ...normalized });
+      }
     } catch (e) {
-      if (prev) setSettings(prev);
-      document.documentElement.dataset.theme = prev?.theme || "dark";
+      setSettings(prev);
+      applyAppearance(prev);
       notify((e as Error).message, true);
     }
-  }, [notify, settings]);
+  }, [notify, resolvedTheme, settings]);
+
+  const openSettings = useCallback((group: SettingsGroup = "general") => {
+    if (runningRef.current) { notify(t("running"), true); return false; }
+    setSettingsGroup(group);
+    setView("settings");
+    if (isMobile) setSidebarOpen(false);
+    refreshSystem();
+    return true;
+  }, [isMobile, notify, refreshSystem, t]);
 
   const switchLanguage = useCallback(async () => {
     if (langBusy) return;
@@ -483,10 +598,14 @@ export default function App() {
     const prevSettings = settings;
     setLangBusy(true);
     setLang(next);
-    if (settings) setSettings({ ...settings, language: next });
+    if (prevSettings) setSettings({ ...prevSettings, language: next });
     try {
       const res = await api.updateSettings({ language: next });
-      if (res?.settings) setSettings(res.settings);
+      if (res?.settings) {
+        const merged: Settings = { ...(prevSettings || {}), ...res.settings };
+        const normalized = normalizeAppearance(merged);
+        setSettings({ ...merged, ...normalized });
+      }
     } catch (e) {
       setLang(prevLang);
       if (prevSettings) setSettings(prevSettings);
@@ -514,13 +633,17 @@ export default function App() {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      const key = e.key.toLowerCase();
+      if (mod && !e.shiftKey && !e.altKey && key === "k") {
+        e.preventDefault();
+        setPaletteOpen(true);
+      } else if (mod && !e.shiftKey && !e.altKey && key === "n") {
         e.preventDefault();
         newChat();
-      } else if (mod && e.key === ",") {
+      } else if (mod && !e.shiftKey && !e.altKey && e.key === ",") {
         e.preventDefault();
-        if (!runningRef.current) { setView("settings"); refreshSystem(); }
-      } else if (mod && e.key.toLowerCase() === "b") {
+        if (!runningRef.current) openSettings("general");
+      } else if (mod && !e.shiftKey && !e.altKey && key === "b") {
         e.preventDefault();
         toggleSidebar();
       } else if (e.key === "Escape" && runningRef.current && !document.querySelector("[role='dialog']")) {
@@ -529,7 +652,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [newChat, refreshSystem, stopRun, toggleSidebar]);
+  }, [newChat, openSettings, stopRun, toggleSidebar]);
 
   const submitRename = async () => {
     if (!renameTarget) return;
@@ -558,6 +681,98 @@ export default function App() {
   const title = view === "chat" ? (sessions.find((s) => s.id === sessionId)?.title || t("newChat"))
     : t(view === "history" ? "chatHistory" : view);
   const statusText = running ? t("thinking") : connected === true && !wsReady ? t("connecting") : live.status === "error" ? t("errorOccurred") : t("ready");
+
+  const navigateToPanel = (target: View): boolean => {
+    if (runningRef.current) { notify(t("running"), true); return false; }
+    setView(target);
+    if (isMobile) setSidebarOpen(false);
+    refreshSystem();
+    return true;
+  };
+
+  const commandActions: CommandAction[] = [
+    {
+      id: "new-chat", group: t("commandGroupActions"), icon: MessageSquarePlus,
+      label: t("newChat"), description: t("cmdNewChatDesc"),
+      keywords: "new chat conversation محادثة جديدة محادثات",
+      onRun: () => { newChat(); return true; },
+    },
+    {
+      id: "view-history", group: t("commandGroupPanels"), icon: History,
+      label: `${t("cmdOpen")} ${t("chatHistory")}`,
+      keywords: "history chat سجل المحادثات محادثات",
+      onRun: () => navigateToPanel("history"),
+    },
+    {
+      id: "view-tasks", group: t("commandGroupPanels"), icon: CalendarClock,
+      label: `${t("cmdOpen")} ${t("tasks")}`,
+      keywords: "tasks scheduler المهام مهام",
+      onRun: () => navigateToPanel("tasks"),
+    },
+    {
+      id: "view-skills", group: t("commandGroupPanels"), icon: BookOpen,
+      label: `${t("cmdOpen")} ${t("skills")}`,
+      keywords: "skills المهارات مهارات",
+      onRun: () => navigateToPanel("skills"),
+    },
+    {
+      id: "view-bots", group: t("commandGroupPanels"), icon: Bot,
+      label: `${t("cmdOpen")} ${t("bots")}`,
+      keywords: "bots bot البوتات بوتات",
+      onRun: () => navigateToPanel("bots"),
+    },
+    {
+      id: "view-connections", group: t("commandGroupPanels"), icon: Link2,
+      label: `${t("cmdOpen")} ${t("connections")}`,
+      keywords: "connections channels telegram ربط قنوات تلغرام",
+      onRun: () => navigateToPanel("connections"),
+    },
+    {
+      id: "view-memory", group: t("commandGroupPanels"), icon: Brain,
+      label: `${t("cmdOpen")} ${t("memory")}`,
+      keywords: "memory الذاكرة ذاكرة",
+      onRun: () => navigateToPanel("memory"),
+    },
+    {
+      id: "view-models", group: t("commandGroupPanels"), icon: Cpu,
+      label: `${t("cmdOpen")} ${t("models")}`,
+      keywords: "models providers النماذج نماذج مزودين",
+      onRun: () => navigateToPanel("models"),
+    },
+    {
+      id: "view-tools", group: t("commandGroupPanels"), icon: Wrench,
+      label: `${t("cmdOpen")} ${t("tools")}`,
+      keywords: "tools الأدوات أدوات",
+      onRun: () => navigateToPanel("tools"),
+    },
+    {
+      id: "view-settings", group: t("commandGroupPanels"), icon: SettingsIcon,
+      label: `${t("cmdOpen")} ${t("settings")}`,
+      keywords: "settings preferences الإعدادات إعدادات",
+      onRun: () => openSettings("general"),
+    },
+    {
+      id: "open-shortcuts", group: t("commandGroupPreferences"), icon: Keyboard,
+      label: t("shortcutsTitle"), description: t("cmdShortcutsDesc"),
+      keywords: "shortcuts keyboard اختصارات مفاتيح لوحة المفاتيح",
+      onRun: () => openSettings("shortcuts"),
+    },
+    {
+      id: "toggle-theme", group: t("commandGroupPreferences"),
+      icon: resolvedTheme === "dark" ? Sun : Moon,
+      label: t("cmdToggleTheme"),
+      description: resolvedTheme === "dark" ? t("cmdThemeToLight") : t("cmdThemeToDark"),
+      keywords: "theme dark light appearance ثيم سمة مظهر داكن فاتح",
+      onRun: () => { void toggleTheme(); return true; },
+    },
+    {
+      id: "toggle-language", group: t("commandGroupPreferences"), icon: Languages,
+      label: t("cmdToggleLanguage"),
+      description: `${t("cmdToggleLanguageDesc")}${lang === "ar" ? " (English)" : " (العربية)"}`,
+      keywords: "language english arabic لغة إنجليزية عربية تبديل",
+      onRun: () => { void switchLanguage(); return true; },
+    },
+  ];
 
   const filteredSessions = useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
@@ -596,11 +811,12 @@ export default function App() {
         sessions={sessions}
         currentSessionId={sessionId}
         agentMode={agentMode}
-        theme={(settings?.theme as "dark" | "light") || "dark"}
+        theme={resolvedTheme}
         pinned={pinned}
         onTogglePin={togglePin}
         onView={(v) => {
           if (runningRef.current && v !== "chat") { notify(t("running"), true); return; }
+          if (v === "settings") setSettingsGroup("general");
           setView(v);
           if (isMobile) setSidebarOpen(false);
           refreshSystem();
@@ -621,6 +837,7 @@ export default function App() {
             className="btn btn-ghost btn-icon mobile-bar"
             onClick={() => setSidebarOpen((v) => !v)}
             aria-label={t("pages")}
+            title={t("pages")}
             aria-expanded={sidebarOpen}
           >
             <Menu size={19} aria-hidden="true" />
@@ -642,6 +859,14 @@ export default function App() {
             </span>
           </div>
           <div style={{ flex: 1 }} />
+          <BotSwitcher
+            bots={bots}
+            defaultBotId={defaultBotId}
+            selectedBotId={selectedBotId}
+            disabled={running}
+            onSelect={selectBot}
+            onNew={openNewBot}
+          />
           <div className="model-pill" title={t("topBarModel")}>
             <span className={`status-dot ${activeModelKey ? "ok" : "err"}`} aria-hidden="true" />
             <select
@@ -754,13 +979,24 @@ export default function App() {
         )}
         {view === "tasks" && <TasksPanel notify={notify} />}
         {view === "skills" && <SkillsPanel notify={notify} />}
+        {view === "bots" && (
+          <BotsPanel
+            notify={notify}
+            openCreateSignal={botCreateSignal}
+            onCreateSignalHandled={handleBotCreateSignal}
+            onBotsChanged={syncBots}
+          />
+        )}
         {view === "connections" && <ConnectionsPanel notify={notify} />}
         {view === "memory" && <MemoryPanel notify={notify} />}
         {view === "models" && <ModelsPanel notify={notify} onChanged={() => { refreshModels(); refreshSystem(); }} />}
         {view === "tools" && <ToolsPanel notify={notify} />}
         {view === "settings" && (
-          <SettingsPanel settings={settings} system={system} workspace={workspace} dataDir={dataDir} notify={notify}
-            onSaved={(s) => { applySettings(s); refreshSystem(); refreshModels(); }} />
+          <SettingsPanel
+            settings={settings} system={system} workspace={workspace} dataDir={dataDir} notify={notify}
+            group={settingsGroup} onGroupChange={setSettingsGroup}
+            onSaved={(s) => { applySettings(s); refreshSystem(); refreshModels(); }}
+          />
         )}
       </main>
 
@@ -797,6 +1033,8 @@ export default function App() {
           </div>
         </form>
       </Modal>
+
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={commandActions} />
 
       {toast && (
         <div className={`toast ${toast.err ? "error" : ""} fade-in`} role={toast.err ? "alert" : "status"} aria-live={toast.err ? "assertive" : "polite"}>

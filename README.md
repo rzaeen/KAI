@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/version-0.1.0-00C2FF?style=for-the-badge" alt="الإصدار 0.1.0" />
   <img src="https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge" alt="رخصة Apache 2.0" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/tests-301_pytest_%C2%B7_58_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="الاختبارات" />
+  <img src="https://img.shields.io/badge/tests-369_pytest_%C2%B7_96_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="الاختبارات" />
   <img src="https://img.shields.io/badge/interface-Arabic_first-00C2FF?style=for-the-badge" alt="عربي أولاً" />
 </p>
 
@@ -43,7 +43,7 @@
 | **عربي أولاً** | واجهة RTL كاملة، خطوط عربية مضمّنة، وتبديل فوري بين العربية والإنجليزية دون إعادة تحميل. |
 | **محلي أولاً** | يعمل مع Ollama بلا مفتاح API وبلا إنترنت. المزودون السحابيون اختياريون بالكامل. |
 | **آمن افتراضياً** | القراءة تلقائية، الكتابة والتشغيل يحتاجان موافقة، الأوامر المدمّرة مرفوضة صلبة، ومجلد العمل محمي. |
-| **قابل للتوسعة** | 11 حزمة Python مستقلة، 23 مهارة مدمجة، أدوات مسجّلة، طبقة قنوات موحّدة، وكلاء فرعيون، ومجدول مهام مدمج. |
+| **قابل للتوسعة** | 12 حزمة Python مستقلة، 23 مهارة مدمجة، بوتات KAI بملفات تعريف وقوالب، أدوات مسجّلة، طبقة قنوات موحّدة، وكلاء فرعيون، ومجدول مهام مدمج. |
 | **سطح مكتب حقيقي** | واجهة React + TypeScript + Tailwind داخل غلاف Tauri 2 خفيف. |
 
 ## ما يعمل الآن
@@ -59,31 +59,41 @@
 | الوكلاء الفرعيون: تفويض متوازٍ، جلسات فرعية معزولة ومخفية من السجل، حدود ومهل | ✅ |
 | المجدول: مهام مرة واحدة أو كل فترة أو Cron، إيقاف مؤقت واستئناف، سجل تنفيذ، وإشعارات واجهة | ✅ |
 | البوابة: FastAPI REST + WebSocket للبث وبطاقات الموافقة، محلية افتراضياً، ورمز حامل اختياري للشبكة المحلية | ✅ |
-| الواجهة: محادثة، سجل، مسودات لكل محادثة، محادثات مثبتة، طابور رسائل محلي، مهام، مهارات (المثبتة والكتالوج، بحث وتصفية، تثبيت آمن مع الفحص، تفعيل/تعطيل وتحديث، الملفات والمراجع والنص الخام)، الربط، ذاكرة، نماذج، أدوات، إعدادات، وصحة النظام | ✅ |
+| الواجهة: محادثة، مبدّل البوتات، سجل، مسودات لكل محادثة، محادثات مثبتة، طابور رسائل محلي، مهام، مهارات (المثبتة والكتالوج، بحث وتصفية، تثبيت آمن مع الفحص، تفعيل/تعطيل وتحديث، الملفات والمراجع والنص الخام)، بوتات، الربط، ذاكرة، نماذج، أدوات، إعدادات، وصحة النظام | ✅ |
+| الإعدادات والمظهر ولوحة الأوامر والأيقونات: لوحة إعدادات بسبعة تبويبات (عام، المظهر، الوكيل، الأمان، البيانات، الاختصارات، حول) وبحث داخلي؛ سمة داكن/فاتح/النظام، 4 مجموعات ألوان (`cyan`/`azure`/`emerald`/`amber` عبر `data-accent`)، حجم خط (`small`/`medium`/`large`)، كثافة شريط جانبي (`comfortable`/`compact`)، تقليل الحركة؛ حفظ خادمي للمفاتيح `theme`/`accent`/`font_scale`/`sidebar_density`/`reduce_motion` في `/api/settings`؛ لوحة أوامر `Ctrl/Cmd+K` بالبحث والتنقل والتنفيذ؛ اختصارات `Ctrl/Cmd+N` و`Ctrl/Cmd+,` و`Ctrl/Cmd+B` و`Esc`؛ أيقونات Lucide خطية موحّدة داخل `IconTile` بلا إيموجي | ✅ متوفر الآن ([docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md)) |
 | هيكل سطح المكتب: Tauri 2 مع مُثبّت Windows NSIS | ✅ |
-| سطر الأوامر: `kai serve`، `kai chat`، `kai telegram`، `kai skills`، `kai doctor`، `kai models`، `kai version` | ✅ |
+| سطر الأوامر: `kai serve`، `kai chat`، `kai bots`، `kai telegram`، `kai skills`، `kai doctor`، `kai models`، `kai version` | ✅ |
 | جسر تلغرام الأصلي: long polling بلا webhook، قائمة سماح للمستخدمين/المحادثات، جلسة مستقلة لكل محادثة، وأوامر `/start` و`/help` و`/new`، وموافقات بأزرار Inline مربوطة بصاحب الطلب | ✅ (يحتاج توكن BotFather — [docs/TELEGRAM.md](docs/TELEGRAM.md)) |
 | قسم «الربط والتكاملات» داخل التطبيق: مدخل «الربط» ولوحة `ConnectionsPanel` (بطاقة تلغرام: توكن مخفي لا يُعاد، قائمة سماح، اختبار `getMe` حقيقي، تشغيل/إيقاف، طلبات معلقة وزر «سماح»، قطع اتصال بتأكيد) وبطاقات القنوات القادمة «قريباً» | ✅ متوفر الآن (12 اختبار واجهة، وتحقّق حي على @Aerrzaeen_bot) — [docs/CONNECTIONS.md](docs/CONNECTIONS.md) |
 | خادم قسم الربط: `packages/kai-channels` و`/api/connections` (حالة كاملة دون التوكن، حفظ/اختبار/سماح/قطع اتصال، وتشغيل تلقائي لجسر تلغرام داخل `kai serve` عند `enabled=true`) | ✅ متوفر الآن ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
 | تطوير المهارات P0+P1: فئات ومراجع، 18 مهارة أصلية جديدة (المجموع 23)، فهرس في البرومبت، كتالوج ومثبّت آمن وقفل وفاحص وتعطيل عبر API وCLI؛ وأداتا `skills_list`/`skill_view` والموجّه الحتمي العربي/الإنجليزي (`skill_router`) وإعداد `skills_auto_route` (افتراضياً `true`) وأحداث `skill_loaded` و`skill_candidates` | ✅ متوفر الآن ([docs/SKILLS.md](docs/SKILLS.md)) |
-| بوتات KAI (ملف تعريف وشخصية ونموذج ومهارات لكل بوت، وتعدد بوتات تلغرام) | ⏳ مخطَّط — لم يبدأ تنفيذه بعد ([docs/BOTS.md](docs/BOTS.md)) |
-| الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 301 اختبار pytest ناجحاً + 2 مُتخطّيان بدون Ollama الحي · 58 Vitest · 9 E2E |
+| بوتات KAI (P2): `packages/kai-bots` بملفات تعريف (شخصية، نموذج/مزود، مهارات، أدوات مسموحة، مساحة عمل، لغة، سياسة موافقات)، 6 قوالب أصلية، بوت افتراضي محمي وترحيل الجلسات القديمة، موزّع `BotDispatcher` وعزل الجلسات/المهارات/الأدوات/مساحة `<workspace>/bots/<slug>`، REST `/api/bots`، CLI `kai bots` و`kai chat --bot`، لوحة `BotsPanel` ومبدّل `BotSwitcher` | ✅ متوفر الآن ([docs/BOTS.md](docs/BOTS.md)) |
+| تعدد بوتات تلغرام والمجموعات وربط بوتات KAI بالقنوات | ⏳ مخطط P3 — تلغرام الحالي أحادي البوت ولا يمرّ عبر بوتات KAI ([docs/BOTS.md](docs/BOTS.md)) |
+| الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 369 اختبار pytest ناجحاً + 2 مُتخطّيان بدون Ollama الحي · 96 Vitest · 9 E2E |
 | قنوات Discord وWhatsApp وSlack وSignal والبريد الإلكتروني وSMS وMatrix وMicrosoft Teams | ⏳ قادمة، غير منفّذة — تظهر «قريباً» ولا تقبل أي تفعيل ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
 | الذاكرة المتجهية، الصوت، وحزم لكل الأنظمة | ⏳ إصدارات لاحقة، انظر [ROADMAP.md](ROADMAP.md) |
 
 ## لقطات من التطبيق
 
-| المحادثة | الإعدادات |
+| المحادثة | الإعدادات: تبويب المظهر |
 |:---:|:---:|
-| ![محادثة كاي](docs/screenshots/01-chat-ar.png) | ![إعدادات كاي](docs/screenshots/02-settings-ar.png) |
+| ![محادثة كاي](docs/screenshots/01-chat-ar.png) | ![إعدادات كاي — تبويب المظهر والسمات والأكسنت وحجم الخط والكثافة](docs/screenshots/09-settings-ar.png) |
 | **المهارات: تبويبا المثبتة والكتالوج** | **المهام** |
 | ![المهارات بتبويبي المثبتة والكتالوج](docs/screenshots/04-skills-ar.png) | ![المهام](docs/screenshots/05-tasks-ar.png) |
 | **الذاكرة** | **الشاشة الرئيسية** |
 | ![الذاكرة](docs/screenshots/06-memory-ar.png) | ![الشاشة الرئيسية](docs/screenshots/07-home-ar.png) |
+| **لوحة الأوامر (Ctrl/Cmd+K)** | **البوتات (بيانات تجريبية)** |
+| ![لوحة الأوامر بالعربية](docs/screenshots/10-command-palette-ar.png) | ![لوحة بوتات كاي ببطاقات البوت الافتراضي وبوتات تجريبية](docs/screenshots/11-bots-ar.png) |
 | **الربط: بطاقة تلغرام تعمل + بطاقات «قريباً»** | **Connections: live Telegram card + coming-soon channels** |
 | ![الربط بالعربية — بطاقة تلغرام تعمل وبطاقات القنوات القادمة](docs/screenshots/08-connections-ar.png) | ![الربط بالإنجليزية — بطاقة تلغرام تعمل وبطاقات القنوات القادمة](docs/screenshots/08-connections-en.png) |
 
-لقطة «الربط» تعرض بطاقة تلغرام بحالة «يعمل» مع توكن محفوظ (شارة «التوكن محفوظ بأمان» وحقل فارغ عمداً)، وبطاقات القنوات الأخرى بوسم «قريباً» فقط. جميع اللقطات تُولَّد بأمان عبر `python scripts/capture_screenshots.py` على خادم تجريبي ببيانات وهمية (`kai_demo_bot`) ومن دون أي بيانات مستخدم حقيقية.
+| Settings: Appearance tab (English) | Command palette (English) |
+|:---:|:---:|
+| ![KAI settings — appearance tab with theme, accent, font size and density](docs/screenshots/09-settings-en.png) | ![KAI command palette in English](docs/screenshots/10-command-palette-en.png) |
+| **Bots: demo profiles (English)** | |
+| ![KAI bots panel with clearly fake demo profiles](docs/screenshots/11-bots-en.png) | |
+
+لقطات «الربط» تعرض بطاقة تلغرام بحالة «يعمل» مع توكن محفوظ (شارة «التوكن محفوظ بأمان» وحقل فارغ عمداً) وبطاقات القنوات الأخرى بوسم «قريباً» فقط. لقطتا «البوتات» تعرضان **بيانات عرض تجريبية** (البوت الافتراضي وبوتا بريد ومراجعة كود وهميان) وليست ملفات مستخدم. جميع اللقطات تُولَّد بأمان عبر `python scripts/capture_screenshots.py` على خادم تجريبي بخادم بيانات مؤقت واعتراض مسارات Playwright لبيانات وهمية (`kai_demo_bot` و`kai-demo-7b` وبوتات العرض) من دون أي توكن أو نموذج أو هوية أو معرّفات مستخدم حقيقية.
 
 ## البدء السريع
 
@@ -102,7 +112,7 @@ python -m venv .venv
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory \
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents \
             -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram \
-            -e packages/kai-channels -e packages/kai-api
+            -e packages/kai-channels -e packages/kai-bots -e packages/kai-api
 
 # 2) بناء الواجهة (تقدمها البوابة بعد ذلك)
 cd apps/web && npm install && npm run build && cd ../..
@@ -156,7 +166,8 @@ kai chat                    # محادثة من الطرفية مع بطاقات
 | الأمر | الوظيفة |
 |---|---|
 | `kai serve [--host 127.0.0.1] [--port 8765] [--open]` | تشغيل البوابة والواجهة |
-| `kai chat [--model provider:model] [--session ID] [--no-agent] [--skill NAME]` | محادثة من الطرفية |
+| `kai chat [--model provider:model] [--session ID] [--no-agent] [--skill NAME] [--bot ID/SLUG]` | محادثة من الطرفية، واختيار بوت محدد عبر `--bot` |
+| `kai bots list · templates · create · show · edit · delete` | إدارة بوتات KAI وملفاتها وقوالبها (مثال: `kai bots create --template mail-assistant --name "مساعد البريد"`، أضف `--json`) |
 | `kai telegram [--allow-user ID] [--allow-chat ID] [--config PATH] [--poll-timeout N] [--approval-timeout N] [--once]` | تشغيل جسر تلغرام (long polling) |
 | `kai skills list · show · catalog · install · update · enable · disable · uninstall` | إدارة المهارات والكتالوج والتثبيت الآمن (مثال: `kai skills install ./my-skill` أو `kai skills install owner/repo@commit --source github`، أضف `--json`) |
 | `kai doctor [--json]` | فحص التثبيت وقاعدة البيانات وOllama وحالة إعداد تلغرام |
@@ -191,7 +202,20 @@ kai skills disable research && kai skills enable research
 kai skills uninstall my-skill
 ```
 
-المكتبة المدمجة تضم **23 مهارة أصلية** (5 أساسية + 18 في 6 فئات)، والفهرس الخفيف يُحقن تلقائياً في رسالة النظام، وتُحمَّل تعليمات المهارة عند تفعيلها صراحة (`kai chat --skill NAME`) أو تلقائياً عبر الموجّه الحتمي (عربي/إنجليزي) عند تفعيل `skills_auto_route` (افتراضياً `true`)، مع إمكانية قراءة المهارات والمراجع عبر أداتي `skills_list` و`skill_view`. راجع [docs/SKILLS.md](docs/SKILLS.md).
+المكتبة المدمجة تضم **23 مهارة أصلية** (5 أساسية + 18 في 6 فئات)، والفهرس الخفيف يُحقن تلقائياً في رسالة النظام، وتُحمَّل تعليمات المهارة عند تفعيلها صراحةً (`kai chat --skill NAME`) أو تلقائياً عبر الموجّه الحتمي (عربي/إنجليزي) عند تفعيل `skills_auto_route` (افتراضياً `true`)، مع إمكانية قراءة المهارات والمراجع عبر أداتي `skills_list` و`skill_view`. راجع [docs/SKILLS.md](docs/SKILLS.md).
+
+### البوتات (ملفات تعريف لكل بوت)
+
+```bash
+kai bots list                                  # البوتات والقوالب
+kai bots templates                             # القوالب الستة الأصلية
+kai bots create --template mail-assistant --slug mail --name "مساعد البريد"
+kai bots show mail                             # يقبل id أو slug
+kai bots edit mail --persona "..." --skill mail-sorter
+kai chat --bot mail                            # محادثة ببوت محدد
+```
+
+لكل بوت شخصية ونموذج ومهارات وأدوات مسموحة ومساحة عمل خاصة (`<workspace>/bots/<slug>`) وسياسة موافقات؛ والبوت الافتراضي محمي ولا يُحذف. تفاصيل REST `/api/bots` ولوحة «البوتات» والحدود (تعدد بوتات تلغرام ما زال مخططاً) في [docs/BOTS.md](docs/BOTS.md). في الواجهة أيضاً: **الإعدادات** بسبعة تبويبات مع تبويب «المظهر» (داكن/فاتح/النظام، 4 مجموعات ألوان، حجم الخط، كثافة الشريط الجانبي، تقليل الحركة) و**لوحة الأوامر** عبر `Ctrl/Cmd+K`؛ راجع [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
 
 ## المعمارية
 
@@ -212,6 +236,7 @@ flowchart LR
     C --> SC["kai-scheduler"]
     C --> CH["kai-channels"]
     CH --> TG["kai-telegram"]
+    C --> B["kai-bots (بروفايلات، قوالب، موزّع)"]
 ```
 
 التصميم الكامل والقرارات التقنية في [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). أدلة تفصيلية: [المهارات](docs/SKILLS.md) · [البوتات](docs/BOTS.md) · [الربط والتكاملات](docs/CONNECTIONS.md).
@@ -234,6 +259,7 @@ KAI/
 │   ├── kai-gateway/       # بوابة FastAPI REST + WebSocket
 │   ├── kai-telegram/      # جسر تلغرام الأصلي (long polling)
 │   ├── kai-channels/      # طبقة القنوات وقسم الربط وإدارة دورة حياة تلغرام
+│   ├── kai-bots/          # بوتات KAI: الملفات والقوالب والموزّع والعزل والجلسات
 │   └── kai-api/           # حاوية التطبيق + CLI
 ├── assets/brand/          # هوية كاي وشخصيته الرسمية
 ├── docs/                  # المعمارية، أدلة المهارات والبوتات والربط، دليل التطوير، ملاحظات الإصدار
@@ -262,7 +288,7 @@ pip install playwright && python -m playwright install chromium
 python -m pytest tests/e2e
 ```
 
-نتيجة الاختبارات الحالية: **301 اختبار pytest ناجحاً + اختباران مُتخطّيان** (اختبارا Ollama الحيّان يُتخطيان تلقائياً دون `KAI_TEST_OLLAMA=1`)، **58 اختبار Vitest** (منها 12 للوحة الربط و16 للمهارات)، **9 اختبارات Playwright E2E**، وبناء الواجهة ناجح. لقطة إصدار v0.1.0 الأصلية في [PROJECT_STATUS.md](PROJECT_STATUS.md).
+نتيجة الاختبارات الحالية: **369 اختبار pytest ناجحاً + اختباران مُتخطّيان** (اختبارا Ollama الحيّان يُتخطيان تلقائياً دون `KAI_TEST_OLLAMA=1`)، **96 اختبار Vitest في 12 ملفاً** (منها 19 للوحة البوتات و3 لمحادثة البوتات و12 للربط و16 للمهارات و10 للإعدادات و6 للوحة الأوامر)، **9 اختبارات Playwright E2E**، وبناء الواجهة ناجح. لقطة إصدار v0.1.0 الأصلية في [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## سطح المكتب (Tauri)
 
@@ -287,15 +313,16 @@ npm run build             # المُثبّت في src-tauri/target/release/bundl
 - محتوى الويب والملفات يُعامل كبيانات غير موثوقة، واتصالات WebSocket تتحقق من الأصل وتقارن الرموز بزمن ثابت.
 - الأسرار تُخفى من الرسائل المخزّنة وتُرفض في الذاكرة طويلة المدى.
 - توكنات القنوات كتابة فقط: لا تُعاد من أي واجهة API ولا تُكتب في السجلات؛ قائمة السماح الفارغة في تلغرام تعني عدم الرد على أحد، والطلبات المعلقة لا تُمنح صلاحية حتى زر «سماح».
+- بوتات KAI معزولة: لكل بوت نطاق مهاراته وأدواته ومساحة عمله وجلساته؛ محاولة استخدام جلسة بوت آخر ترجع 403، والوصول خارج `<workspace>/bots/<slug>` مرفوض، و`always_ask` يلغي الموافقات التلقائية للكتابة/التنفيذ.
 - البوابة تستمع على `127.0.0.1` افتراضياً؛ عيّن `KAI_TOKEN` لطلب رمز حامل عند الاستخدام عبر الشبكة المحلية.
 
 أبلغ عن الثغرات بشكل خاص وفق [SECURITY.md](SECURITY.md).
 
 ## خارطة الطريق
 
-**متوفر الآن (أُضيف بعد إصدار v0.1.0):** قسم «الربط والتكاملات» كاملاً في التطبيق والخادم (`packages/kai-channels` + `/api/connections`) مع تشغيل/إيقاف جسر تلغرام تلقائياً داخل `kai serve` والطلبات المعلقة وزر «سماح»؛ ومهارات P0 (الفئات والمراجع، الفهرس التلقائي، الكتالوج والمثبّت الآمن والقفل والفاحص والتعطيل، API وCLI، و18 مهارة أصلية ليصبح المجموع 23)؛ ومهارات P1 (أداتا `skills_list` و`skill_view` للوكيل، والموجّه الحتمي العربي/الإنجليزي `skill_router`، وإعداد `skills_auto_route` الافتراضي `true`، وحدثا `skill_loaded` و`skill_candidates`، والاختيار الصريح `--skill`/`skill_names` يتقدّم دائماً). التفاصيل: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md).
+**متوفر الآن (أُضيف بعد إصدار v0.1.0):** قسم «الربط والتكاملات» كاملاً في التطبيق والخادم (`packages/kai-channels` + `/api/connections`) مع تشغيل/إيقاف جسر تلغرام تلقائياً داخل `kai serve` والطلبات المعلقة وزر «سماح»؛ ومهارات P0 (الفئات والمراجع، الفهرس التلقائي، الكتالوج والمثبّت الآمن والقفل والفاحص والتعطيل، API وCLI، و18 مهارة أصلية ليصبح المجموع 23)؛ ومهارات P1 (أداتا `skills_list` و`skill_view` للوكيل، والموجّه الحتمي العربي/الإنجليزي `skill_router`، وإعداد `skills_auto_route` الافتراضي `true`، وحدثا `skill_loaded` و`skill_candidates`، والاختيار الصريح `--skill`/`skill_names` يتقدّم دائماً)؛ وبوتات KAI P2 (`packages/kai-bots`، 6 قوالب، موزّع وعزل، REST `/api/bots`، `kai bots` و`kai chat --bot`، `BotsPanel` و`BotSwitcher`)؛ وتخصيص الإعدادات والمظهر (تبويبات وبحث، سمات و4 ألوان وحجم خط وكثافة وتقليل حركة) ولوحة الأوامر `Ctrl/Cmd+K` والاختصارات وأيقونات Lucide داخل `IconTile`. التفاصيل: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md) · [docs/BOTS.md](docs/BOTS.md) · [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
 
-**مخطط:** بوتات KAI بملفات تعريف وشخصيات ومهارات لكل بوت وتعدد بوتات تلغرام ([docs/BOTS.md](docs/BOTS.md))؛ قنوات Discord وWhatsApp وSlack وSignal والبريد وSMS وMatrix وMicrosoft Teams (قادمة ولا تعمل الآن)؛ وفي `v0.2.0`: توجيه النماذج حسب نوع المهمة، مراجعة الذاكرة بأسباب مكتوبة وحدود رموز، مخططات مهام DAG وأهداف مستمرة، سجل أدلة قبل إعلان الإنجاز، عزل التنفيذ في حاويات، وتصدير المحادثات. التفاصيل في [ROADMAP.md](ROADMAP.md).
+**مخطط:** تعدد بوتات تلغرام والمجموعات وربط بوتات KAI بالقنوات، وقنوات Discord وWhatsApp وSlack وSignal والبريد وSMS وMatrix وMicrosoft Teams (قادمة ولا تعمل الآن)، ووضع الخيوط ([docs/BOTS.md](docs/BOTS.md))؛ وفي `v0.2.0`: توجيه النماذج حسب نوع المهمة، مراجعة الذاكرة بأسباب مكتوبة وحدود رموز، مخططات مهام DAG وأهداف مستمرة، سجل أدلة قبل إعلان الإنجاز، عزل التنفيذ في حاويات، وتصدير المحادثات. التفاصيل في [ROADMAP.md](ROADMAP.md).
 
 ## المساهمة
 

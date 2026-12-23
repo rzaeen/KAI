@@ -52,6 +52,7 @@ class AgentLoop:
         skills_auto_route: bool = True,
         skill_router: Any | None = None,
         auto_route: bool | None = None,
+        extra_system: str = "",
         memory_top_k: int = 5,
         max_provider_retries: int = 2,
         retry_backoff: float = 0.25,
@@ -72,6 +73,7 @@ class AgentLoop:
         self.skill_provider = skill_provider
         self.skills_auto_route = bool(skills_auto_route if auto_route is None else auto_route)
         self.skill_router = skill_router
+        self.extra_system = str(extra_system or "")
         self.memory_top_k = memory_top_k
         self.max_provider_retries = max(0, int(max_provider_retries))
         self.retry_backoff = max(0.0, float(retry_backoff))
@@ -222,6 +224,7 @@ class AgentLoop:
         extra_system: str = "",
         budget: RunBudget | None = None,
         session_source: str = "chat",
+        bot_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         loop = asyncio.get_running_loop()
         budget = budget or RunBudget(
@@ -233,7 +236,7 @@ class AgentLoop:
         budget.start(time.monotonic())
         usage = Usage()
         run_id = uuid.uuid4().hex[:12]
-        yield {"type": "start", "session_id": session_id, "run_id": run_id}
+        yield {"type": "start", "session_id": session_id, "run_id": run_id, "bot_id": bot_id}
 
         def cancelled() -> bool:
             return bool(cancel_event and cancel_event.is_set())
@@ -243,7 +246,7 @@ class AgentLoop:
             provider = self.router.provider(provider_name)
         except KaiError as e:
             yield {"type": "error", "code": e.code, "message": e.message}
-            yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict()}
+            yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict(), "bot_id": bot_id}
             return
 
         self._ensure_session(session_id, user_text, source=session_source)
@@ -325,12 +328,13 @@ class AgentLoop:
 
         tool_specs = self.tools.specs(allowed=allowed) if agent_mode and self.tools else []
         names = [s["function"]["name"] for s in tool_specs]
+        combined_extra = "\n\n".join(part for part in (self.extra_system, extra_system) if part)
         system = build_system_prompt(
             workspace=self.workspace,
             tools=names,
             skills_block=skills_text,
             skills_index=skills_index_text,
-            extra=extra_system,
+            extra=combined_extra,
             memory_block=memory_block,
         )
 
@@ -499,6 +503,7 @@ class AgentLoop:
             "steps": budget.steps,
             "run_id": run_id,
             "active_skills": active_skills,
+            "bot_id": bot_id,
         }
 
     async def _execute_tool(

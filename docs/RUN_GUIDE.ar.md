@@ -128,7 +128,7 @@ Set-ExecutionPolicy -Scope Process Bypass
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory `
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents `
             -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram `
-            -e packages/kai-channels -e packages/kai-api
+            -e packages/kai-channels -e packages/kai-bots -e packages/kai-api
 ```
 
 ### 4.3 بناء واجهة الويب
@@ -188,11 +188,12 @@ kai telegram --allow-user 123456789
 | **وضع الوكيل** | السماح لـKAI باستخدام الأدوات لتنفيذ المهام |
 | **المهام** | جدولة مهام متكررة أو تنفيذها الآن |
 | **المهارات** | عرض 23 مهارة مدمجة وإنشاء مهارات جديدة وتفاصيلها ومهاراتها المسحوبة |
+| **البوتات** | إنشاء بوتات مخصصة من قوالب أو فارغة (شخصية، نموذج، مهارات، مساحة عمل، سياسة موافقات) وعرض محادثاتها؛ يتحدث معها من مبدّل البوت أعلى المحادثة |
 | **الربط** | بطاقة تلغرام (توكن مخفي، قائمة سماح، اختبار الاتصال، تشغيل/إيقاف، الطلبات المعلقة وزر «سماح»، قطع الاتصال) وبطاقات القنوات القادمة «قريباً» |
 | **الذاكرة** | الحقائق والتفضيلات التي يتذكرها KAI |
 | **النماذج** | النماذج المحلية والسحابية والمزودون |
 | **الأدوات** | الأدوات المتاحة وصلاحياتها |
-| **الإعدادات** | اللغة والمظهر والأمان وحدود الوكيل وموقع البيانات |
+| **الإعدادات** | 7 تبويبات (عام · المظهر · الوكيل · الأمان · البيانات · الاختصارات · حول) مع بحث داخلي؛ المظهر يشمل داكن/فاتح/النظام و4 مجموعات ألوان وحجم الخط وكثافة الشريط الجانبي وتقليل الحركة. اضغط `Ctrl/Cmd+K` لفتح لوحة الأوامر. |
 
 ### الموافقات على الأدوات
 
@@ -232,6 +233,9 @@ kai skills disable NAME     # تعطيل مهارة (قابل للعكس)
 kai skills enable NAME      # تمكين مهارة معطّلة
 kai skills install ./my-skill   # تثبيت مهارة من مجلد أو ZIP
 kai skills install owner/repo@COMMIT --source github
+kai bots list               # عرض بوتات KAI والقوالب الستة
+kai bots create --template mail-assistant --name "مساعد البريد"
+kai chat --bot mail-assistant   # محادثة ببوت محدد
 kai serve --open            # تشغيل الخادم وفتح الواجهة
 ```
 
@@ -269,6 +273,7 @@ kai --data-dir "D:\KAI-Data" --workspace "D:\KAI-Workspace" serve
 - [README.md](../README.md): نظرة شاملة على المشروع
 - [docs/CONNECTIONS.md](CONNECTIONS.md): قسم الربط والتكاملات وتلغرام من داخل التطبيق
 - [docs/SKILLS.md](SKILLS.md): دليل المهارات والكتالوج والمثبّت الآمن
+- [docs/BOTS.md](BOTS.md): دليل بوتات KAI والقوالب والعزل والحدود الحالية
 - [docs/ARCHITECTURE.md](ARCHITECTURE.md): المعمارية والقرارات التقنية
 - [docs/DEVELOPMENT.md](DEVELOPMENT.md): دليل التطوير والاختبارات
 - [ROADMAP.md](../ROADMAP.md): خارطة الطريق

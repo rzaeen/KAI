@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator
 
 from kai_agents import DelegateTaskTool, DelegationLimits, DelegationManager
 from kai_core import AgentLoop, ContextManager, ModelRouter, PermissionEngine
+from kai_bots import BotDispatcher, BotService
 from kai_core.types import Usage
 from kai_gateway.app import create_app  # noqa: F401  (re-exported convenience)
 from kai_memory import MemoryStore
@@ -34,9 +35,18 @@ except ImportError:  # pragma: no cover
 
 KAI_VERSION = "0.1.0"
 
+THEMES = ("dark", "light", "system")
+ACCENTS = ("cyan", "azure", "emerald", "amber")
+FONT_SCALES = ("small", "medium", "large")
+SIDEBAR_DENSITIES = ("comfortable", "compact")
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     "language": "ar",
     "theme": "dark",
+    "accent": "cyan",
+    "font_scale": "medium",
+    "sidebar_density": "comfortable",
+    "reduce_motion": False,
     "active_provider": "ollama",
     "active_model": "",
     "auto_approve": [],
@@ -53,10 +63,25 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 EDITABLE_SETTINGS = {
-    "language", "theme", "auto_approve", "allowed_roots", "max_steps", "max_seconds",
+    "language", "theme", "accent", "font_scale", "sidebar_density", "reduce_motion",
+    "auto_approve", "allowed_roots", "max_steps", "max_seconds",
     "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
     "revoked_skills_file", "skills_auto_route",
 }
+
+
+def _parse_bool_setting(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "yes", "on"):
+            return True
+        if text in ("0", "false", "no", "off"):
+            return False
+    return None
 
 
 def resolve_data_dir(explicit: str | None = None) -> Path:
@@ -129,6 +154,13 @@ class AppContainer:
         # registry exists; attach the live registry so reloads are reflected.
         self.tools.set_skill_provider(self.skills)
 
+        # Native bots: profiles, resolver, service and dispatcher (default bot
+        # preserves the pre-bots behaviour). Context var holds the active bot
+        # runtime for subagents spawned during a bot turn.
+        self._bot_context_var: contextvars.ContextVar[Any] = contextvars.ContextVar("kai_bot_context", default=None)
+        self.bots = BotService(self)
+        self.bot_dispatcher = BotDispatcher(self, self.bots)
+
         self._start_channels = bool(start_channels)
         self.channels = None
         if ChannelManager is not None:
@@ -173,7 +205,29 @@ class AppContainer:
                 data = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
                     for k, v in data.items():
-                        if k in DEFAULT_SETTINGS:
+                        if k not in DEFAULT_SETTINGS:
+                            continue
+                        if k == "theme":
+                            s_val = str(v).strip().lower() if isinstance(v, str) else ""
+                            if s_val in THEMES:
+                                self.settings[k] = s_val
+                        elif k == "accent":
+                            s_val = str(v).strip().lower() if isinstance(v, str) else ""
+                            if s_val in ACCENTS:
+                                self.settings[k] = s_val
+                        elif k == "font_scale":
+                            s_val = str(v).strip().lower() if isinstance(v, str) else ""
+                            if s_val in FONT_SCALES:
+                                self.settings[k] = s_val
+                        elif k == "sidebar_density":
+                            s_val = str(v).strip().lower() if isinstance(v, str) else ""
+                            if s_val in SIDEBAR_DENSITIES:
+                                self.settings[k] = s_val
+                        elif k == "reduce_motion":
+                            parsed = _parse_bool_setting(v)
+                            if parsed is not None:
+                                self.settings[k] = parsed
+                        else:
                             self.settings[k] = v
             except Exception:
                 pass
@@ -201,7 +255,30 @@ class AppContainer:
                 if k == "auto_approve":
                     v = [x for x in v if x in ("write", "execute")]  # dangerous never auto-approved
             elif k == "theme":
-                v = v if v in ("dark", "light") else "dark"
+                s_val = str(v).strip().lower() if isinstance(v, str) else ""
+                if s_val not in THEMES:
+                    continue  # ignore invalid value safely, keep current theme
+                v = s_val
+            elif k == "accent":
+                s_val = str(v).strip().lower() if isinstance(v, str) else ""
+                if s_val not in ACCENTS:
+                    continue
+                v = s_val
+            elif k == "font_scale":
+                s_val = str(v).strip().lower() if isinstance(v, str) else ""
+                if s_val not in FONT_SCALES:
+                    continue
+                v = s_val
+            elif k == "sidebar_density":
+                s_val = str(v).strip().lower() if isinstance(v, str) else ""
+                if s_val not in SIDEBAR_DENSITIES:
+                    continue
+                v = s_val
+            elif k == "reduce_motion":
+                parsed = _parse_bool_setting(v)
+                if parsed is None:
+                    continue  # ignore invalid value safely
+                v = parsed
             elif k == "language":
                 v = v if v in ("ar", "en") else "ar"
             elif k == "revoked_skills_file":
@@ -271,6 +348,10 @@ class AppContainer:
             except Exception:
                 pass
         await self.scheduler.stop()
+        try:
+            self.bots.close()
+        except Exception:
+            pass
         self.memory.close()
         self.scheduler_store.close()
 
@@ -291,26 +372,22 @@ class AppContainer:
     def make_loop(self, *, approval_callback: Any = None, max_steps: int | None = None,
                   max_seconds: float | None = None, skills: SkillsRegistry | None = None,
                   auto_approve: set[str] | None = None,
-                  skills_auto_route: bool | None = None) -> AgentLoop:
+                  skills_auto_route: bool | None = None,
+                  bot_id: str | None = None) -> AgentLoop:
         if skills_auto_route is None:
             skills_auto_route = bool(self.settings.get("skills_auto_route", True))
-        return AgentLoop(
-            router=self.router,
-            tools=self.tools,
-            memory=self.memory,
-            permissions=self._permissions(approval_callback, auto_approve),
-            context=ContextManager(max_context_tokens=int(self.settings.get("max_context_tokens", 24000))),
-            workspace=str(self.workspace),
-            allowed_roots=[str(r) for r in (self.settings.get("allowed_roots") or [])],
-            max_steps=int(max_steps or self.settings.get("max_steps", 12)),
-            max_seconds=float(max_seconds or self.settings.get("max_seconds", 180)),
-            max_tool_calls=int(self.settings.get("max_tool_calls", 24)),
-            max_tokens=int(self.settings.get("max_tokens", 60000)),
-            temperature=float(self.settings.get("temperature", 0.7)),
-            max_output_tokens=int(self.settings.get("max_output_tokens", 2048)),
-            skill_provider=skills or self.skills,
+        return self.bot_dispatcher.build_loop(
+            bot_id,
+            approval_callback=approval_callback,
+            max_steps=max_steps,
+            max_seconds=max_seconds,
+            auto_approve=auto_approve,
             skills_auto_route=skills_auto_route,
+            skills=skills,
         )
+
+    def build_loop(self, bot_id: str | None = None, **kwargs: Any) -> AgentLoop:
+        return self.make_loop(bot_id=bot_id, **kwargs)
 
     def _model_ref(self, model: str | None) -> str | None:
         if model:
@@ -323,14 +400,15 @@ class AppContainer:
         self, session_id: str, text: str, *, approval_callback: Any = None, model: str | None = None,
         agent_mode: bool = True, cancel_event: asyncio.Event | None = None,
         skill_names: list[str] | None = None, auto_approve: set[str] | None = None,
+        bot_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         token = self._approval_cb_var.set(approval_callback)
         auto_token = self._auto_approve_var.set(auto_approve)
         try:
-            loop = self.make_loop(approval_callback=approval_callback, auto_approve=auto_approve)
-            async for ev in loop.run(
-                session_id, text, model_ref=self._model_ref(model), agent_mode=agent_mode,
-                cancel_event=cancel_event, skill_names=skill_names,
+            async for ev in self.bot_dispatcher.chat(
+                bot_id=bot_id, session_key=session_id, text=text,
+                approval_callback=approval_callback, model=model, agent_mode=agent_mode,
+                cancel_event=cancel_event, skill_names=skill_names, auto_approve=auto_approve,
             ):
                 yield ev
         finally:
@@ -338,38 +416,60 @@ class AppContainer:
             self._approval_cb_var.reset(token)
 
     async def chat_once(self, session_id: str, text: str, *, model: str | None = None, agent_mode: bool = True,
-                        skill_names: list[str] | None = None) -> dict[str, Any]:
-        content, events = "", []
+                        skill_names: list[str] | None = None,
+                        bot_id: str | None = None) -> dict[str, Any]:
+        content, events, resolved_bot_id = "", [], bot_id
         async for ev in self.run_chat(session_id, text, approval_callback=None, model=model,
-                                      agent_mode=agent_mode, skill_names=skill_names):
+                                      agent_mode=agent_mode, skill_names=skill_names, bot_id=bot_id):
             if ev["type"] == "token":
                 content += ev["text"]
             elif ev["type"] == "done":
                 content = ev.get("content") or content
-            elif ev["type"] in ("tool_call", "tool_result", "error"):
+                resolved_bot_id = ev.get("bot_id", resolved_bot_id)
+            if ev.get("bot_id"):
+                resolved_bot_id = ev.get("bot_id")
+            if ev["type"] in ("tool_call", "tool_result", "error"):
                 events.append(ev)
-        return {"content": content, "events": events, "session_id": session_id}
+        return {"content": content, "events": events, "session_id": session_id, "bot_id": resolved_bot_id}
 
     async def _run_subagent(self, task: str, child_session_id: str) -> str:
         parent_cb = self._approval_cb_var.get()
+        bot_ctx = self._bot_context_var.get()
+        if bot_ctx:
+            workspace = str(bot_ctx["workspace"])
+            base_tools = bot_ctx["tools"]
+            tools_view = base_tools.without({"delegate_task"})
+            permissions = PermissionEngine(
+                workspace=workspace,
+                auto_approve=set(bot_ctx.get("auto_approve") or set()),
+                approval_callback=parent_cb,
+            )
+            allowed_roots = list(bot_ctx.get("allowed_roots") or [])
+            skill_provider = bot_ctx.get("skill_provider")
+            model_ref = bot_ctx.get("model_ref")
+        else:
+            workspace = str(self.workspace)
+            tools_view = self.tools.without({"delegate_task"})
+            permissions = self._permissions(parent_cb)
+            allowed_roots = [str(r) for r in (self.settings.get("allowed_roots") or [])]
+            skill_provider = None
+            model_ref = self._model_ref(None)
         # Subagents share the parent's approval callback, cannot delegate further,
-        # and have tighter budgets.
-        sub_skills = None
+        # inherit the active bot's isolated workspace/tools/skills and have tighter budgets.
         loop = AgentLoop(
-            # Children must not delegate further: hand them a narrowed registry view
-            # (same tool objects, minus delegate_task) and keep depth at one level.
-            router=self.router, tools=self.tools.without({"delegate_task"}), memory=self.memory,
-            permissions=self._permissions(parent_cb),
+            router=self.router, tools=tools_view, memory=self.memory,
+            permissions=permissions,
             context=ContextManager(max_context_tokens=int(self.settings.get("max_context_tokens", 24000))),
-            workspace=str(self.workspace),
-            allowed_roots=[str(r) for r in (self.settings.get("allowed_roots") or [])],
+            workspace=workspace,
+            allowed_roots=allowed_roots,
             max_steps=6, max_seconds=60.0, max_tool_calls=8,
             max_tokens=30000, temperature=0.4,
             max_output_tokens=int(self.settings.get("max_output_tokens", 2048)),
-            skill_provider=sub_skills,
+            skill_provider=skill_provider,
+            skills_auto_route=False,
         )
         content = ""
-        async for ev in loop.run(child_session_id, task, model_ref=self._model_ref(None), agent_mode=True,
+        async for ev in loop.run(child_session_id, task, model_ref=model_ref, agent_mode=True,
                                  session_source="subagent"):
             if ev["type"] == "done":
                 content = ev.get("content") or ""
@@ -409,5 +509,6 @@ class AppContainer:
             "tools": len(self.tools.names()),
             "skills": len(self.skills.names()),
             "scheduler_running": self.scheduler.running,
+            "bots": len(self.bots.list_bots()) if getattr(self, "bots", None) is not None else 0,
         })
         return info

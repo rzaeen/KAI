@@ -1,11 +1,22 @@
-import { useEffect, useMemo, useState } from "react";
-import { Activity, Cpu, Database, HardDrive, Info, Palette, Save, Shield, SlidersHorizontal } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  Activity, AlertTriangle, AlignJustify, Check, Cpu, Database, HardDrive, Info, Keyboard,
+  Languages, List, MessageSquarePlus, Monitor, Moon, Palette, PanelLeftClose, RotateCcw, Save,
+  Search, Settings as SettingsIcon, Shield, SlidersHorizontal, Sparkles, Sun, X, type LucideIcon,
+} from "lucide-react";
 import { api } from "../api";
 import { useI18n, type Lang } from "../i18n";
-import type { Settings, SystemInfo } from "../types";
+import type { AppearanceSettings, Settings, SystemInfo } from "../types";
+import {
+  ACCENT_NAMES, FONT_SCALES, SIDEBAR_DENSITIES, THEME_PREFERENCES, applyAppearance, normalizeAppearance,
+} from "../lib/appearance";
 import { Spinner } from "../components/ui";
+import IconTile from "../components/IconTile";
+import { KaiMark } from "../components/Brand";
 
 type Notify = (msg: string, isError?: boolean) => void;
+
+export type SettingsGroup = "general" | "appearance" | "agent" | "security" | "data" | "shortcuts" | "about";
 
 interface Props {
   settings: Settings | null;
@@ -14,6 +25,8 @@ interface Props {
   dataDir: string;
   onSaved: (s: Settings) => void;
   notify: Notify;
+  group?: SettingsGroup;
+  onGroupChange?: (group: SettingsGroup) => void;
 }
 
 type NumKey = "max_steps" | "max_seconds" | "max_tool_calls" | "max_tokens" | "max_output_tokens" | "max_context_tokens" | "temperature";
@@ -29,32 +42,119 @@ const NUM_RULES: Record<NumKey, { min: number; max: number; integer: boolean }> 
 };
 
 function snapshot(s: Settings): string {
+  const appearance = normalizeAppearance(s);
   return JSON.stringify([
-    s.language, s.theme, [...(s.auto_approve || [])].sort(),
+    s.language,
+    appearance.theme, appearance.accent, appearance.font_scale, appearance.sidebar_density, appearance.reduce_motion,
+    [...(s.auto_approve || [])].sort(),
     Number(s.max_steps), Number(s.max_seconds), Number(s.max_tool_calls), Number(s.max_tokens),
     Number(s.temperature), Number(s.max_output_tokens), Number(s.max_context_tokens),
   ]);
 }
 
-export default function SettingsPanel({ settings, system, workspace, dataDir, onSaved, notify }: Props) {
+interface GroupDef {
+  id: SettingsGroup;
+  label: string;
+  icon: LucideIcon;
+  keywords: string;
+}
+
+export default function SettingsPanel({
+  settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange,
+}: Props) {
   const { t, setLang } = useI18n();
   const [draft, setDraft] = useState<Settings | null>(settings);
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [search, setSearch] = useState("");
+  const [internalGroup, setInternalGroup] = useState<SettingsGroup>(groupProp || "general");
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const uid = useId();
 
-  useEffect(() => { setDraft(settings); setTouched(false); }, [settings]);
+  const groups = useMemo<GroupDef[]>(() => [
+    {
+      id: "general", label: t("settingsGroupGeneral"), icon: SettingsIcon,
+      keywords: "general عام language لغة health صحة system نظام cpu memory disk",
+    },
+    {
+      id: "appearance", label: t("settingsGroupAppearance"), icon: Palette,
+      keywords: "appearance مظهر theme ثيم سمة dark light system accent لون أكسنت font خط حجم density كثافة motion حركة",
+    },
+    {
+      id: "agent", label: t("settingsGroupAgent"), icon: Sparkles,
+      keywords: "agent وكيل behaviour سلوك steps خطوات seconds ثواني tool calls أدوات tokens رموز temperature إبداع context سياق",
+    },
+    {
+      id: "security", label: t("settingsGroupSecurity"), icon: Shield,
+      keywords: "security أمان auto approve موافقة تلقائية write كتابة execute تنفيذ dangerous خطرة",
+    },
+    {
+      id: "data", label: t("settingsGroupData"), icon: Database,
+      keywords: "data بيانات workspace مساحة عمل data dir مجلد python locations موقع",
+    },
+    {
+      id: "shortcuts", label: t("settingsGroupShortcuts"), icon: Keyboard,
+      keywords: "shortcuts اختصارات keyboard لوحة مفاتيح keys Ctrl Cmd N K B Esc",
+    },
+    {
+      id: "about", label: t("settingsGroupAbout"), icon: Info,
+      keywords: "about حول version إصدار license ترخيص Apache KAI كاي",
+    },
+  ], [t]);
+
+  const activeGroup: SettingsGroup = groupProp ?? internalGroup;
+  const setActiveGroup = useCallback((next: SettingsGroup) => {
+    if (groupProp === undefined) setInternalGroup(next);
+    onGroupChange?.(next);
+  }, [groupProp, onGroupChange]);
+
+  const visibleGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const terms = q.split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return groups;
+    return groups.filter((group) => {
+      const haystack = `${group.label} ${group.keywords}`.toLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    });
+  }, [groups, search]);
+
+  useEffect(() => {
+    if (!search.trim() || visibleGroups.length === 0) return;
+    if (!visibleGroups.some((group) => group.id === activeGroup)) {
+      setActiveGroup(visibleGroups[0].id);
+    }
+  }, [activeGroup, search, setActiveGroup, visibleGroups]);
+
+  useEffect(() => {
+    setDraft(settings);
+    setTouched(false);
+    setSaveError("");
+    if (settings) applyAppearance(settings);
+  }, [settings]);
+
+  // Preview changes are discarded when leaving the panel without saving.
+  useEffect(() => () => {
+    const saved = settingsRef.current;
+    applyAppearance(saved);
+    if (saved && (saved.language === "ar" || saved.language === "en")) setLang(saved.language);
+  }, [setLang]);
 
   const errors = useMemo(() => {
     if (!draft) return {} as Partial<Record<NumKey, string>>;
     const out: Partial<Record<NumKey, string>> = {};
     for (const key of Object.keys(NUM_RULES) as NumKey[]) {
       const rule = NUM_RULES[key];
-      const v = Number(draft[key]);
-      if (!Number.isFinite(v) || v < rule.min || v > rule.max || (rule.integer && !Number.isInteger(v))) out[key] = t("invalidNumber");
+      const value = Number(draft[key]);
+      if (!Number.isFinite(value) || value < rule.min || value > rule.max || (rule.integer && !Number.isInteger(value))) {
+        out[key] = t("invalidNumber");
+      }
     }
     return out;
   }, [draft, t]);
 
+  const appearance = useMemo<AppearanceSettings>(() => normalizeAppearance(draft), [draft]);
   const dirty = Boolean(draft && settings && snapshot(draft) !== snapshot(settings));
   const hasErrors = Object.keys(errors).length > 0;
 
@@ -69,37 +169,120 @@ export default function SettingsPanel({ settings, system, workspace, dataDir, on
     );
   }
 
-  const save = async () => {
-    if (busy || hasErrors) return;
-    setBusy(true);
-    try {
-      const res = await api.updateSettings({
-        language: draft.language, theme: draft.theme, auto_approve: draft.auto_approve,
-        max_steps: Number(draft.max_steps), max_seconds: Number(draft.max_seconds),
-        max_tool_calls: Number(draft.max_tool_calls), max_tokens: Number(draft.max_tokens),
-        temperature: Number(draft.temperature), max_output_tokens: Number(draft.max_output_tokens),
-        max_context_tokens: Number(draft.max_context_tokens),
-      });
-      onSaved(res.settings);
-      setTouched(false);
-      notify(t("saved"));
-    } catch (e) { notify((e as Error).message, true); } finally { setBusy(false); }
+  const markTouched = () => {
+    setTouched(true);
+    if (saveError) setSaveError("");
+  };
+
+  const updateAppearance = (patch: Partial<AppearanceSettings>) => {
+    const current = normalizeAppearance(draft);
+    const next: Settings = { ...draft, ...current, ...patch };
+    setDraft(next);
+    markTouched();
+    applyAppearance(next);
+  };
+
+  const updateLanguage = (language: Lang) => {
+    setDraft({ ...draft, language });
+    setLang(language);
+    markTouched();
   };
 
   const toggleAuto = (level: string) => {
-    const cur = draft.auto_approve || [];
-    setTouched(true);
-    setDraft({ ...draft, auto_approve: cur.includes(level) ? cur.filter((x) => x !== level) : [...cur, level] });
+    const current = draft.auto_approve || [];
+    setDraft({
+      ...draft,
+      auto_approve: current.includes(level) ? current.filter((item) => item !== level) : [...current, level],
+    });
+    markTouched();
   };
 
-  const changeLang = (l: Lang) => { setDraft({ ...draft, language: l }); setLang(l); };
+  const revert = () => {
+    if (!settings || busy) return;
+    setDraft(settings);
+    setTouched(false);
+    setSaveError("");
+    applyAppearance(settings);
+    if (settings.language === "ar" || settings.language === "en") setLang(settings.language);
+  };
+
+  const save = async () => {
+    if (busy || hasErrors) return;
+    setBusy(true);
+    setSaveError("");
+    const previousSaved = settings;
+    const normalized = normalizeAppearance(draft);
+    try {
+      const res = await api.updateSettings({
+        language: draft.language,
+        theme: normalized.theme,
+        accent: normalized.accent,
+        font_scale: normalized.font_scale,
+        sidebar_density: normalized.sidebar_density,
+        reduce_motion: normalized.reduce_motion,
+        auto_approve: draft.auto_approve,
+        max_steps: Number(draft.max_steps),
+        max_seconds: Number(draft.max_seconds),
+        max_tool_calls: Number(draft.max_tool_calls),
+        max_tokens: Number(draft.max_tokens),
+        temperature: Number(draft.temperature),
+        max_output_tokens: Number(draft.max_output_tokens),
+        max_context_tokens: Number(draft.max_context_tokens),
+      });
+      const merged: Settings = { ...draft, ...(res?.settings || {}) };
+      const mergedAppearance = normalizeAppearance(merged);
+      merged.theme = mergedAppearance.theme;
+      merged.accent = mergedAppearance.accent;
+      merged.font_scale = mergedAppearance.font_scale;
+      merged.sidebar_density = mergedAppearance.sidebar_density;
+      merged.reduce_motion = mergedAppearance.reduce_motion;
+      if (merged.language !== "ar" && merged.language !== "en") merged.language = draft.language;
+      setDraft(merged);
+      setTouched(false);
+      onSaved(merged);
+      applyAppearance(merged);
+      setLang(merged.language);
+      notify(t("saved"));
+    } catch (error) {
+      const message = (error as Error).message || t("errorOccurred");
+      setSaveError(message);
+      if (previousSaved) {
+        setDraft(previousSaved);
+        setTouched(false);
+        applyAppearance(previousSaved);
+        if (previousSaved.language === "ar" || previousSaved.language === "en") setLang(previousSaved.language);
+      }
+      notify(message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onTabsKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const ids = visibleGroups.map((group) => group.id);
+    const index = ids.indexOf(activeGroup);
+    if (index < 0 || ids.length === 0) return;
+    event.preventDefault();
+    const rtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
+    let next = index;
+    if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = ids.length - 1;
+    else if (event.key === "ArrowDown") next = (index + 1) % ids.length;
+    else if (event.key === "ArrowUp") next = (index - 1 + ids.length) % ids.length;
+    else if (event.key === "ArrowRight") next = rtl ? (index - 1 + ids.length) % ids.length : (index + 1) % ids.length;
+    else if (event.key === "ArrowLeft") next = rtl ? (index + 1) % ids.length : (index - 1 + ids.length) % ids.length;
+    const nextId = ids[next];
+    setActiveGroup(nextId);
+    window.document.getElementById(`settings-tab-${nextId}`)?.focus();
+  };
 
   const num = (key: NumKey, labelKey: Parameters<typeof t>[0], step = 1) => {
     const rule = NUM_RULES[key];
     const invalid = Boolean(errors[key]);
     const id = `st-${key}`;
     return (
-      <div className="field">
+      <div className="field" key={key}>
         <label className="label" htmlFor={id}>{t(labelKey)}</label>
         <input
           id={id}
@@ -111,7 +294,7 @@ export default function SettingsPanel({ settings, system, workspace, dataDir, on
           value={String(draft[key] ?? "")}
           aria-invalid={invalid}
           aria-describedby={invalid ? `${id}-err` : undefined}
-          onChange={(e) => { setTouched(true); setDraft({ ...draft, [key]: Number(e.target.value) }); }}
+          onChange={(event) => { setDraft({ ...draft, [key]: Number(event.target.value) }); markTouched(); }}
         />
         {invalid && <div id={`${id}-err`} className="field-error" role="alert">{errors[key]}</div>}
       </div>
@@ -121,123 +304,472 @@ export default function SettingsPanel({ settings, system, workspace, dataDir, on
   const autoWrite = (draft.auto_approve || []).includes("write");
   const autoExecute = (draft.auto_approve || []).includes("execute");
 
+  const themeLabels: Record<string, string> = {
+    dark: t("dark"), light: t("light"), system: t("themeSystem"),
+  };
+  const themeIcons: Record<string, LucideIcon> = { dark: Moon, light: Sun, system: Monitor };
+  const accentLabels: Record<string, string> = {
+    cyan: t("accentCyan"), azure: t("accentAzure"), emerald: t("accentEmerald"), amber: t("accentAmber"),
+  };
+  const fontLabels: Record<string, string> = {
+    small: t("fontSmall"), medium: t("fontMedium"), large: t("fontLarge"),
+  };
+  const densityLabels: Record<string, string> = {
+    comfortable: t("densityComfortable"), compact: t("densityCompact"),
+  };
+  const densityIcons: Record<string, LucideIcon> = { comfortable: AlignJustify, compact: List };
+
+  const shortcuts: { id: string; icon: LucideIcon; title: string; desc: string; keys: string[] }[] = [
+    { id: "new-chat", icon: MessageSquarePlus, title: t("shortcutNewChatTitle"), desc: t("shortcutNewChatDesc"), keys: ["Ctrl/Cmd", "N"] },
+    { id: "command-palette", icon: Search, title: t("shortcutCommandPaletteTitle"), desc: t("shortcutCommandPaletteDesc"), keys: ["Ctrl/Cmd", "K"] },
+    { id: "settings", icon: SettingsIcon, title: t("shortcutSettingsTitle"), desc: t("shortcutSettingsDesc"), keys: ["Ctrl/Cmd", ","] },
+    { id: "sidebar", icon: PanelLeftClose, title: t("shortcutSidebarTitle"), desc: t("shortcutSidebarDesc"), keys: ["Ctrl/Cmd", "B"] },
+    { id: "stop-close", icon: X, title: t("shortcutStopCloseTitle"), desc: t("shortcutStopCloseDesc"), keys: ["Esc"] },
+  ];
+
+  const tabId = (id: SettingsGroup) => `settings-tab-${id}`;
+  const panelId = (id: SettingsGroup) => `settings-panel-${id}`;
+
+  const sectionHead = (icon: LucideIcon, title: string, sub: string, id?: string) => (
+    <div className="settings-section-head">
+      <IconTile icon={icon} size={18} />
+      <div className="settings-section-head-text">
+        <h2 id={id}>{title}</h2>
+        <p className="settings-section-sub">{sub}</p>
+      </div>
+    </div>
+  );
+
   return (
     <div className="panel-scroll">
       <div className="panel-inner">
-        <h1 className="panel-title">{t("settings")}</h1>
-        <p className="panel-sub">{t("settingsSub")}</p>
-
-        <section className="card" style={{ marginBottom: "1rem" }} aria-labelledby="set-health">
-          <h2 id="set-health" style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.98rem", fontWeight: 700, margin: "0 0 0.7rem" }}>
-            <Activity size={17} color="var(--accent)" aria-hidden="true" /> {t("systemHealth")}
-          </h2>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "0.6rem" }}>
-            <div className="stat-tile"><div className="label-t">{t("cpu")}</div><div className="value">{system?.cpu_count ?? "—"}</div></div>
-            <div className="stat-tile"><div className="label-t">{t("memoryUsage")}</div><div className="value">{system?.ram ? `${system.ram.percent}%` : "—"}</div></div>
-            <div className="stat-tile"><div className="label-t">{t("disk")}</div><div className="value">{system?.disk ? <span dir="ltr" style={{ display: "inline-block" }}>{system.disk.free_gb} GB</span> : "—"}</div></div>
-            <div className="stat-tile"><div className="label-t">{t("toolsRegistered")}</div><div className="value">{system?.tools ?? "—"}</div></div>
-            <div className="stat-tile"><div className="label-t">{t("skillsRegistered")}</div><div className="value">{system?.skills ?? "—"}</div></div>
-            <div className="stat-tile"><div className="label-t">{t("sessionsCount")}</div><div className="value">{system?.memory_stats?.sessions ?? "—"}</div></div>
-            <div className="stat-tile"><div className="label-t">{t("memoriesCount")}</div><div className="value">{system?.memory_stats?.memories ?? "—"}</div></div>
-            <div className="stat-tile"><div className="label-t">{t("os")}</div><div className="value" style={{ fontSize: "0.9rem" }}>{system ? `${system.os} ${system.os_release}` : "—"}</div></div>
-          </div>
-        </section>
-
-        <section className="card" style={{ marginBottom: "1rem" }} aria-labelledby="set-appearance">
-          <h2 id="set-appearance" style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.98rem", fontWeight: 700, margin: "0 0 0.7rem" }}>
-            <Palette size={17} color="var(--accent)" aria-hidden="true" /> {t("appearance")}
-          </h2>
-          <div className="field-row-2">
-            <div className="field">
-              <label className="label" htmlFor="st-lang">{t("language")}</label>
-              <select id="st-lang" className="select" value={draft.language} onChange={(e) => { setTouched(true); changeLang(e.target.value as Lang); }}>
-                <option value="ar">العربية</option>
-                <option value="en">English</option>
-              </select>
+        <div className="panel-head">
+          <div className="panel-titles">
+            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+              <IconTile icon={SettingsIcon} size={18} />
+              <h1 className="panel-title" style={{ margin: 0 }}>{t("settings")}</h1>
             </div>
-            <div className="field">
-              <label className="label" htmlFor="st-theme">{t("theme")}</label>
-              <select id="st-theme" className="select" value={draft.theme} onChange={(e) => { setTouched(true); setDraft({ ...draft, theme: e.target.value as "dark" | "light" }); }}>
-                <option value="dark">{t("dark")}</option>
-                <option value="light">{t("light")}</option>
-              </select>
+            <p className="panel-sub" style={{ marginTop: "0.35rem" }}>{t("settingsSub")}</p>
+          </div>
+        </div>
+
+        <div className="settings-layout">
+          <aside className="settings-nav">
+            <div className="settings-nav-search">
+              <Search size={16} aria-hidden="true" className="settings-search-icon" />
+              <input
+                className="input"
+                type="search"
+                value={search}
+                dir="auto"
+                autoComplete="off"
+                aria-label={t("settingsSearchPlaceholder")}
+                placeholder={t("settingsSearchPlaceholder")}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </div>
+            <div
+              className="settings-tabs"
+              role="tablist"
+              aria-label={t("settingsNavLabel")}
+              onKeyDown={onTabsKeyDown}
+            >
+              {visibleGroups.map((group) => {
+                const selected = activeGroup === group.id;
+                return (
+                  <button
+                    key={group.id}
+                    id={tabId(group.id)}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls={panelId(group.id)}
+                    tabIndex={selected ? 0 : -1}
+                    className="settings-tab"
+                    onClick={() => setActiveGroup(group.id)}
+                  >
+                    <IconTile icon={group.icon} size={16} />
+                    <span className="settings-tab-label">{group.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+
+          <div className="settings-content">
+            {search.trim() && visibleGroups.length === 0 ? (
+              <div className="card settings-card">
+                <div className="empty-state" role="status">
+                  <Search size={24} aria-hidden="true" />
+                  <strong>{t("settingsSearchEmpty")}</strong>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="settings-panel"
+                id={panelId(activeGroup)}
+                role="tabpanel"
+                aria-labelledby={tabId(activeGroup)}
+                tabIndex={-1}
+              >
+                {activeGroup === "general" && (
+                  <>
+                    <section className="card settings-card" aria-labelledby={`${uid}-language-title`}>
+                      {sectionHead(Languages, t("language"), t("settingsLanguageHint"), `${uid}-language-title`)}
+                      <div className="field" style={{ maxWidth: 320 }}>
+                        <label className="label" htmlFor="st-lang">{t("language")}</label>
+                        <select
+                          id="st-lang"
+                          className="select"
+                          value={draft.language}
+                          onChange={(event) => updateLanguage(event.target.value as Lang)}
+                        >
+                          <option value="ar">العربية (ar)</option>
+                          <option value="en">English (en)</option>
+                        </select>
+                      </div>
+                    </section>
+
+                    <section className="card settings-card" aria-labelledby="set-health">
+                      {sectionHead(Activity, t("systemHealth"), t("settingsGeneralSub"), "set-health")}
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: "0.6rem" }}>
+                        <div className="stat-tile"><div className="label-t">{t("cpu")}</div><div className="value">{system?.cpu_count ?? "—"}</div></div>
+                        <div className="stat-tile"><div className="label-t">{t("memoryUsage")}</div><div className="value">{system?.ram ? `${system.ram.percent}%` : "—"}</div></div>
+                        <div className="stat-tile"><div className="label-t">{t("disk")}</div><div className="value">{system?.disk ? <span dir="ltr" style={{ display: "inline-block" }}>{system.disk.free_gb} GB</span> : "—"}</div></div>
+                        <div className="stat-tile"><div className="label-t">{t("toolsRegistered")}</div><div className="value">{system?.tools ?? "—"}</div></div>
+                        <div className="stat-tile"><div className="label-t">{t("skillsRegistered")}</div><div className="value">{system?.skills ?? "—"}</div></div>
+                        <div className="stat-tile"><div className="label-t">{t("sessionsCount")}</div><div className="value">{system?.memory_stats?.sessions ?? "—"}</div></div>
+                        <div className="stat-tile"><div className="label-t">{t("memoriesCount")}</div><div className="value">{system?.memory_stats?.memories ?? "—"}</div></div>
+                        <div className="stat-tile"><div className="label-t">{t("os")}</div><div className="value" style={{ fontSize: "0.9rem" }}>{system ? `${system.os} ${system.os_release}` : "—"}</div></div>
+                      </div>
+                    </section>
+                  </>
+                )}
+
+                {activeGroup === "appearance" && (
+                  <section className="card settings-card" aria-labelledby={`${uid}-appearance-title`}>
+                    {sectionHead(Palette, t("settingsGroupAppearance"), t("settingsAppearanceSub"), `${uid}-appearance-title`)}
+
+                    <div className="settings-block">
+                      <p className="settings-field-label">{t("appearanceTheme")}</p>
+                      <p className="settings-field-hint">{t("appearanceThemeHint")}</p>
+                      <div className="choice-grid choice-grid-theme" role="radiogroup" aria-label={t("appearanceTheme")}>
+                        {THEME_PREFERENCES.map((value) => {
+                          const checked = appearance.theme === value;
+                          const Icon = themeIcons[value];
+                          return (
+                            <label
+                              key={value}
+                              className="choice-card theme-card"
+                              data-checked={checked ? "true" : "false"}
+                              data-theme-option={value}
+                            >
+                              <input
+                                type="radio"
+                                name="settings-theme"
+                                value={value}
+                                checked={checked}
+                                aria-label={themeLabels[value]}
+                                onChange={() => updateAppearance({ theme: value })}
+                              />
+                              <div className="theme-preview" data-preview={value} aria-hidden="true">
+                                <div className="theme-preview-bar" />
+                                <div className="theme-preview-body">
+                                  <span className="theme-preview-dot" />
+                                  <span className="theme-preview-lines">
+                                    <span className="theme-preview-line" style={{ width: "76%" }} />
+                                    <span className="theme-preview-line" style={{ width: "54%" }} />
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="choice-card-body">
+                                <div className="theme-card-head">
+                                  <span className="choice-card-title">
+                                    <Icon size={16} aria-hidden="true" /> {themeLabels[value]}
+                                  </span>
+                                  <span className="choice-check" aria-hidden="true">
+                                    {checked && <Check size={12} strokeWidth={2.6} />}
+                                  </span>
+                                </div>
+                                {value === "system" && <span className="choice-card-desc">{t("themeSystemHint")}</span>}
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="settings-block">
+                      <p className="settings-field-label" id={`${uid}-accent-label`}>{t("appearanceAccent")}</p>
+                      <p className="settings-field-hint" id={`${uid}-accent-hint`}>{t("appearanceAccentHint")}</p>
+                      <div className="choice-grid choice-grid-accent" role="radiogroup" aria-labelledby={`${uid}-accent-label`} aria-describedby={`${uid}-accent-hint`}>
+                        {ACCENT_NAMES.map((value) => {
+                          const checked = appearance.accent === value;
+                          return (
+                            <label
+                              key={value}
+                              className="choice-card accent-card"
+                              data-checked={checked ? "true" : "false"}
+                              data-accent-option={value}
+                            >
+                              <input
+                                type="radio"
+                                name="settings-accent"
+                                value={value}
+                                checked={checked}
+                                aria-label={accentLabels[value]}
+                                onChange={() => updateAppearance({ accent: value })}
+                              />
+                              <span className="accent-swatch" aria-hidden="true"><span className="accent-swatch-dot" /></span>
+                              <span className="choice-card-body">
+                                <span className="choice-card-title">{accentLabels[value]}</span>
+                              </span>
+                              <span className="choice-check" aria-hidden="true">
+                                {checked && <Check size={12} strokeWidth={2.6} />}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="settings-block">
+                      <p className="settings-field-label" id={`${uid}-font-label`}>{t("appearanceFontScale")}</p>
+                      <p className="settings-field-hint" id={`${uid}-font-hint`}>{t("appearanceFontScaleHint")}</p>
+                      <div className="choice-grid choice-grid-3" role="radiogroup" aria-labelledby={`${uid}-font-label`} aria-describedby={`${uid}-font-hint`}>
+                        {FONT_SCALES.map((value) => {
+                          const checked = appearance.font_scale === value;
+                          return (
+                            <label key={value} className="choice-card" data-checked={checked ? "true" : "false"} data-font-option={value}>
+                              <input
+                                type="radio"
+                                name="settings-font-scale"
+                                value={value}
+                                checked={checked}
+                                aria-label={fontLabels[value]}
+                                onChange={() => updateAppearance({ font_scale: value })}
+                              />
+                              <span className={`font-sample font-sample-${value}`} aria-hidden="true">Aa</span>
+                              <span className="choice-card-body">
+                                <span className="choice-card-title">{fontLabels[value]}</span>
+                              </span>
+                              <span className="choice-check" aria-hidden="true">
+                                {checked && <Check size={12} strokeWidth={2.6} />}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="settings-block">
+                      <p className="settings-field-label" id={`${uid}-density-label`}>{t("appearanceDensity")}</p>
+                      <p className="settings-field-hint" id={`${uid}-density-hint`}>{t("appearanceDensityHint")}</p>
+                      <div className="choice-grid choice-grid-2" role="radiogroup" aria-labelledby={`${uid}-density-label`} aria-describedby={`${uid}-density-hint`}>
+                        {SIDEBAR_DENSITIES.map((value) => {
+                          const checked = appearance.sidebar_density === value;
+                          const Icon = densityIcons[value];
+                          return (
+                            <label key={value} className="choice-card" data-checked={checked ? "true" : "false"} data-density-option={value}>
+                              <input
+                                type="radio"
+                                name="settings-sidebar-density"
+                                value={value}
+                                checked={checked}
+                                aria-label={densityLabels[value]}
+                                onChange={() => updateAppearance({ sidebar_density: value })}
+                              />
+                              <Icon size={16} aria-hidden="true" className="choice-card-icon" />
+                              <span className="choice-card-body">
+                                <span className="choice-card-title">{densityLabels[value]}</span>
+                              </span>
+                              <span className="choice-check" aria-hidden="true">
+                                {checked && <Check size={12} strokeWidth={2.6} />}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="settings-block">
+                      <div className="setting-toggle-row">
+                        <div className="setting-toggle-text">
+                          <div id={`${uid}-motion-label`} className="setting-toggle-label">{t("appearanceReduceMotion")}</div>
+                          <div id={`${uid}-motion-hint`} className="setting-toggle-hint">{t("appearanceReduceMotionHint")}</div>
+                        </div>
+                        <span className={`badge ${appearance.reduce_motion ? "badge-accent" : ""}`}>
+                          {appearance.reduce_motion ? t("stateOn") : t("stateOff")}
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={appearance.reduce_motion}
+                          aria-labelledby={`${uid}-motion-label`}
+                          aria-describedby={`${uid}-motion-hint`}
+                          className={`switch ${appearance.reduce_motion ? "on" : ""}`}
+                          onClick={() => updateAppearance({ reduce_motion: !appearance.reduce_motion })}
+                        />
+                      </div>
+                    </div>
+
+                    <p className="settings-field-hint" role="note" style={{ marginTop: "0.75rem", display: "flex", alignItems: "flex-start", gap: "0.4rem" }}>
+                      <Info size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                      <span>{t("appearanceInstantHint")}</span>
+                    </p>
+                  </section>
+                )}
+
+                {activeGroup === "agent" && (
+                  <section className="card settings-card" aria-labelledby={`${uid}-agent-title`}>
+                    {sectionHead(SlidersHorizontal, t("agentBehaviour"), t("settingsAgentSub"), `${uid}-agent-title`)}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: "0.8rem" }}>
+                      {num("max_steps", "maxSteps", 1)}
+                      {num("max_seconds", "maxSeconds", 5)}
+                      {num("max_tool_calls", "maxToolCalls", 1)}
+                      {num("max_tokens", "maxTokens", 1000)}
+                      {num("max_output_tokens", "maxOutputTokens", 128)}
+                      {num("max_context_tokens", "maxContextTokens", 1000)}
+                      {num("temperature", "temperature", 0.1)}
+                    </div>
+                  </section>
+                )}
+
+                {activeGroup === "security" && (
+                  <section className="card settings-card" aria-labelledby={`${uid}-security-title`}>
+                    {sectionHead(Shield, t("security"), t("settingsSecuritySub"), `${uid}-security-title`)}
+                    <div className="setting-toggle-row" style={{ marginBottom: "0.55rem" }}>
+                      <div className="setting-toggle-text">
+                        <div id="auto-write-label" className="setting-toggle-label">{t("autoApprove")}: {t("writeOps")}</div>
+                        <div className="setting-toggle-hint">{t("agentMode")}</div>
+                      </div>
+                      <span className={`badge ${autoWrite ? "badge-accent" : ""}`}>{autoWrite ? t("stateOn") : t("stateOff")}</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={autoWrite}
+                        aria-labelledby="auto-write-label"
+                        className={`switch ${autoWrite ? "on" : ""}`}
+                        onClick={() => toggleAuto("write")}
+                      />
+                    </div>
+                    <div className="setting-toggle-row">
+                      <div className="setting-toggle-text">
+                        <div id="auto-exec-label" className="setting-toggle-label">{t("autoApprove")}: {t("executeOps")}</div>
+                        <div className="setting-toggle-hint">{t("dangerousNever")}</div>
+                      </div>
+                      <span className={`badge ${autoExecute ? "badge-accent" : ""}`}>{autoExecute ? t("stateOn") : t("stateOff")}</span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={autoExecute}
+                        aria-labelledby="auto-exec-label"
+                        className={`switch ${autoExecute ? "on" : ""}`}
+                        onClick={() => toggleAuto("execute")}
+                      />
+                    </div>
+                    <p style={{ fontSize: "0.78rem", color: "var(--warn)", margin: "0.65rem 0 0", display: "flex", alignItems: "flex-start", gap: "0.35rem" }} role="note">
+                      <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+                      <span>{t("dangerousNever")}</span>
+                    </p>
+                  </section>
+                )}
+
+                {activeGroup === "data" && (
+                  <section className="card settings-card" aria-labelledby={`${uid}-data-title`}>
+                    {sectionHead(Database, t("dataLocation"), t("settingsDataSub"), `${uid}-data-title`)}
+                    <div style={{ display: "grid", gap: "0.55rem", fontSize: "0.84rem" }}>
+                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                        <HardDrive size={16} color="var(--text-muted)" aria-hidden="true" />
+                        <span style={{ color: "var(--text-muted)" }}>{t("workspace")}:</span>
+                        <span className="mono">{workspace || "—"}</span>
+                      </div>
+                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                        <Database size={16} color="var(--text-muted)" aria-hidden="true" />
+                        <span style={{ color: "var(--text-muted)" }}>{t("dataDir")}:</span>
+                        <span className="mono">{dataDir || "—"}</span>
+                      </div>
+                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                        <Cpu size={16} color="var(--text-muted)" aria-hidden="true" />
+                        <span style={{ color: "var(--text-muted)" }}>{t("python")}:</span>
+                        <span className="mono">{system?.python || "—"}</span>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {activeGroup === "shortcuts" && (
+                  <section className="card settings-card" aria-labelledby={`${uid}-shortcuts-title`}>
+                    {sectionHead(Keyboard, t("shortcutsTitle"), t("shortcutsHint"), `${uid}-shortcuts-title`)}
+                    <ul className="shortcut-list">
+                      {shortcuts.map((shortcut) => {
+                        const Icon = shortcut.icon;
+                        return (
+                          <li key={shortcut.id} className="shortcut-row">
+                            <IconTile icon={Icon} size={16} tone="neutral" />
+                            <div className="shortcut-row-text">
+                              <span className="shortcut-title">{shortcut.title}</span>
+                              <span className="shortcut-desc">{shortcut.desc}</span>
+                            </div>
+                            <span className="shortcut-keys" dir="ltr" aria-label={shortcut.keys.join("+")}>
+                              {shortcut.keys.map((key, index) => (
+                                <span key={key} style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                                  {index > 0 && <span className="shortcut-plus" aria-hidden="true">+</span>}
+                                  <kbd className="kbd-key">{key}</kbd>
+                                </span>
+                              ))}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                )}
+
+                {activeGroup === "about" && (
+                  <section className="card settings-card about-card" aria-labelledby={`${uid}-about-title`}>
+                    {sectionHead(Info, t("about"), t("settingsAboutSub"), `${uid}-about-title`)}
+                    <div className="about-brand">
+                      <KaiMark size={46} />
+                      <div style={{ minWidth: 0 }}>
+                        <p className="about-name">KAI · {t("appName")}</p>
+                        <p className="about-desc">{t("tagline")}</p>
+                        <div className="about-meta">
+                          <span className="badge mono">v{system?.kai_version || "0.1.0"}</span>
+                          <span className="badge">Apache-2.0</span>
+                          <span className="badge badge-accent">{t("brandTag")}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+
+            {saveError && (
+              <div className="inline-alert error settings-inline-error" role="alert" style={{ alignItems: "flex-start" }}>
+                <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                <div className="grow">
+                  <strong>{t("settingsSaveFailedTitle")}</strong>
+                  <span dir="auto" style={{ overflowWrap: "anywhere" }}>{saveError}</span>
+                </div>
+              </div>
+            )}
+
+            <div className="settings-actions">
+              <button type="button" className="btn btn-primary" disabled={busy || hasErrors} onClick={() => { void save(); }}>
+                {busy ? <Spinner /> : <Save size={16} aria-hidden="true" />} {busy ? t("saving") : t("save")}
+              </button>
+              <button type="button" className="btn" disabled={busy || !dirty} onClick={revert}>
+                <RotateCcw size={16} aria-hidden="true" /> {t("revertChanges")}
+              </button>
+              {dirty && !hasErrors && <span className="badge badge-warn" role="status">{t("unsavedChanges")}</span>}
+              {touched && hasErrors && <span className="field-error" role="alert">{t("invalidNumber")}</span>}
+              <span className="settings-actions-meta">
+                <Info size={16} aria-hidden="true" /> KAI {t("versionLabel")} {system?.kai_version || "0.1.0"} — Apache-2.0
+              </span>
             </div>
           </div>
-        </section>
-
-        <section className="card" style={{ marginBottom: "1rem" }} aria-labelledby="set-security">
-          <h2 id="set-security" style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.98rem", fontWeight: 700, margin: "0 0 0.4rem" }}>
-            <Shield size={17} color="var(--accent)" aria-hidden="true" /> {t("security")}
-          </h2>
-          <div className="toggle-row">
-            <div>
-              <div id="auto-write-label" style={{ fontWeight: 600 }}>{t("autoApprove")}: {t("writeOps")}</div>
-              <div className="desc">{t("agentMode")}</div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoWrite}
-              aria-labelledby="auto-write-label"
-              className={`switch ${autoWrite ? "on" : ""}`}
-              onClick={() => toggleAuto("write")}
-            />
-          </div>
-          <div className="toggle-row">
-            <div>
-              <div id="auto-exec-label" style={{ fontWeight: 600 }}>{t("autoApprove")}: {t("executeOps")}</div>
-              <div className="desc">{t("dangerousNever")}</div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={autoExecute}
-              aria-labelledby="auto-exec-label"
-              className={`switch ${autoExecute ? "on" : ""}`}
-              onClick={() => toggleAuto("execute")}
-            />
-          </div>
-          <p style={{ fontSize: "0.78rem", color: "var(--warn)", margin: "0.3rem 0 0" }} role="note">{t("dangerousNever")}</p>
-          {(autoWrite || autoExecute) && (
-            <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", margin: "0.3rem 0 0" }}>{t("save")} → {t("security")}</p>
-          )}
-        </section>
-
-        <section className="card" style={{ marginBottom: "1rem" }} aria-labelledby="set-behaviour">
-          <h2 id="set-behaviour" style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.98rem", fontWeight: 700, margin: "0 0 0.7rem" }}>
-            <SlidersHorizontal size={17} color="var(--accent)" aria-hidden="true" /> {t("agentBehaviour")}
-          </h2>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: "0.8rem" }}>
-            {num("max_steps", "maxSteps", 1)}
-            {num("max_seconds", "maxSeconds", 5)}
-            {num("max_tool_calls", "maxToolCalls", 1)}
-            {num("max_tokens", "maxTokens", 1000)}
-            {num("max_output_tokens", "maxOutputTokens", 128)}
-            {num("max_context_tokens", "maxContextTokens", 1000)}
-            {num("temperature", "temperature", 0.1)}
-          </div>
-        </section>
-
-        <section className="card" style={{ marginBottom: "1rem" }} aria-labelledby="set-data">
-          <h2 id="set-data" style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontSize: "0.98rem", fontWeight: 700, margin: "0 0 0.7rem" }}>
-            <Database size={17} color="var(--accent)" aria-hidden="true" /> {t("dataLocation")}
-          </h2>
-          <div style={{ display: "grid", gap: "0.45rem", fontSize: "0.84rem" }}>
-            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}><HardDrive size={14} color="var(--text-muted)" aria-hidden="true" /><span style={{ color: "var(--text-muted)" }}>{t("workspace")}:</span><span className="mono">{workspace || "—"}</span></div>
-            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}><Database size={14} color="var(--text-muted)" aria-hidden="true" /><span style={{ color: "var(--text-muted)" }}>{t("dataDir")}:</span><span className="mono">{dataDir || "—"}</span></div>
-            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}><Cpu size={14} color="var(--text-muted)" aria-hidden="true" /><span style={{ color: "var(--text-muted)" }}>{t("python")}:</span><span className="mono">{system?.python || "—"}</span></div>
-          </div>
-        </section>
-
-        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
-          <button type="button" className="btn btn-primary" disabled={busy || hasErrors} onClick={save}>
-            {busy ? <Spinner /> : <Save size={15} aria-hidden="true" />} {busy ? t("saving") : t("save")}
-          </button>
-          {dirty && !hasErrors && <span className="badge badge-warn" role="status">{t("unsavedChanges")}</span>}
-          {touched && hasErrors && <span className="field-error" role="alert">{t("invalidNumber")}</span>}
-          <span style={{ fontSize: "0.78rem", color: "var(--text-faint)", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-            <Info size={13} aria-hidden="true" /> KAI {t("versionLabel")} {system?.kai_version || "0.1.0"} — Apache-2.0
-          </span>
         </div>
       </div>
     </div>

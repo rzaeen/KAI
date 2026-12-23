@@ -2,8 +2,9 @@
 
 Privacy: screenshots never use the user's real KAI data directory. The script
 starts ``kai serve`` with a temporary ``KAI_DATA_DIR`` and replaces the live
-Telegram connection payload with clearly fake demo values through Playwright
-route interception. No real bot token or user ID is ever rendered.
+Telegram connection payload and bot list with clearly fake demo values through
+Playwright route interception only. No real bot token, bot identity, bot
+profile or user ID is ever rendered.
 
 Usage::
 
@@ -45,6 +46,76 @@ DEMO_TELEGRAM = {
 }
 
 
+def demo_bots(language: str) -> list[dict]:
+    """Clearly fake bot profiles rendered on the Bots panel screenshot."""
+    updated = 1766500000
+    if language == "ar":
+        return [
+            {
+                "id": "default", "slug": "default", "name": "كاي",
+                "title": "المساعد الافتراضي",
+                "description": "البوت الافتراضي المتوافق مع محادثات KAI الحالية.",
+                "avatar": "ك", "persona": "", "provider": None, "model": None,
+                "skill_names": [], "disabled_skills": [], "allowed_tools": None,
+                "workspace_subdir": None, "language": "ar",
+                "approval_policy": "inherit", "channels": [], "is_default": True,
+                "created_at": updated, "updated_at": updated,
+            },
+            {
+                "id": "bot-demo-mail", "slug": "mail-assistant", "name": "مساعد البريد",
+                "title": "فرز الرسائل وصياغة المسودات",
+                "description": "يرتّب الرسائل الواردة ويجهّز مسودات ردود للمراجعة دون إرسال أي شيء تلقائياً.",
+                "avatar": "ب", "persona": "أنت مساعد بريد منظّم ودقيق (بيانات عرض تجريبية).",
+                "provider": None, "model": None, "skill_names": ["mail-sorter"],
+                "disabled_skills": [], "allowed_tools": None, "workspace_subdir": None,
+                "language": "ar", "approval_policy": "inherit", "channels": [],
+                "is_default": False, "created_at": updated - 3600, "updated_at": updated - 1200,
+            },
+            {
+                "id": "bot-demo-review", "slug": "code-reviewer", "name": "مراجع الكود",
+                "title": "مراجعة دقيقة بأدلة من الملفات",
+                "description": "يراجع الملفات والتغييرات بحثاً عن الأخطاء والمخاطر أولاً دون تعديل تلقائي.",
+                "avatar": "م", "persona": "أنت مراجع كود هادئ ومنهجي (بيانات عرض تجريبية).",
+                "provider": "ollama", "model": "qwen2.5:7b", "skill_names": ["code-review"],
+                "disabled_skills": [], "allowed_tools": None, "workspace_subdir": None,
+                "language": "ar", "approval_policy": "always_ask", "channels": [],
+                "is_default": False, "created_at": updated - 7200, "updated_at": updated - 2400,
+            },
+        ]
+    return [
+        {
+            "id": "default", "slug": "default", "name": "KAI",
+            "title": "Default assistant",
+            "description": "The default bot that stays compatible with existing KAI chats.",
+            "avatar": "K", "persona": "", "provider": None, "model": None,
+            "skill_names": [], "disabled_skills": [], "allowed_tools": None,
+            "workspace_subdir": None, "language": "en",
+            "approval_policy": "inherit", "channels": [], "is_default": True,
+            "created_at": updated, "updated_at": updated,
+        },
+        {
+            "id": "bot-demo-mail", "slug": "mail-assistant", "name": "Mail assistant",
+            "title": "Sort inbox and draft replies",
+            "description": "Sorts incoming mail and prepares reply drafts for review without sending anything.",
+            "avatar": "M", "persona": "You are an organised mail assistant (demo display data).",
+            "provider": None, "model": None, "skill_names": ["mail-sorter"],
+            "disabled_skills": [], "allowed_tools": None, "workspace_subdir": None,
+            "language": "en", "approval_policy": "inherit", "channels": [],
+            "is_default": False, "created_at": updated - 3600, "updated_at": updated - 1200,
+        },
+        {
+            "id": "bot-demo-review", "slug": "code-reviewer", "name": "Code reviewer",
+            "title": "Evidence-based careful review",
+            "description": "Reviews files and changes for bugs and risks first, without editing automatically.",
+            "avatar": "C", "persona": "You are a calm, methodical code reviewer (demo display data).",
+            "provider": "ollama", "model": "qwen2.5:7b", "skill_names": ["code-review"],
+            "disabled_skills": [], "allowed_tools": None, "workspace_subdir": None,
+            "language": "en", "approval_policy": "always_ask", "channels": [],
+            "is_default": False, "created_at": updated - 7200, "updated_at": updated - 2400,
+        },
+    ]
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -84,8 +155,56 @@ def install_routes(page, language: str) -> None:
         data.setdefault("settings", {})["language"] = language
         route.fulfill(status=response.status, content_type="application/json", body=json.dumps(data))
 
+    def handle_bots(route):
+        if route.request.method != "GET":
+            route.continue_()
+            return
+        response = route.fetch()
+        data = response.json()
+        data["bots"] = demo_bots(language)
+        data["default_bot_id"] = "default"
+        route.fulfill(status=response.status, content_type="application/json", body=json.dumps(data))
+
+    def handle_models(route):
+        if route.request.method != "GET":
+            route.continue_()
+            return
+        demo = {
+            "models": [{
+                "provider": "demo", "id": "kai-demo-7b", "label": "KAI Demo",
+                "size": "demo", "family": "demo", "local": True, "key": "demo:kai-demo-7b",
+            }],
+            "errors": [],
+            "active": {"provider": "demo", "model": "kai-demo-7b"},
+            "providers": [{
+                "id": "demo", "kind": "ollama", "label": "Demo provider",
+                "base_url": "http://127.0.0.1:11434", "has_key": False, "key_hint": "",
+                "models": ["kai-demo-7b"], "enabled": True, "requires_key": False,
+            }],
+        }
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(demo))
+
+    def handle_system(route):
+        if route.request.method != "GET":
+            route.continue_()
+            return
+        demo = {
+            "os": "Demo OS", "os_release": "1.0", "platform": "demo", "machine": "demo",
+            "python": "3.x", "cpu_count": 8, "workspace": "C:/demo/workspace",
+            "disk": {"total_gb": 256, "free_gb": 120},
+            "ram": {"total_gb": 16, "available_gb": 9, "percent": 43},
+            "kai_version": "0.1.0", "data_dir": "C:/demo/data",
+            "active_provider": "demo", "active_model": "kai-demo-7b",
+            "memory_stats": {"sessions": 0, "messages": 0, "memories": 0, "summaries": 0},
+            "tools": 11, "skills": 23, "scheduler_running": False,
+        }
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(demo))
+
     page.route("**/api/connections", handle_connections)
     page.route("**/api/settings", handle_settings)
+    page.route("**/api/bots", handle_bots)
+    page.route("**/api/models", handle_models)
+    page.route("**/api/system", handle_system)
     page.add_init_script(f"localStorage.setItem('kai_lang', {json.dumps(language)});")
 
 
@@ -100,7 +219,29 @@ def capture(base: str, out: Path) -> None:
             page.goto(base, wait_until="networkidle", timeout=45000)
             nav_connections = "الربط" if lang == "ar" else "Connections"
             nav_skills = "المهارات" if lang == "ar" else "Skills"
-            tab_catalog = "الكتالوج" if lang == "ar" else "Catalog"
+            nav_settings = "الإعدادات" if lang == "ar" else "Settings"
+            nav_bots = "البوتات" if lang == "ar" else "Bots"
+            new_chat = "محادثة جديدة" if lang == "ar" else "New Chat"
+
+            page.get_by_role("button", name=nav_settings, exact=True).first.click()
+            page.wait_for_selector("#settings-tab-appearance", timeout=15000)
+            page.locator("#settings-tab-appearance").click()
+            page.wait_for_timeout(900)
+            page.screenshot(path=str(out / f"09-settings-{lang}.png"))
+
+            page.get_by_role("button", name=new_chat, exact=True).first.click()
+            page.wait_for_timeout(500)
+            page.keyboard.press("Control+k")
+            page.wait_for_selector("[role='dialog']", timeout=10000)
+            page.wait_for_timeout(600)
+            page.screenshot(path=str(out / f"10-command-palette-{lang}.png"))
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
+
+            page.get_by_role("button", name=nav_bots, exact=True).first.click()
+            page.wait_for_selector(".bots-grid", timeout=15000)
+            page.wait_for_timeout(900)
+            page.screenshot(path=str(out / f"11-bots-{lang}.png"))
 
             page.get_by_role("button", name=nav_connections, exact=True).first.click()
             page.wait_for_timeout(1200)
@@ -147,7 +288,16 @@ def main() -> int:
                     proc.kill()
                     proc.wait(timeout=5)
                 time.sleep(0.5)
-        if not any((Path(args.out) / f).exists() for f in ("08-connections-ar.png",)):
+        expected = (
+            "04-skills-ar.png", "04-skills-en.png",
+            "08-connections-ar.png", "08-connections-en.png",
+            "09-settings-ar.png", "09-settings-en.png",
+            "10-command-palette-ar.png", "10-command-palette-en.png",
+            "11-bots-ar.png", "11-bots-en.png",
+        )
+        missing = [name for name in expected if not (Path(args.out) / name).is_file()]
+        if missing:
+            print("missing screenshots:", ", ".join(missing))
             print(log_path.read_text(encoding="utf-8", errors="replace")[-2000:])
             return 1
     print("screenshots written to", args.out)

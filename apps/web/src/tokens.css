@@ -110,6 +110,7 @@
   --kai-tracking-tight: -0.01em; /* للاتينية فقط، ممنوع على العربية */
   --kai-tracking-none: 0;
 
+  --kai-font-scale: 1;
   --kai-font-size-ui: var(--kai-text-md);
   --kai-font-size-chat: 15px;
 
@@ -152,6 +153,11 @@
   /* أبعاد التخطيط */
   --kai-sidebar-width: 264px;
   --kai-sidebar-width-collapsed: 64px;
+  --kai-sidebar-item-height: 38px;
+  --kai-sidebar-item-padding-block: 0.5rem;
+  --kai-sidebar-session-height: 32px;
+  --kai-sidebar-session-padding-block: 0.38rem;
+  --kai-sidebar-list-max-height: 210px;
   --kai-topbar-height: 56px;
   --kai-chat-max-width: 820px;
   --kai-chat-wide-max-width: 960px;
@@ -185,8 +191,8 @@
 
   /* مكونات مركبة */
   --kai-button-radius: var(--kai-radius-md);
-  --kai-button-primary-bg: linear-gradient(135deg, var(--kai-color-accent-solid-start), var(--kai-blue-500));
-  --kai-button-primary-bg-hover: linear-gradient(135deg, var(--kai-color-accent-hover), var(--kai-blue-400));
+  --kai-button-primary-bg: linear-gradient(135deg, var(--kai-color-accent-solid-start), var(--kai-color-accent-solid-end));
+  --kai-button-primary-bg-hover: linear-gradient(135deg, var(--kai-color-accent-hover), var(--kai-color-accent-solid-end));
   --kai-button-primary-fg: var(--kai-color-text-on-accent);
   --kai-focus-outline-width: 2px;
   --kai-focus-outline-offset: 2px;
@@ -228,7 +234,7 @@
   --kai-color-text-secondary: #3D4B5E;
   --kai-color-text-muted: #5B6B80;
   --kai-color-text-disabled: #94A3B8;
-  --kai-color-text-on-accent: #041016;
+  --kai-color-text-on-accent: #ffffff;
 
   --kai-color-accent: #0E7490;
   --kai-color-accent-hover: #0C6A86;
@@ -280,6 +286,161 @@
   --kai-button-primary-bg-hover: linear-gradient(135deg, #0C6A86, #0A5A73);
 }
 
+
+/* ==========================================================================
+   التخصيص الحيوي — data-accent / data-font-scale / data-sidebar-density /
+   data-reduce-motion (تُضبط من lib/appearance.ts حسب إعدادات المستخدم)
+   ========================================================================== */
+
+/* أحجام الخط: تستخدم --kai-font-scale على مستوى الجذر و--kai-font-size-chat للمحادثة */
+[data-font-scale="small"] {
+  --kai-font-scale: 0.92;
+  --kai-font-size-ui: 13px;
+  --kai-font-size-chat: 14px;
+}
+[data-font-scale="medium"] {
+  --kai-font-scale: 1;
+  --kai-font-size-ui: 14px;
+  --kai-font-size-chat: 15px;
+}
+[data-font-scale="large"] {
+  --kai-font-scale: 1.08;
+  --kai-font-size-ui: 15px;
+  --kai-font-size-chat: 17px;
+}
+
+/* كثافة الشريط الجانبي */
+[data-sidebar-density="comfortable"] {
+  --kai-sidebar-item-height: 38px;
+  --kai-sidebar-item-padding-block: 0.5rem;
+  --kai-sidebar-session-height: 32px;
+  --kai-sidebar-session-padding-block: 0.38rem;
+  --kai-sidebar-list-max-height: 210px;
+}
+[data-sidebar-density="compact"] {
+  --kai-sidebar-item-height: 32px;
+  --kai-sidebar-item-padding-block: 0.3rem;
+  --kai-sidebar-session-height: 27px;
+  --kai-sidebar-session-padding-block: 0.22rem;
+  --kai-sidebar-list-max-height: 270px;
+}
+
+/* مجموعة الألوان: azure */
+[data-accent="azure"] {
+  --kai-color-accent: #60A5FA;
+  --kai-color-accent-hover: #93C5FD;
+  --kai-color-accent-pressed: #3B82F6;
+  --kai-color-accent-soft: rgba(96, 165, 250, 0.13);
+  --kai-color-accent-soft-hover: rgba(96, 165, 250, 0.21);
+  --kai-color-accent-ring: rgba(96, 165, 250, 0.40);
+  --kai-color-accent-solid-start: #60A5FA;
+  --kai-color-accent-solid-end: #3B82F6;
+  --kai-color-accent-text: #60A5FA;
+  --kai-color-text-on-accent: #041016;
+  --kai-color-border-accent: rgba(96, 165, 250, 0.45);
+  --kai-color-border-focus: #60A5FA;
+  --kai-shadow-accent: 0 0 0 1px rgba(96, 165, 250, 0.35), 0 8px 32px rgba(96, 165, 250, 0.16);
+  --kai-gradient-glow: radial-gradient(600px 320px at 50% 0%, rgba(96, 165, 250, 0.11), transparent 70%);
+  --kai-selection-bg: rgba(96, 165, 250, 0.28);
+}
+
+/* مجموعة الألوان: emerald */
+[data-accent="emerald"] {
+  --kai-color-accent: #34D399;
+  --kai-color-accent-hover: #6EE7B7;
+  --kai-color-accent-pressed: #10B981;
+  --kai-color-accent-soft: rgba(52, 211, 153, 0.12);
+  --kai-color-accent-soft-hover: rgba(52, 211, 153, 0.20);
+  --kai-color-accent-ring: rgba(52, 211, 153, 0.40);
+  --kai-color-accent-solid-start: #34D399;
+  --kai-color-accent-solid-end: #10B981;
+  --kai-color-accent-text: #34D399;
+  --kai-color-text-on-accent: #041016;
+  --kai-color-border-accent: rgba(52, 211, 153, 0.45);
+  --kai-color-border-focus: #34D399;
+  --kai-shadow-accent: 0 0 0 1px rgba(52, 211, 153, 0.35), 0 8px 32px rgba(52, 211, 153, 0.15);
+  --kai-gradient-glow: radial-gradient(600px 320px at 50% 0%, rgba(52, 211, 153, 0.10), transparent 70%);
+  --kai-selection-bg: rgba(52, 211, 153, 0.28);
+}
+
+/* مجموعة الألوان: amber */
+[data-accent="amber"] {
+  --kai-color-accent: #FBBF24;
+  --kai-color-accent-hover: #FCD34D;
+  --kai-color-accent-pressed: #F59E0B;
+  --kai-color-accent-soft: rgba(251, 191, 36, 0.12);
+  --kai-color-accent-soft-hover: rgba(251, 191, 36, 0.20);
+  --kai-color-accent-ring: rgba(251, 191, 36, 0.40);
+  --kai-color-accent-solid-start: #FBBF24;
+  --kai-color-accent-solid-end: #F59E0B;
+  --kai-color-accent-text: #FBBF24;
+  --kai-color-text-on-accent: #1F1300;
+  --kai-color-border-accent: rgba(251, 191, 36, 0.45);
+  --kai-color-border-focus: #FBBF24;
+  --kai-shadow-accent: 0 0 0 1px rgba(251, 191, 36, 0.35), 0 8px 32px rgba(251, 191, 36, 0.14);
+  --kai-gradient-glow: radial-gradient(600px 320px at 50% 0%, rgba(251, 191, 36, 0.10), transparent 70%);
+  --kai-selection-bg: rgba(251, 191, 36, 0.28);
+}
+
+/* القيم الفاتحة لكل مجموعة ألوان (تباين AA على الخلفية الفاتحة) */
+[data-theme="light"][data-accent="azure"] {
+  --kai-color-accent: #1D4ED8;
+  --kai-color-accent-hover: #1E40AF;
+  --kai-color-accent-pressed: #2563EB;
+  --kai-color-accent-soft: rgba(29, 78, 216, 0.10);
+  --kai-color-accent-soft-hover: rgba(29, 78, 216, 0.16);
+  --kai-color-accent-ring: rgba(29, 78, 216, 0.35);
+  --kai-color-accent-solid-start: #1D4ED8;
+  --kai-color-accent-solid-end: #1E3A8A;
+  --kai-color-accent-text: #1D4ED8;
+  --kai-color-text-on-accent: #ffffff;
+  --kai-color-border-accent: rgba(29, 78, 216, 0.45);
+  --kai-color-border-focus: #1D4ED8;
+  --kai-shadow-accent: 0 0 0 1px rgba(29, 78, 216, 0.25), 0 8px 32px rgba(29, 78, 216, 0.12);
+  --kai-gradient-glow: radial-gradient(600px 320px at 50% 0%, rgba(29, 78, 216, 0.08), transparent 70%);
+  --kai-selection-bg: rgba(29, 78, 216, 0.20);
+  --kai-button-primary-bg: linear-gradient(135deg, #1D4ED8, #1E40AF);
+  --kai-button-primary-bg-hover: linear-gradient(135deg, #1E40AF, #1E3A8A);
+}
+[data-theme="light"][data-accent="emerald"] {
+  --kai-color-accent: #047857;
+  --kai-color-accent-hover: #065F46;
+  --kai-color-accent-pressed: #059669;
+  --kai-color-accent-soft: rgba(4, 120, 87, 0.10);
+  --kai-color-accent-soft-hover: rgba(4, 120, 87, 0.16);
+  --kai-color-accent-ring: rgba(4, 120, 87, 0.35);
+  --kai-color-accent-solid-start: #047857;
+  --kai-color-accent-solid-end: #065F46;
+  --kai-color-accent-text: #047857;
+  --kai-color-text-on-accent: #ffffff;
+  --kai-color-border-accent: rgba(4, 120, 87, 0.45);
+  --kai-color-border-focus: #047857;
+  --kai-shadow-accent: 0 0 0 1px rgba(4, 120, 87, 0.25), 0 8px 32px rgba(4, 120, 87, 0.12);
+  --kai-gradient-glow: radial-gradient(600px 320px at 50% 0%, rgba(4, 120, 87, 0.08), transparent 70%);
+  --kai-selection-bg: rgba(4, 120, 87, 0.20);
+  --kai-button-primary-bg: linear-gradient(135deg, #047857, #065F46);
+  --kai-button-primary-bg-hover: linear-gradient(135deg, #065F46, #064E3B);
+}
+[data-theme="light"][data-accent="amber"] {
+  --kai-color-accent: #92400E;
+  --kai-color-accent-hover: #78350F;
+  --kai-color-accent-pressed: #B45309;
+  --kai-color-accent-soft: rgba(146, 64, 14, 0.10);
+  --kai-color-accent-soft-hover: rgba(146, 64, 14, 0.16);
+  --kai-color-accent-ring: rgba(146, 64, 14, 0.35);
+  --kai-color-accent-solid-start: #92400E;
+  --kai-color-accent-solid-end: #78350F;
+  --kai-color-accent-text: #92400E;
+  --kai-color-text-on-accent: #ffffff;
+  --kai-color-border-accent: rgba(146, 64, 14, 0.45);
+  --kai-color-border-focus: #92400E;
+  --kai-shadow-accent: 0 0 0 1px rgba(146, 64, 14, 0.25), 0 8px 32px rgba(146, 64, 14, 0.12);
+  --kai-gradient-glow: radial-gradient(600px 320px at 50% 0%, rgba(146, 64, 14, 0.08), transparent 70%);
+  --kai-selection-bg: rgba(146, 64, 14, 0.20);
+  --kai-button-primary-bg: linear-gradient(135deg, #92400E, #78350F);
+  --kai-button-primary-bg-hover: linear-gradient(135deg, #78350F, #5C2A0A);
+}
+
 /* ==========================================================================
    الأساسيات المشتركة — لا تعيد ضبط المكتبة، فقط ما يلزم الهوية
    ========================================================================== */
@@ -287,6 +448,10 @@ html,
 body,
 #root {
   min-height: 100%;
+}
+
+html {
+  font-size: calc(16px * var(--kai-font-scale));
 }
 
 body {

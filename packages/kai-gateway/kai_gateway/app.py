@@ -26,6 +26,7 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 class NewSessionBody(BaseModel):
     title: str | None = None
+    bot_id: str | None = None
 
 
 class RenameBody(BaseModel):
@@ -38,6 +39,49 @@ class ChatBody(BaseModel):
     agent_mode: bool = True
     model: str | None = None
     skill_names: list[str] | None = None
+    bot_id: str | None = None
+
+
+class BotCreateBody(BaseModel):
+    template_id: str | None = None
+    id: str | None = None
+    slug: str | None = None
+    name: str | None = None
+    title: str | None = None
+    description: str | None = None
+    avatar: str | None = None
+    persona: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    skill_names: list[str] | None = None
+    disabled_skills: list[str] | None = None
+    allowed_tools: list[str] | None = None
+    workspace_subdir: str | None = None
+    language: str | None = None
+    approval_policy: str | None = None
+    channels: list[str] | None = None
+
+
+class BotPatchBody(BaseModel):
+    slug: str | None = None
+    name: str | None = None
+    title: str | None = None
+    description: str | None = None
+    avatar: str | None = None
+    persona: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    skill_names: list[str] | None = None
+    disabled_skills: list[str] | None = None
+    allowed_tools: list[str] | None = None
+    workspace_subdir: str | None = None
+    language: str | None = None
+    approval_policy: str | None = None
+    channels: list[str] | None = None
+
+
+class BotTemplateApplyBody(BaseModel):
+    template_id: str = Field(min_length=1)
 
 
 class ActiveModelBody(BaseModel):
@@ -121,6 +165,10 @@ class TaskBody(BaseModel):
 class SettingsBody(BaseModel):
     language: str | None = None
     theme: str | None = None
+    accent: str | None = None
+    font_scale: str | None = None
+    sidebar_density: str | None = None
+    reduce_motion: bool | None = None
     auto_approve: list[str] | None = None
     allowed_roots: list[str] | None = None
     max_steps: int | None = None
@@ -209,19 +257,48 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         return container.system_info()
 
     # ---------------- sessions ----------------
+    def _bot_error(exc: Exception) -> HTTPException:
+        status = 400
+        message = "invalid bot operation"
+        try:
+            from kai_bots import (
+                BotAccessDenied, BotConflictError, BotError, BotNotFoundError,
+                BotValidationError, BotWorkspaceError,
+            )
+            if isinstance(exc, BotError):
+                message = getattr(exc, "message", None) or str(exc) or "invalid bot operation"
+                if isinstance(exc, BotNotFoundError):
+                    status = 404
+                elif isinstance(exc, BotAccessDenied):
+                    status = 403
+                elif isinstance(exc, BotConflictError):
+                    status = 409
+                elif isinstance(exc, (BotValidationError, BotWorkspaceError)):
+                    status = 400
+                else:
+                    status = 400
+        except Exception:
+            message = "invalid bot operation"
+        return HTTPException(status_code=status, detail=message)
+
     @app.get("/api/sessions", dependencies=auth)
-    def list_sessions() -> dict[str, Any]:
-        return {"sessions": container.memory.list_sessions()}
+    def list_sessions(bot_id: str | None = None) -> dict[str, Any]:
+        try:
+            return {"sessions": container.bots.list_sessions(bot_id=bot_id)}
+        except Exception as exc:
+            raise _bot_error(exc)
 
     @app.post("/api/sessions", dependencies=auth)
     def create_session(body: NewSessionBody) -> dict[str, Any]:
-        sid = uuid.uuid4().hex[:16]
-        container.memory.ensure_session(sid, body.title or "New chat")
-        return {"session": container.memory.get_session(sid)}
+        try:
+            session = container.bots.create_session(body.title, bot_id=body.bot_id)
+        except Exception as exc:
+            raise _bot_error(exc)
+        return {"session": session}
 
     @app.get("/api/sessions/{session_id}", dependencies=auth)
     def get_session(session_id: str) -> dict[str, Any]:
-        session = container.memory.get_session(session_id)
+        session = container.bots.get_session(session_id)
         if not session:
             raise HTTPException(status_code=404, detail="session not found")
         msgs = container.memory.get_messages(session_id)
@@ -232,11 +309,11 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         if not container.memory.get_session(session_id):
             raise HTTPException(status_code=404, detail="session not found")
         container.memory.rename_session(session_id, body.title)
-        return {"session": container.memory.get_session(session_id)}
+        return {"session": container.bots.get_session(session_id)}
 
     @app.delete("/api/sessions/{session_id}", dependencies=auth)
     def delete_session(session_id: str) -> dict[str, Any]:
-        return {"deleted": container.memory.delete_session(session_id)}
+        return {"deleted": container.bots.delete_session(session_id)}
 
     @app.get("/api/search", dependencies=auth)
     def search(q: str = Query(min_length=1), session_id: str | None = None, limit: int = 20) -> dict[str, Any]:
@@ -246,8 +323,83 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     @app.post("/api/chat", dependencies=auth)
     async def chat(body: ChatBody) -> dict[str, Any]:
         sid = body.session_id or uuid.uuid4().hex[:16]
-        result = await container.chat_once(sid, body.text, model=body.model, agent_mode=body.agent_mode, skill_names=body.skill_names)
+        try:
+            result = await container.chat_once(
+                sid, body.text, model=body.model, agent_mode=body.agent_mode,
+                skill_names=body.skill_names, bot_id=body.bot_id,
+            )
+        except Exception as exc:
+            raise _bot_error(exc)
         return result
+
+    # ---------------- bots ----------------
+    @app.get("/api/bots", dependencies=auth)
+    def list_bots() -> dict[str, Any]:
+        try:
+            default_bot = container.bots.resolve_bot(None)
+            return {
+                "bots": [b.to_dict() for b in container.bots.list_bots()],
+                "templates": container.bots.templates(),
+                "default_bot_id": default_bot.id,
+            }
+        except Exception as exc:
+            raise _bot_error(exc)
+
+    @app.get("/api/bots/templates", dependencies=auth)
+    def bot_templates() -> dict[str, Any]:
+        try:
+            return {"templates": container.bots.templates()}
+        except Exception as exc:
+            raise _bot_error(exc)
+
+    @app.post("/api/bots", dependencies=auth)
+    def create_bot(body: BotCreateBody) -> dict[str, Any]:
+        try:
+            data = body.model_dump(exclude_unset=True)
+            bot = container.bots.create_bot(data)
+        except Exception as exc:
+            raise _bot_error(exc)
+        return {"bot": bot.to_dict()}
+
+    @app.get("/api/bots/{bot_id}", dependencies=auth)
+    def get_bot(bot_id: str) -> dict[str, Any]:
+        try:
+            return {"bot": container.bots.get_bot(bot_id).to_dict()}
+        except Exception as exc:
+            raise _bot_error(exc)
+
+    @app.patch("/api/bots/{bot_id}", dependencies=auth)
+    def patch_bot(bot_id: str, body: BotPatchBody) -> dict[str, Any]:
+        try:
+            patch = body.model_dump(exclude_unset=True)
+            return {"bot": container.bots.update_bot(bot_id, patch).to_dict()}
+        except Exception as exc:
+            raise _bot_error(exc)
+
+    @app.delete("/api/bots/{bot_id}", dependencies=auth)
+    def delete_bot(bot_id: str) -> dict[str, Any]:
+        try:
+            profile = container.bots.get_bot(bot_id)
+            deleted = container.bots.delete_bot(profile.id)
+        except Exception as exc:
+            raise _bot_error(exc)
+        return {"deleted": bool(deleted), "id": profile.id}
+
+    @app.post("/api/bots/{bot_id}/templates/apply", dependencies=auth)
+    def apply_bot_template(bot_id: str, body: BotTemplateApplyBody) -> dict[str, Any]:
+        try:
+            bot = container.bots.apply_template(bot_id, body.template_id)
+        except Exception as exc:
+            raise _bot_error(exc)
+        return {"bot": bot.to_dict()}
+
+    @app.get("/api/bots/{bot_id}/conversations", dependencies=auth)
+    def bot_conversations(bot_id: str) -> dict[str, Any]:
+        try:
+            profile = container.bots.get_bot(bot_id)
+            return {"conversations": container.bots.conversations(profile.id)}
+        except Exception as exc:
+            raise _bot_error(exc)
 
     # ---------------- models & providers ----------------
     @app.get("/api/models", dependencies=auth)
@@ -665,7 +817,8 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
             pending[req_key] = fut
             await send({"type": "approval_required", "id": req_key, "tool_call_id": req.id, "tool": req.tool,
-                        "summary": req.summary, "arguments": req.arguments, "level": req.level})
+                        "summary": req.summary, "arguments": req.arguments, "level": req.level,
+                        "session_id": getattr(req, "session_id", None) or state.get("session_id")})
             approved = False
             cancel_ev = state.get("cancel")
             try:
@@ -697,24 +850,39 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
 
         async def run_turn(payload: dict[str, Any]) -> None:
             sid = payload.get("session_id") or uuid.uuid4().hex[:16]
+            raw_bot_id = payload.get("bot_id")
+            bot_id = None if raw_bot_id in (None, "") else str(raw_bot_id)
             cancel = asyncio.Event()
             state["cancel"] = cancel
+            state["session_id"] = sid
             try:
                 async for ev in container.run_chat(
                     sid, str(payload.get("text") or ""), approval_callback=approval_cb,
                     model=payload.get("model"), agent_mode=bool(payload.get("agent_mode", True)),
                     cancel_event=cancel, skill_names=payload.get("skill_names") or None,
+                    bot_id=bot_id,
                 ):
                     await send(ev)
             except Exception as e:  # never leave the client hanging
-                # Do not echo exception text: provider/tool errors can embed URLs,
-                # response bodies or secrets. The type name is enough to correlate logs.
-                await send({"type": "error", "code": "internal_error",
-                            "message": f"internal error ({type(e).__name__})"})
-                await send({"type": "done", "content": "", "session_id": sid})
+                bot_err = None
+                try:
+                    from kai_bots import BotError
+                    if isinstance(e, BotError):
+                        bot_err = e
+                except Exception:
+                    pass
+                if bot_err is not None:
+                    await send({"type": "error", "code": bot_err.code, "message": bot_err.message})
+                else:
+                    # Do not echo exception text: provider/tool errors can embed URLs,
+                    # response bodies or secrets. The type name is enough to correlate logs.
+                    await send({"type": "error", "code": "internal_error",
+                                "message": f"internal error ({type(e).__name__})"})
+                await send({"type": "done", "content": "", "session_id": sid, "bot_id": bot_id})
             finally:
                 state["task"] = None
                 state["cancel"] = None
+                state["session_id"] = None
 
         try:
             while True:

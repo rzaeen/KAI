@@ -66,6 +66,8 @@ def container(tmp_path, tmp_workspace):
     c.settings["active_model"] = "fake-1"
     yield c
     try:
+        if getattr(c, "bots", None) is not None:
+            c.bots.close()
         c.memory.close()
         c.scheduler_store.close()
     except Exception:

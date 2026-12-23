@@ -75,6 +75,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             print(f"[{mark}] {c['name']}: {c['detail']}")
         bad = [c for c in checks if not c["ok"] and c["name"] in ("data_dir", "workspace", "memory_db", "tools", "skills")]
         return_code = 1 if bad else 0
+    try:
+        container.bots.close()
+    except Exception:
+        pass
     container.memory.close()
     container.scheduler_store.close()
     return return_code
@@ -114,6 +118,10 @@ def cmd_models(args: argparse.Namespace) -> int:
         res = asyncio.run(container.test_provider(provider))
         print(json.dumps(res, ensure_ascii=False))
         rc = 0 if res.get("ok") else 1
+    try:
+        container.bots.close()
+    except Exception:
+        pass
     container.memory.close()
     container.scheduler_store.close()
     return rc
@@ -122,15 +130,31 @@ def cmd_models(args: argparse.Namespace) -> int:
 def cmd_chat(args: argparse.Namespace) -> int:
     from .container import AppContainer
     from kai_core.permissions import ApprovalRequest
+    from kai_bots import BotError
 
     container = AppContainer(args.data_dir, args.workspace, start_scheduler=True)
+    bot_id: str | None = None
+    bot_profile = None
+    if getattr(args, "bot", None):
+        try:
+            bot_profile = container.bots.resolve_bot(args.bot)
+            bot_id = bot_profile.id
+        except BotError as exc:
+            print(f"chat: {exc.message}", file=sys.stderr)
+            container.bots.close()
+            container.memory.close()
+            container.scheduler_store.close()
+            return 1
 
     async def main() -> int:
         await container.startup()
         session_id = args.session or uuid.uuid4().hex[:16]
         agent_mode = not args.no_agent
         print(f"KAI {KAI_VERSION} — session {session_id}")
-        print(f"Model: {container.router.active_provider}:{container.router.active_model or '(none)'} | agent mode: {'on' if agent_mode else 'off'}")
+        if bot_profile is not None:
+            print(f"Bot: {bot_profile.name} ({bot_profile.id}) [{bot_profile.slug}]")
+        model_ref = (bot_profile.provider + ":" if bot_profile.provider else "") + (bot_profile.model or "") if bot_profile is not None and bot_profile.model else ""
+        print(f"Model: {model_ref or container.router.active_provider + ':' + (container.router.active_model or '(none)')} | agent mode: {'on' if agent_mode else 'off'}")
         print("Type your message, or /exit to quit, /new for a new session.\n")
 
         async def approval_cb(req: ApprovalRequest) -> bool:
@@ -158,7 +182,7 @@ def cmd_chat(args: argparse.Namespace) -> int:
             try:
                 async for ev in container.run_chat(session_id, text, approval_callback=approval_cb,
                                                    model=args.model, agent_mode=agent_mode,
-                                                   skill_names=args.skill or None):
+                                                   skill_names=args.skill or None, bot_id=bot_id):
                     t = ev.get("type")
                     if t == "token":
                         print(ev["text"], end="", flush=True)
@@ -189,6 +213,8 @@ def cmd_chat(args: argparse.Namespace) -> int:
                         line_open = False
             except KeyboardInterrupt:
                 print("\n  (interrupted)")
+            except BotError as e:
+                print(f"\n  ! {e.message}")
             except Exception as e:
                 print(f"\n  ! {type(e).__name__}: {e}")
             print()
@@ -406,6 +432,117 @@ def cmd_skills(args: argparse.Namespace) -> int:
     return rc
 
 
+def _bot_fields(args: argparse.Namespace) -> dict[str, Any]:
+    fields: dict[str, Any] = {}
+    for attr in ("name", "slug", "title", "description", "persona", "model", "provider",
+                 "language", "approval_policy", "workspace_subdir"):
+        value = getattr(args, attr, None)
+        if value is not None:
+            fields[attr] = value
+    skills = getattr(args, "bot_skill", None)
+    if skills is not None:
+        fields["skill_names"] = list(skills)
+    allowed = getattr(args, "allowed_tool", None)
+    if allowed is not None:
+        fields["allowed_tools"] = list(allowed)
+    return fields
+
+
+def cmd_bots(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+    from kai_bots import BotError
+
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    rc = 0
+    action = getattr(args, "bots_action", None) or "list"
+    want_json = bool(getattr(args, "bots_json", False))
+    try:
+        if action == "list":
+            bots = container.bots.list_bots()
+            templates = container.bots.templates()
+            default_id = container.bots.resolve_bot(None).id
+            if want_json:
+                print(json.dumps({
+                    "bots": [b.to_dict() for b in bots],
+                    "templates": templates,
+                    "default_bot_id": default_id,
+                }, ensure_ascii=False, indent=2))
+            else:
+                print(f"Bots ({len(bots)}):")
+                for b in bots:
+                    flags = "default" if b.is_default else "custom"
+                    skills = ", ".join(b.skill_names) if b.skill_names else ("all" if b.is_default else "none")
+                    print(f"  {b.id}\t{b.slug}\t{b.name}\t[{flags}]\tskills: {skills}")
+                print(f"Templates ({len(templates)}): " + ", ".join(t["id"] for t in templates))
+        elif action == "templates":
+            templates = container.bots.templates()
+            if want_json:
+                print(json.dumps({"templates": templates}, ensure_ascii=False, indent=2))
+            else:
+                for t in templates:
+                    print(f"{t['id']}\t{t['name']}\t{', '.join(t['skill_names'])}")
+        elif action == "create":
+            fields = _bot_fields(args)
+            template = getattr(args, "template", None)
+            bot = container.bots.create_bot(fields, template_id=template)
+            if want_json:
+                print(json.dumps({"bot": bot.to_dict()}, ensure_ascii=False, indent=2))
+            else:
+                print(f"Created bot '{bot.name}' id={bot.id} slug={bot.slug}")
+        elif action == "show":
+            bot = container.bots.get_bot(args.identifier)
+            if want_json:
+                print(json.dumps({"bot": bot.to_dict()}, ensure_ascii=False, indent=2))
+            else:
+                print(f"# {bot.name} ({bot.id}) [{bot.slug}]" + (" — default" if bot.is_default else ""))
+                if bot.title:
+                    print(f"Title: {bot.title}")
+                if bot.description:
+                    print(f"Description: {bot.description}")
+                print(f"Model: {bot.provider or '(active)'}:{bot.model or '(active)'}")
+                print("Language: " + bot.language + " | approval: " + bot.approval_policy)
+                print("Skills: " + (", ".join(bot.skill_names) if bot.skill_names else ("all" if bot.is_default else "(none)")))
+                if bot.allowed_tools is not None:
+                    print("Allowed tools: " + ", ".join(bot.allowed_tools))
+                if bot.workspace_subdir:
+                    print("Workspace subdir: " + bot.workspace_subdir)
+                if bot.persona:
+                    print("\n" + bot.persona)
+        elif action == "edit":
+            bot = container.bots.get_bot(args.identifier)
+            template = getattr(args, "template", None)
+            if template:
+                bot = container.bots.apply_template(bot.id, template)
+            fields = _bot_fields(args)
+            if fields:
+                bot = container.bots.update_bot(bot.id, fields)
+            if want_json:
+                print(json.dumps({"bot": bot.to_dict()}, ensure_ascii=False, indent=2))
+            else:
+                print(f"Updated bot '{bot.name}' ({bot.id})")
+        elif action == "delete":
+            bot = container.bots.get_bot(args.identifier)
+            container.bots.delete_bot(bot.id)
+            if want_json:
+                print(json.dumps({"deleted": True, "id": bot.id}, ensure_ascii=False))
+            else:
+                print(f"Deleted bot '{bot.name}' ({bot.id})")
+        else:
+            print("unknown bots action", file=sys.stderr)
+            rc = 2
+    except BotError as exc:
+        print(f"bots: {exc.message}", file=sys.stderr)
+        rc = 1
+    finally:
+        try:
+            container.bots.close()
+            container.memory.close()
+            container.scheduler_store.close()
+        except Exception:
+            pass
+    return rc
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
@@ -436,7 +573,45 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--session", default=None)
     c.add_argument("--no-agent", action="store_true", help="disable tools")
     c.add_argument("--skill", action="append", default=None, help="activate a skill by name (repeatable)")
+    c.add_argument("--bot", default=None, help="bot id or slug to use (default: the default bot)")
     c.set_defaults(func=cmd_chat)
+
+    bt = sub.add_parser("bots", help="manage KAI bots: list, create, show, edit, delete, templates")
+    bt.add_argument("--json", action="store_true", dest="bots_json", default=False)
+    bta = bt.add_subparsers(dest="bots_action")
+    bt_list = bta.add_parser("list", help="list bots and templates")
+    bt_list.add_argument("--json", action="store_true", dest="bots_json", default=argparse.SUPPRESS)
+    bt_tpl = bta.add_parser("templates", help="list built-in bot templates")
+    bt_tpl.add_argument("--json", action="store_true", dest="bots_json", default=argparse.SUPPRESS)
+
+    def _add_bot_fields(parser: argparse.ArgumentParser) -> None:
+        parser.add_argument("--name", default=None)
+        parser.add_argument("--slug", default=None)
+        parser.add_argument("--title", default=None)
+        parser.add_argument("--description", default=None)
+        parser.add_argument("--persona", default=None)
+        parser.add_argument("--model", default=None)
+        parser.add_argument("--provider", default=None)
+        parser.add_argument("--language", choices=["ar", "en"], default=None)
+        parser.add_argument("--approval-policy", choices=["always_ask", "inherit"], default=None)
+        parser.add_argument("--workspace-subdir", default=None)
+        parser.add_argument("--template", default=None, help="template id to start from or apply")
+        parser.add_argument("--skill", action="append", default=None, dest="bot_skill", help="skill name (repeatable)")
+        parser.add_argument("--allowed-tool", action="append", default=None, dest="allowed_tool", help="allowed tool name (repeatable)")
+        parser.add_argument("--json", action="store_true", dest="bots_json", default=argparse.SUPPRESS)
+
+    bt_create = bta.add_parser("create", help="create a bot (optionally from a template)")
+    _add_bot_fields(bt_create)
+    bt_show = bta.add_parser("show", help="show one bot")
+    bt_show.add_argument("identifier", help="bot id or slug")
+    bt_show.add_argument("--json", action="store_true", dest="bots_json", default=argparse.SUPPRESS)
+    bt_edit = bta.add_parser("edit", help="edit a bot or apply a template")
+    bt_edit.add_argument("identifier", help="bot id or slug")
+    _add_bot_fields(bt_edit)
+    bt_del = bta.add_parser("delete", help="delete a bot (the default bot cannot be deleted)")
+    bt_del.add_argument("identifier", help="bot id or slug")
+    bt_del.add_argument("--json", action="store_true", dest="bots_json", default=argparse.SUPPRESS)
+    bt.set_defaults(func=cmd_bots)
 
     t = sub.add_parser(
         "telegram",

@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/version-0.1.0-00C2FF?style=for-the-badge" alt="Version 0.1.0" />
   <img src="https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge" alt="Apache 2.0 license" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/tests-301_pytest_%C2%B7_58_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-369_pytest_%C2%B7_96_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="Tests" />
   <img src="https://img.shields.io/badge/interface-Arabic_first-00C2FF?style=for-the-badge" alt="Arabic-first" />
 </p>
 
@@ -43,7 +43,7 @@
 | **Arabic-first** | Full RTL layout, bundled Arabic fonts, and instant Arabic/English switching without reload. |
 | **Local-first** | Works with Ollama with no API key and no internet. Cloud providers are fully optional. |
 | **Secure by default** | Reads run automatically; writes and command execution need approval; destructive commands are hard-denied; the workspace is jailed. |
-| **Extensible** | 11 independent Python packages, 23 built-in skills, a tool registry, a unified channel layer, subagents, and a built-in scheduler. |
+| **Extensible** | 12 independent Python packages, 23 built-in skills, KAI bots with profiles and templates, a tool registry, a unified channel layer, subagents, and a built-in scheduler. |
 | **Real desktop app** | React + TypeScript + Tailwind interface inside a lightweight Tauri 2 shell. |
 
 ## What works now
@@ -59,32 +59,42 @@
 | Subagents: parallel delegation, isolated child sessions hidden from history, limits and timeouts | ✅ |
 | Scheduler: once/interval/cron jobs, pause and resume, run history, UI notifications | ✅ |
 | Gateway: FastAPI REST + WebSocket streaming and approval cards, localhost by default, optional bearer token for LAN use | ✅ |
-| UI: chat, history, per-chat drafts, pinned chats, local message queue, tasks, skills (Installed/Catalog tabs, search and filters, secure install with scan results, enable/disable, update, files/references and raw text), connections, memory, models, tools, settings, system health | ✅ |
+| UI: chat, bot switcher, history, per-chat drafts, pinned chats, local message queue, tasks, skills (Installed/Catalog tabs, search and filters, secure install with scan results, enable/disable, update, files/references and raw text), bots, connections, memory, models, tools, settings, system health | ✅ |
+| Settings, appearance, command palette and icons: 7-tab settings panel with search (General, Appearance, Agent, Security, Data, Shortcuts, About); dark/light/System theme, 4 accent palettes (`cyan`/`azure`/`emerald`/`amber` via `data-accent`), font scale (`small`/`medium`/`large`), sidebar density (`comfortable`/`compact`), reduce motion; server-side `theme`/`accent`/`font_scale`/`sidebar_density`/`reduce_motion` persisted through `/api/settings`; `Ctrl/Cmd+K` command palette with search/navigation/run; `Ctrl/Cmd+N`, `Ctrl/Cmd+,`, `Ctrl/Cmd+B` and `Esc` shortcuts; line Lucide icons in `IconTile` with no emoji | ✅ available now ([docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md)) |
 | Desktop shell: Tauri 2 with a Windows NSIS installer | ✅ |
-| CLI: `kai serve`, `kai chat`, `kai telegram`, `kai skills`, `kai doctor`, `kai models`, `kai version` | ✅ |
+| CLI: `kai serve`, `kai chat`, `kai bots`, `kai telegram`, `kai skills`, `kai doctor`, `kai models`, `kai version` | ✅ |
 | Native Telegram bridge: long polling with no webhook, user/chat allowlist, an independent session per chat, `/start` `/help` `/new` commands, and inline-button approvals bound to the requesting user | ✅ (needs a BotFather token — [docs/TELEGRAM.md](docs/TELEGRAM.md)) |
 | In-app Connections & integrations section: Connections entry and `ConnectionsPanel` (Telegram card with hidden write-only token, allowlist, real `getMe` connection test, enable/disable switch, pending requests with an Allow action, disconnect confirmation) plus coming-soon channel cards | ✅ available now (12 panel tests; live-verified with @Aerrzaeen_bot) — [docs/CONNECTIONS.md](docs/CONNECTIONS.md) |
 | Connections backend: `packages/kai-channels` and `/api/connections` (full status without the token, save/test/allow/disconnect, automatic Telegram bridge start/stop inside `kai serve` when `enabled=true`) | ✅ available now ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
 | Skills P0+P1: categories and support folders, 18 new original skills (23 total), automatic index in the system prompt, catalog, safe installer, lock file, scanner, enable/disable via API and CLI; `skills_list`/`skill_view` tools, the deterministic Arabic/English router (`skill_router`), `skills_auto_route` setting (default `true`), and `skill_loaded`/`skill_candidates` events | ✅ available now ([docs/SKILLS.md](docs/SKILLS.md)) |
-| KAI bots (profile, persona, model and skills per bot; multi-bot Telegram) | ⏳ planned, not started ([docs/BOTS.md](docs/BOTS.md)) |
-| Tests: pytest, Vitest, Playwright E2E, GitHub Actions CI | ✅ 301 pytest passed + 2 skipped without live Ollama · 58 Vitest · 9 E2E |
+| KAI bots (P2): `packages/kai-bots` profiles (persona, provider/model, skills, allowed tools, workspace, language, approval policy), 6 original templates, protected default bot and legacy session migration, `BotDispatcher` with isolated sessions/skills/tools and `<workspace>/bots/<slug>` jails, REST `/api/bots`, CLI `kai bots` and `kai chat --bot`, `BotsPanel` and `BotSwitcher` | ✅ available now ([docs/BOTS.md](docs/BOTS.md)) |
+| Multi-bot Telegram, group rules and binding KAI bots to channels | ⏳ planned P3 — current Telegram is single-bot and does not go through KAI bots ([docs/BOTS.md](docs/BOTS.md)) |
+| Tests: pytest, Vitest, Playwright E2E, GitHub Actions CI | ✅ 369 pytest passed + 2 skipped without live Ollama · 96 Vitest · 9 E2E |
 | Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams channels | ⏳ coming, not implemented — shown as coming-soon cards that accept no actions ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
 | Vector memory, voice, installers for every OS | ⏳ later releases, see [ROADMAP.md](ROADMAP.md) |
 
 
 ## App screenshots
 
-| Chat | Settings |
+| Chat | Settings: Appearance tab |
 |:---:|:---:|
-| ![KAI chat](docs/screenshots/01-chat-ar.png) | ![KAI settings](docs/screenshots/02-settings-ar.png) |
+| ![KAI chat](docs/screenshots/01-chat-ar.png) | ![KAI settings — appearance tab with theme, accent, font size and density](docs/screenshots/09-settings-ar.png) |
 | **Skills: Installed and Catalog tabs** | **Tasks** |
 | ![KAI skills with Installed and Catalog tabs](docs/screenshots/04-skills-ar.png) | ![KAI tasks](docs/screenshots/05-tasks-ar.png) |
 | **Memory** | **Home** |
 | ![KAI memory](docs/screenshots/06-memory-ar.png) | ![KAI home](docs/screenshots/07-home-ar.png) |
+| **Command palette (Ctrl/Cmd+K)** | **Bots (demo profiles)** |
+| ![KAI command palette in Arabic](docs/screenshots/10-command-palette-ar.png) | ![KAI bots panel with clearly fake demo profiles](docs/screenshots/11-bots-ar.png) |
 | **Connections: live Telegram card + coming-soon channels (Arabic)** | **Connections: live Telegram card + coming-soon channels (English)** |
 | ![Connections in Arabic — live Telegram card and coming-soon channel cards](docs/screenshots/08-connections-ar.png) | ![Connections in English — live Telegram card and coming-soon channel cards](docs/screenshots/08-connections-en.png) |
 
-The Connections screenshots show the Telegram card in its running state with a saved token (the saved-token badge and a deliberately empty input), plus the other channels marked coming soon. All screenshots are generated safely by `python scripts/capture_screenshots.py` against a throwaway demo server with fake data (`kai_demo_bot`) and no real user data.
+| Settings: Appearance tab (English) | Command palette (English) |
+|:---:|:---:|
+| ![KAI settings — appearance tab in English](docs/screenshots/09-settings-en.png) | ![KAI command palette in English](docs/screenshots/10-command-palette-en.png) |
+| **Bots: demo profiles (English)** | |
+| ![KAI bots panel in English with clearly fake demo profiles](docs/screenshots/11-bots-en.png) | |
+
+The Connections screenshots show the Telegram card in its running state with a saved token (the saved-token badge and a deliberately empty input), plus the other channels marked coming soon. The Bots screenshots show **demo display data** (the default bot plus fake mail and code-review bots), not user profiles. All screenshots are generated safely by `python scripts/capture_screenshots.py` against a throwaway server with a temporary `KAI_DATA_DIR` and Playwright route interception for fake demo payloads (`kai_demo_bot`, `kai-demo-7b`, demo bots, fake system info); no real token, model, bot identity or user ID is rendered.
 
 ## Quick start
 
@@ -103,7 +113,7 @@ python -m venv .venv
 pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory \
             -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents \
             -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram \
-            -e packages/kai-channels -e packages/kai-api
+            -e packages/kai-channels -e packages/kai-bots -e packages/kai-api
 
 # 2) Build the web UI (served by the gateway afterwards)
 cd apps/web && npm install && npm run build && cd ../..
@@ -157,7 +167,8 @@ API keys are stored only in the KAI data folder (`%APPDATA%\KAI` on Windows, `~/
 | Command | Purpose |
 |---|---|
 | `kai serve [--host 127.0.0.1] [--port 8765] [--open]` | Run the gateway and web UI |
-| `kai chat [--model provider:model] [--session ID] [--no-agent] [--skill NAME]` | Chat from the terminal |
+| `kai chat [--model provider:model] [--session ID] [--no-agent] [--skill NAME] [--bot ID/SLUG]` | Chat from the terminal, optionally as a specific bot via `--bot` |
+| `kai bots list · templates · create · show · edit · delete` | Manage KAI bots, profiles and templates (e.g. `kai bots create --template mail-assistant --name "Mail assistant"`; add `--json`) |
 | `kai telegram [--allow-user ID] [--allow-chat ID] [--config PATH] [--poll-timeout N] [--approval-timeout N] [--once]` | Run the Telegram bridge (long polling) |
 | `kai skills list · show · catalog · install · update · enable · disable · uninstall` | Manage skills, catalog and safe installs (e.g. `kai skills install ./my-skill` or `kai skills install owner/repo@commit --source github`; add `--json`) |
 | `kai doctor [--json]` | Check installation, database, Ollama, and Telegram config status |
@@ -194,6 +205,19 @@ kai skills uninstall my-skill
 
 The built-in library ships **23 original skills** (5 core + 18 across 6 categories); a lightweight index is injected into the system prompt automatically, and a skill's instructions load when explicitly activated (`kai chat --skill NAME`) or automatically through the deterministic Arabic/English router when `skills_auto_route` is enabled (default `true`), with `skills_list` and `skill_view` available for reading skills and reference files. See [docs/SKILLS.md](docs/SKILLS.md).
 
+### Bots (per-bot profiles)
+
+```bash
+kai bots list                                  # bots and templates
+kai bots templates                             # the 6 original templates
+kai bots create --template mail-assistant --slug mail --name "Mail assistant"
+kai bots show mail                             # accepts id or slug
+kai bots edit mail --persona "..." --skill mail-sorter
+kai chat --bot mail                            # chat as a specific bot
+```
+
+Each bot has its own persona, model, skills, allowed tools, workspace (`<workspace>/bots/<slug>`) and approval policy; the default bot is protected from deletion. REST `/api/bots`, the Bots panel and the limits (multi-bot Telegram is still planned) are in [docs/BOTS.md](docs/BOTS.md). The UI also has a 7-section **Settings** panel with an **Appearance** tab (dark/light/System, 4 accent palettes, font size, sidebar density, reduce motion) and a **command palette** on `Ctrl/Cmd+K`; see [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
+
 ## Architecture
 
 ```mermaid
@@ -213,6 +237,7 @@ flowchart LR
     C --> SC["kai-scheduler"]
     C --> CH["kai-channels"]
     CH --> TG["kai-telegram"]
+    C --> B["kai-bots (profiles, templates, dispatcher)"]
 ```
 
 Read the full design and technical decisions in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Detailed guides: [Skills](docs/SKILLS.md) · [Bots](docs/BOTS.md) · [Connections](docs/CONNECTIONS.md).
@@ -235,6 +260,7 @@ KAI/
 │   ├── kai-gateway/       # FastAPI REST + WebSocket gateway
 │   ├── kai-telegram/      # Native Telegram bridge (long polling)
 │   ├── kai-channels/      # Channel layer, connections API service, Telegram lifecycle
+│   ├── kai-bots/          # KAI bots: profiles, templates, dispatcher, isolation, sessions
 │   └── kai-api/           # Application container + CLI
 ├── assets/brand/          # Official KAI identity and character assets
 ├── docs/                  # Architecture, skills/bots/connections guides, development guide, release notes
@@ -263,7 +289,7 @@ pip install playwright && python -m playwright install chromium
 python -m pytest tests/e2e
 ```
 
-Current test result: **301 pytest tests passed + 2 skipped** (the 2 live Ollama tests are skipped automatically unless `KAI_TEST_OLLAMA=1` is set), **58 Vitest tests** (including 12 for the Connections panel and 16 for the Skills panel), **9 Playwright E2E tests**, and a passing web build. The original v0.1.0 release snapshot is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+Current test result: **369 pytest tests passed + 2 skipped** (the 2 live Ollama tests are skipped automatically unless `KAI_TEST_OLLAMA=1` is set), **96 Vitest tests across 12 files** (including 19 for the Bots panel, 3 for bot chat, 12 for Connections, 16 for Skills, 10 for Settings and 6 for the command palette), **9 Playwright E2E tests**, and a passing web build. The original v0.1.0 release snapshot is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Desktop (Tauri)
 
@@ -288,15 +314,16 @@ The desktop shell loads the same web UI and talks to the KAI engine at `http://1
 - Web and file content is treated as untrusted data, and WebSocket connections validate their origin and compare tokens in constant time.
 - Secrets are redacted from stored messages and refused in long-term memory.
 - Channel tokens are write-only: never returned by any API or written to logs; an empty Telegram allowlist means the bot answers nobody, and pending requests grant no access until the owner clicks Allow.
+- KAI bots are isolated: each bot gets its own skill scope, tools, workspace and sessions; using another bot's session returns 403, escaping `<workspace>/bots/<slug>` is refused, and `always_ask` clears auto-approvals for writes/execution.
 - The gateway binds `127.0.0.1` by default; set `KAI_TOKEN` to require a bearer token for LAN use.
 
 Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
-**Available now (added after the v0.1.0 tag):** the complete Connections & integrations section in app and backend (`packages/kai-channels` + `/api/connections`) with automatic Telegram bridge start/stop inside `kai serve`, pending requests and the Allow action; skills P0 (categories and support folders, automatic index, catalog, safe installer, lock file, scanner, reversible disable, API and CLI, and 18 original skills for 23 total); and skills P1 (`skills_list`/`skill_view` agent tools, the deterministic Arabic/English `skill_router`, `skills_auto_route` defaulting to `true`, `skill_loaded`/`skill_candidates` events, and explicit `--skill`/`skill_names` always winning). Details: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md).
+**Available now (added after the v0.1.0 tag):** the complete Connections & integrations section in app and backend (`packages/kai-channels` + `/api/connections`) with automatic Telegram bridge start/stop inside `kai serve`, pending requests and the Allow action; skills P0 (categories and support folders, automatic index, catalog, safe installer, lock file, scanner, reversible disable, API and CLI, and 18 original skills for 23 total); skills P1 (`skills_list`/`skill_view` agent tools, the deterministic Arabic/English `skill_router`, `skills_auto_route` defaulting to `true`, `skill_loaded`/`skill_candidates` events, and explicit `--skill`/`skill_names` always winning); and KAI bots P2 (`packages/kai-bots`, 6 templates, dispatcher and isolation, REST `/api/bots`, `kai bots` and `kai chat --bot`, `BotsPanel` and `BotSwitcher`), plus settings/appearance customization (tabbed settings with search, themes, 4 accents, font scale, sidebar density, reduce motion), the `Ctrl/Cmd+K` command palette, shortcuts and Lucide icons inside `IconTile`. Details: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md) · [docs/BOTS.md](docs/BOTS.md) · [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
 
-**Planned:** KAI bots with profiles, personas and per-bot skills plus multi-bot Telegram ([docs/BOTS.md](docs/BOTS.md)); Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams channels (coming, not working yet); and for `v0.2.0`: task-aware model routing, reviewed memory with written reasons and token limits, DAG task graphs and persistent goals, an evidence ledger before claiming done, containerized execution, and conversation export. See [ROADMAP.md](ROADMAP.md).
+**Planned:** multi-bot Telegram, group rules and binding KAI bots to channels, the Discord/WhatsApp/Slack/Signal/Email/SMS/Matrix/Microsoft Teams channels (coming, not working yet), and thread mode ([docs/BOTS.md](docs/BOTS.md)); and for `v0.2.0`: task-aware model routing, reviewed memory with written reasons and token limits, DAG task graphs and persistent goals, an evidence ledger before claiming done, containerized execution, and conversation export. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

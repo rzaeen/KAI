@@ -1,12 +1,12 @@
 import {
-  Brain, BookOpen, CalendarClock, History, MessageSquarePlus, MessagesSquare,
+  Brain, BookOpen, Bot, CalendarClock, History, MessageSquarePlus, MessagesSquare,
   Settings as SettingsIcon, Sparkles, Wrench, Cpu, Trash2, Moon, Sun, X, Pin, Link2,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { SessionInfo } from "../types";
 import { KaiMark } from "./Brand";
 
-export type View = "chat" | "history" | "tasks" | "skills" | "connections" | "memory" | "models" | "tools" | "settings";
+export type View = "chat" | "history" | "tasks" | "skills" | "bots" | "connections" | "memory" | "models" | "tools" | "settings";
 
 interface Props {
   open: boolean;
@@ -145,6 +145,7 @@ export default function Sidebar(props: Props) {
         </button>
         <Item id="tasks" icon={<CalendarClock size={17} aria-hidden="true" />} label={t("tasks")} />
         <Item id="skills" icon={<BookOpen size={17} aria-hidden="true" />} label={t("skills")} />
+        <Item id="bots" icon={<Bot size={17} aria-hidden="true" />} label={t("bots")} />
         <Item id="connections" icon={<Link2 size={17} aria-hidden="true" />} label={t("connections")} />
         <Item id="memory" icon={<Brain size={17} aria-hidden="true" />} label={t("memory")} />
         <Item id="models" icon={<Cpu size={17} aria-hidden="true" />} label={t("models")} />

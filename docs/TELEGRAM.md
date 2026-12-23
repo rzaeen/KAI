@@ -138,7 +138,7 @@ kai telegram --allow-user 123456789
 
 ## 8. ملاحظات وحدود حالية
 
-- لا يوجد بعد تكامل Discord أو WhatsApp أو Slack أو Signal أو البريد أو SMS أو Matrix أو Teams (تظهر بطاقات «قريباً» فقط في قسم الربط، وأي عملية عليها عبر `/api/connections` ترجع 400)، ولا إرسال ملفات/صور/صوت عبر تلغرام، ولا بوتات متعددة في نفس العملية.
+- لا يوجد بعد تكامل Discord أو WhatsApp أو Slack أو Signal أو البريد أو SMS أو Matrix أو Teams (تظهر بطاقات «قريباً» فقط في قسم الربط، وأي عملية عليها عبر `/api/connections` ترجع 400)، ولا إرسال ملفات/صور/صوت عبر تلغرام، ولا بوتات متعددة في نفس العملية. بوتات KAI P2 (`packages/kai-bots`) منفذة في المحادثة وREST/CLI لكنها لا تُربط بعد بتلغرام ولا يمر جسر تلغرام عبر `BotDispatcher`؛ راجع [BOTS.md](BOTS.md).
 - للمحادثات الجماعية: الموافقة تبقى مربوطة بمن بدأ الطلب، لكن إن سمحت بمحادثة جماعية فأي عضو فيها يستطيع إرسال أوامر جديدة للوكيل ضمن صلاحيات KAI المعتادة — استخدم القائمة الفردية إن أردت تحكماً أضيق.
 - لا توجد أوامر تلغرام لتغيير النموذج أو المهارات؛ تُدار هذه من إعدادات KAI. لإيقاف الجسر بالكامل أغلق العملية (`Ctrl+C`)، ولإيقاف استجابة المستخدمين أزلهم من قائمة السماح.
 - ملف `telegram.json` يحتوي توكن البوت إن اخترت حفظه فيه؛ احمِ صلاحيات الملف أو استعمل متغير البيئة.
@@ -153,4 +153,4 @@ PYTHONIOENCODING=utf-8 python -m pytest tests/unit/test_telegram_unit.py tests/s
 
 تغطي: استقبال `getUpdates` وحفظ `offset` واستعادته بعد إعادة التشغيل، قائمة السماح (مستخدم/محادثة/قائمة فارغة)، عزل الجلسات لكل محادثة و`/new`، أوامر `/start` و`/help`، دورة الموافقة (موافقة، رفض، مهلة، محاولة من غير مصرح له، محاولة من مستخدم آخر، تجاوز `auto_approve`)، تقطيع الرسائل الطويلة، تقنيع الأسرار والمسارات، عدم تسريب التوكن في الأخطاء والسجلات، ملف الحالة التالف، وسلامة أوامر CLI و`kai doctor`.
 
-طبقة القنوات وقسم الربط يغطيهما: `tests/unit/test_channels.py`، `tests/integration/test_connections_api.py`، `tests/security/test_connections_security.py`، و`apps/web/src/test/connections-panel.test.tsx`. المجموع الحالي: **301 اختبار pytest ناجحاً + 2 مُتخطّيان**، **58 Vitest**، **9 E2E**.
+طبقة القنوات وقسم الربط يغطيهما: `tests/unit/test_channels.py`، `tests/integration/test_connections_api.py`، `tests/security/test_connections_security.py`، و`apps/web/src/test/connections-panel.test.tsx`. المجموع الحالي: **369 اختبار pytest ناجحاً + 2 مُتخطّيان**، **96 Vitest**، **9 E2E**.

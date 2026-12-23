@@ -2,8 +2,8 @@
 
 ## Repository layout
 
-- `packages/` — Python packages, one folder per package, each with its own `pyproject.toml`. Editable installs:
-  `pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-channels -e packages/kai-api`
+- `packages/` — Python packages, one folder per package, each with its own `pyproject.toml`: `kai-core`, `kai-models`, `kai-memory`, `kai-tools`, `kai-skills`, `kai-agents`, `kai-scheduler`, `kai-gateway`, `kai-telegram`, `kai-channels`, `kai-bots` (KAI bot profiles, templates, dispatcher and isolation), and `kai-api`. Editable installs:
+  `pip install -e packages/kai-core -e packages/kai-models -e packages/kai-memory -e packages/kai-tools -e packages/kai-skills -e packages/kai-agents -e packages/kai-scheduler -e packages/kai-gateway -e packages/kai-telegram -e packages/kai-channels -e packages/kai-bots -e packages/kai-api`
 - `apps/web` — frontend. `npm run dev` starts Vite on :5173 and proxies `/api` and `/ws` to `127.0.0.1:8765`. `npm run build` writes `dist/`, which the gateway serves automatically.
 - `apps/desktop` — Tauri shell. `npm run build` bundles the web dist and produces an installer under `src-tauri/target/release/bundle/`.
 - `tests/` — `unit/`, `integration/`, `security/`, `e2e/`.
@@ -28,25 +28,25 @@ cd apps/web && npm run dev     # open http://127.0.0.1:5173
 
 | Layer | Tool | What it covers |
 |---|---|---|
-| Unit | pytest | core types/permissions/context/budget/router; providers with `httpx.MockTransport`; memory FTS + secrets; builtin tools; skills (loader v2, package/lock, builtin library, revocation); channels (config store, Telegram adapter lifecycle, pending requests); delegation; scheduler; agent loop with `ScriptedProvider` |
-| Integration | pytest + FastAPI `TestClient` | REST + WebSocket flows: chat, tool calls, approval grant/reject, models/providers, memory, skills catalog/install/enable/disable, `/api/connections` save/test/allow/delete for Telegram and upcoming channels, tasks, uploads, settings |
-| Security | pytest | workspace escape variants, hard deny-list never prompts, dangerous always needs approval, auth token, secret masking, skill fencing, skill package zip-slip/scanner, token never leaked by connections API |
+| Unit | pytest | core types/permissions/context/budget/router; providers with `httpx.MockTransport`; memory FTS + secrets; builtin tools; skills (loader v2, package/lock, builtin library, revocation, router, skill tools); channels (config store, Telegram adapter lifecycle, pending requests); bots (profiles/templates, store + legacy migration, resolver, dispatcher isolation); appearance settings; delegation; scheduler; agent loop with `ScriptedProvider` |
+| Integration | pytest + FastAPI `TestClient` | REST + WebSocket flows: chat, tool calls, approval grant/reject, models/providers, memory, skills catalog/install/enable/disable + activation, `/api/connections` save/test/allow/delete, bots CRUD/templates/conversations and `bot_id` sessions/chat/WS, appearance settings GET/PUT, tasks, uploads, settings |
+| Security | pytest | workspace escape variants, hard deny-list never prompts, dangerous always needs approval, auth token, secret masking, skill fencing, skill package zip-slip/scanner, token never leaked by connections API, bot isolation (workspace/skills/sessions/subagents/provider secrets) |
 | Live model | pytest (opt-in) | `KAI_TEST_OLLAMA=1` real Ollama streaming and a real tool call |
-| Frontend | Vitest + Testing Library (jsdom) | 58 tests: i18n dictionary parity + RTL/LTR switch, message conversion, API client, ChatView (welcome, markdown, Enter send, approval card, stop, tool chips), Sidebar navigation, SkillsPanel (16: tabs, filters, install dialog/scan, enable/disable, update, files/references, raw text), ConnectionsPanel (12) |
-| E2E | Playwright (Chromium) | Real browser against a real gateway process with a scripted model: RTL welcome, chat streaming, tool approval, file creation, panels, language switch |
+| Frontend | Vitest + Testing Library (jsdom) | 96 tests across 12 files: i18n dictionary parity + RTL/LTR switch, message conversion, API client, ChatView (welcome, markdown, Enter send, approval card, stop, tool chips), Sidebar navigation, SkillsPanel (16), BotsPanel (19) + bot chat/BotSwitcher (3), SettingsPanel (10: tabs/search, appearance preview/save, validation), CommandPalette (6: search, grouping, keyboard, actions), ConnectionsPanel (12), chat store/drafts (5), components (7), others (3) |
+| E2E | Playwright (Chromium) | 9 tests against a real browser and real gateway process with a scripted model: RTL welcome and streaming chat, tool call round-trip, approval grant/reject, new chat, skills/models/tools/tasks panels, memory add/delete, AR/EN language switch, and persisted theme toggle |
 
 Run:
 
 ```bash
-python -m pytest                                    # 301 passed, 2 skipped (live Ollama)
+python -m pytest                                    # 369 passed, 2 skipped (live Ollama)
 KAI_TEST_OLLAMA=1 KAI_TEST_MODEL=qwen2.5:3b python -m pytest tests/integration/test_ollama_live.py
-cd apps/web && npm test                              # 58 Vitest tests
+cd apps/web && npm test                              # 96 Vitest tests (12 files)
 python -m pytest tests/e2e -m e2e                   # requires: pip install playwright && playwright install chromium
 ```
 
 Note: `tests/e2e` is marked `@pytest.mark.e2e`; those tests skip automatically when Playwright is not importable. The two live Ollama tests are skipped unless `KAI_TEST_OLLAMA=1` is set.
 
-Skills can be exercised from the CLI without a model: `kai skills list`, `kai skills catalog`, `kai skills show <name>`, `kai skills install <path|owner/repo@commit>`, `kai skills disable|enable|uninstall <name>`. Channel connections can be tested through the gateway REST API (`/api/connections`) or the app's Connections panel; set `KAI_DATA_DIR` to a scratch folder if you run `kai serve` against `./.devdata`.
+Skills can be exercised from the CLI without a model: `kai skills list`, `kai skills catalog`, `kai skills show <name>`, `kai skills install <path|owner/repo@commit>`, `kai skills disable|enable|uninstall <name>`. Bots can be created and inspected without a model: `kai bots list`, `kai bots templates`, `kai bots create --template mail-assistant --name "..."`, `kai bots show <id|slug>`; chat with a bot needs a configured provider (`kai chat --bot <slug>`). Channel connections can be tested through the gateway REST API (`/api/connections`) or the app's Connections panel, and bots through `/api/bots` or the Bots panel; set `KAI_DATA_DIR` to a scratch folder if you run `kai serve` against `./.devdata`. Appearance keys (`theme`, `accent`, `font_scale`, `sidebar_density`, `reduce_motion`) are tested through `/api/settings` and persist in `<data_dir>/settings.json`.
 
 ## Adding a database/schema change
 
@@ -60,7 +60,7 @@ Edit `packages/kai-memory/kai_memory/store.py::_migrate` with `CREATE TABLE IF N
 
 ## Screenshots
 
-- Refresh the UI screenshots safely without touching your real KAI data: `python scripts/capture_screenshots.py` (requires Playwright). It starts `kai serve` with a temporary `KAI_DATA_DIR`, serves clearly fake demo data (`kai_demo_bot`) for `/api/connections` through Playwright route interception, and writes `04-skills-{ar,en}.png` and `08-connections-{ar,en}.png` into `docs/screenshots/`. No real token, bot identity or user ID is rendered.
+- Refresh the UI screenshots safely without touching your real KAI data: `python scripts/capture_screenshots.py` (requires Playwright and a fresh `apps/web/dist` build). It starts `kai serve` with a temporary `KAI_DATA_DIR` and uses Playwright route interception only for clearly fake demo payloads: `/api/connections` (`kai_demo_bot`), `/api/bots` (demo default/mail/review bots), `/api/models` (`kai-demo-7b`), `/api/system`, and the UI language in `/api/settings`. It writes `04-skills-{ar,en}.png`, `08-connections-{ar,en}.png`, `09-settings-{ar,en}.png` (Appearance tab), `10-command-palette-{ar,en}.png` (`Ctrl/Cmd+K`), and `11-bots-{ar,en}.png` into `docs/screenshots/`. No real token, model, bot identity, user bot profile or user ID is rendered.
 
 ## Code style
 

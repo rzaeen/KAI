@@ -11,6 +11,95 @@ export interface SessionInfo {
   updated_at: number;
   message_count?: number;
   preview?: string | null;
+  /** البوت المالك للجلسة إن وفّره الخادم. */
+  bot_id?: string | null;
+}
+
+export interface BotInfo {
+  id: string;
+  slug: string;
+  name: string;
+  title: string;
+  description: string;
+  avatar: string;
+  persona: string;
+  provider: string | null;
+  model: string | null;
+  skill_names: string[];
+  disabled_skills: string[];
+  allowed_tools: string[] | null;
+  workspace_subdir: string | null;
+  language: "ar" | "en";
+  approval_policy: "inherit" | "always_ask";
+  /** قد يعيدها الخادم قائمة معرّفات أو خريطة قنوات. */
+  channels: string[] | Record<string, unknown> | null;
+  is_default: boolean;
+  created_at: number | string;
+  updated_at: number | string;
+}
+
+export interface BotTemplate {
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  icon?: string | null;
+  persona: string;
+  skill_names: string[];
+  language: "ar" | "en";
+}
+
+export interface BotsResponse {
+  bots: BotInfo[];
+  templates: BotTemplate[];
+  default_bot_id: string;
+}
+
+export interface BotTemplatesResponse {
+  templates: BotTemplate[];
+}
+
+export interface BotResponse {
+  bot: BotInfo;
+}
+
+export interface BotCreatePayload {
+  name: string;
+  slug?: string;
+  title?: string;
+  description?: string;
+  avatar?: string;
+  persona?: string;
+  provider?: string | null;
+  model?: string | null;
+  skill_names?: string[];
+  disabled_skills?: string[];
+  allowed_tools?: string[];
+  workspace_subdir?: string;
+  language?: "ar" | "en";
+  approval_policy?: "inherit" | "always_ask";
+  template_id?: string;
+}
+
+export type BotUpdatePayload = Omit<Partial<BotCreatePayload>, "template_id">;
+
+export interface BotConversation {
+  session_id: string;
+  bot_id: string;
+  channel: string;
+  chat_id: string | number;
+  title: string;
+  updated_at: number | string;
+  /** اسم بديل لمعرّف الجلسة قد يعيده الخادم في قائمة محادثات البوت. */
+  id?: string;
+}
+
+export interface BotConversationsResponse {
+  conversations: BotConversation[];
+}
+
+export interface BotDeleteResponse {
+  deleted: boolean;
 }
 
 export interface StoredMessage {
@@ -273,9 +362,27 @@ export interface ToolInfo {
   parameters: Record<string, unknown>;
 }
 
+export type ThemePreference = "dark" | "light" | "system";
+export type ResolvedTheme = "dark" | "light";
+export type AccentName = "cyan" | "azure" | "emerald" | "amber";
+export type FontScale = "small" | "medium" | "large";
+export type SidebarDensity = "comfortable" | "compact";
+
+export interface AppearanceSettings {
+  theme: ThemePreference;
+  accent: AccentName;
+  font_scale: FontScale;
+  sidebar_density: SidebarDensity;
+  reduce_motion: boolean;
+}
+
 export interface Settings {
   language: "ar" | "en";
-  theme: "dark" | "light";
+  theme: ThemePreference;
+  accent?: AccentName;
+  font_scale?: FontScale;
+  sidebar_density?: SidebarDensity;
+  reduce_motion?: boolean;
   active_provider?: string;
   active_model?: string;
   auto_approve: string[];
