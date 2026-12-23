@@ -165,8 +165,11 @@ describe("ConnectionsPanel", () => {
       allowed_users: [111, 222],
       allowed_chats: [-1001, -1002],
     }));
-    await waitFor(() => expect(notify).toHaveBeenCalledWith("تم حفظ إعدادات الربط"));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith("تم حفظ الإعدادات والتوكن بأمان"));
     expect(tokenInput.value).toBe("");
+    expect(within(tg).getByText("التوكن محفوظ بأمان")).toBeInTheDocument();
+    expect(tokenInput).toHaveAttribute("placeholder", "•••••••••••••••• (محفوظ)");
+    expect(within(tg).getByText(/التوكن محفوظ ويعمل الآن/)).toBeInTheDocument();
     expect(notify.mock.calls.some((call) => String(call[0]).includes("ABCdef"))).toBe(false);
 
     vi.mocked(api.updateConnection).mockResolvedValue({
@@ -178,6 +181,7 @@ describe("ConnectionsPanel", () => {
       allowed_users: [111, 222, 333],
       allowed_chats: [-1001, -1002],
     }));
+    await waitFor(() => expect(notify).toHaveBeenLastCalledWith("تم حفظ إعدادات الربط"));
   });
 
   it("rejects invalid token and numeric allowlist input before calling the API", async () => {

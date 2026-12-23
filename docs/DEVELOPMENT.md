@@ -58,6 +58,10 @@ Edit `packages/kai-memory/kai_memory/store.py::_migrate` with `CREATE TABLE IF N
 - Server logs: uvicorn access logs on stdout. Secrets never appear in logs because they are masked in provider responses and scrubbed from child process envs.
 - Browser devtools: WebSocket `/ws/chat` shows the event stream described in `docs/ARCHITECTURE.md`.
 
+## Screenshots
+
+- Refresh the UI screenshots safely without touching your real KAI data: `python scripts/capture_screenshots.py` (requires Playwright). It starts `kai serve` with a temporary `KAI_DATA_DIR`, serves clearly fake demo data (`kai_demo_bot`) for `/api/connections` through Playwright route interception, and writes `04-skills-{ar,en}.png` and `08-connections-{ar,en}.png` into `docs/screenshots/`. No real token, bot identity or user ID is rendered.
+
 ## Code style
 
 - Python: 4 spaces, type hints, `from __future__ import annotations`, line length 120 (`ruff` config in root `pyproject.toml`).

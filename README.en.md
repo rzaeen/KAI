@@ -77,10 +77,14 @@
 | Chat | Settings |
 |:---:|:---:|
 | ![KAI chat](docs/screenshots/01-chat-ar.png) | ![KAI settings](docs/screenshots/02-settings-ar.png) |
-| **Skills** | **Tasks** |
-| ![KAI skills](docs/screenshots/04-skills-ar.png) | ![KAI tasks](docs/screenshots/05-tasks-ar.png) |
+| **Skills: Installed and Catalog tabs** | **Tasks** |
+| ![KAI skills with Installed and Catalog tabs](docs/screenshots/04-skills-ar.png) | ![KAI tasks](docs/screenshots/05-tasks-ar.png) |
 | **Memory** | **Home** |
 | ![KAI memory](docs/screenshots/06-memory-ar.png) | ![KAI home](docs/screenshots/07-home-ar.png) |
+| **Connections: live Telegram card + coming-soon channels (Arabic)** | **Connections: live Telegram card + coming-soon channels (English)** |
+| ![Connections in Arabic — live Telegram card and coming-soon channel cards](docs/screenshots/08-connections-ar.png) | ![Connections in English — live Telegram card and coming-soon channel cards](docs/screenshots/08-connections-en.png) |
+
+The Connections screenshots show the Telegram card in its running state with a saved token (the saved-token badge and a deliberately empty input), plus the other channels marked coming soon. All screenshots are generated safely by `python scripts/capture_screenshots.py` against a throwaway demo server with fake data (`kai_demo_bot`) and no real user data.
 
 ## Quick start
 
@@ -236,7 +240,7 @@ KAI/
 ├── docs/                  # Architecture, skills/bots/connections guides, development guide, release notes
 ├── research/              # Reference study and license audit
 ├── tests/                 # unit / integration / security / e2e
-├── scripts/               # Installation and release helpers
+├── scripts/               # Installation, release and UI screenshot helpers
 ├── examples/              # Example skill, tool, and scheduled task
 └── configs/               # Example configuration files
 ```

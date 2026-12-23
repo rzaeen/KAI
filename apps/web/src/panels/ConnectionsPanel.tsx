@@ -135,6 +135,7 @@ function TelegramCard({ conn, onUpdate, notify }: {
     if (!canSave) return;
     setBusyAction("save");
     setActionError("");
+    const savedNewToken = tokenTrim.length > 0;
     try {
       const payload: ConnectionUpdate = { allowed_users: usersParsed.ids, allowed_chats: chatsParsed.ids };
       if (tokenTrim) payload.token = tokenTrim;
@@ -147,7 +148,7 @@ function TelegramCard({ conn, onUpdate, notify }: {
       setUsersText(nextUsers.join(", "));
       setChatsText(nextChats.join(", "));
       onUpdate(updated);
-      notify(t("connSaved"));
+      notify(savedNewToken ? t("connTokenSavedToast") : t("connSaved"));
     } catch (e) {
       const message = redactTokenLike((e as Error).message) || t("errorOccurred");
       setActionError(message);
@@ -338,7 +339,7 @@ function TelegramCard({ conn, onUpdate, notify }: {
           autoCorrect="off"
           spellCheck={false}
           maxLength={256}
-          placeholder={t("connTokenPlaceholder")}
+          placeholder={tokenSaved ? t("connTokenPlaceholderSaved") : t("connTokenPlaceholder")}
           value={token}
           aria-invalid={tokenInvalid}
           aria-describedby={tokenInvalid ? `${uid}-token-error` : `${uid}-token-hint`}
@@ -347,7 +348,7 @@ function TelegramCard({ conn, onUpdate, notify }: {
         {tokenInvalid ? (
           <div id={`${uid}-token-error`} className="field-error" role="alert">{t("connTokenInvalid")}</div>
         ) : (
-          <div id={`${uid}-token-hint`} className="field-hint">{t("connTokenHint")}</div>
+          <div id={`${uid}-token-hint`} className="field-hint">{tokenSaved ? t("connTokenSavedHint") : t("connTokenHint")}</div>
         )}
       </div>
 
