@@ -2,7 +2,9 @@ import type {
   BotConversationsResponse, BotCreatePayload, BotDeleteResponse, BotResponse, BotsResponse,
   BotTemplatesResponse, BotUpdatePayload,
   ConnectionAllowPayload, ConnectionInfo, ConnectionTestResult, ConnectionsResponse, ConnectionUpdate,
-  MemoryItem, ModelsResponse, RoutePreviewResponse, RunInfo, SessionInfo, Settings, SkillFilesResponse, SkillFull,
+  MemoryItem, MemoryProposalPayload, MemoryProposalResponse, MemoryReviewAdmitResponse, MemoryReviewsResponse,
+  MemoryReviewRefuseResponse, MemoryScope, ModelsResponse, RecallPreviewResponse, RoutePreviewResponse, RunInfo,
+  SessionInfo, Settings, SkillFilesResponse, SkillFull,
   SkillInstallPayload, SkillMutationResult, SkillsCatalogResponse, SkillsResponse, SkillStateResponse,
   SkillUpdatePayload, StoredMessage, SystemInfo, TaskInfo, ToolInfo,
 } from "./types";
@@ -65,11 +67,39 @@ export const api = {
   saveProvider: (payload: { id: string; kind?: string; label?: string; base_url?: string; api_key?: string; models?: string[]; enabled?: boolean }) => request<{ provider: unknown }>("/api/providers", { method: "POST", body: JSON.stringify(payload) }),
   deleteProvider: (id: string) => request<{ deleted: boolean }>(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE" }),
   testProvider: (id: string) => request<{ ok: boolean; message: string; latency_ms: number | null; provider: string }>(`/api/providers/${encodeURIComponent(id)}/test`, { method: "POST" }),
-  memories: (kind?: string) => request<{ memories: MemoryItem[] }>(`/api/memories${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`),
+  memories: (kind?: string, scope?: string) => {
+    const params = new URLSearchParams();
+    if (kind) params.set("kind", kind);
+    if (scope) params.set("scope", scope);
+    const qs = params.toString();
+    return request<{ memories: MemoryItem[] }>(`/api/memories${qs ? `?${qs}` : ""}`);
+  },
   searchMemories: (q: string) => request<{ results: MemoryItem[] }>(`/api/memories/search?q=${encodeURIComponent(q)}`),
-  addMemory: (content: string, kind: string, tags: string) => request<{ memory: MemoryItem }>("/api/memories", { method: "POST", body: JSON.stringify({ content, kind, tags }) }),
+  addMemory: (content: string, kind: string, tags: string, scope?: string, reason?: string) =>
+    request<{ memory: MemoryItem }>("/api/memories", {
+      method: "POST",
+      body: JSON.stringify({
+        content, kind, tags,
+        ...(scope ? { scope } : {}),
+        ...(reason ? { reason } : {}),
+      }),
+    }),
   updateMemory: (id: number, patch: { content?: string; kind?: string; tags?: string }) => request<{ memory: MemoryItem }>(`/api/memories/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
   deleteMemory: (id: number) => request<{ deleted: boolean }>(`/api/memories/${id}`, { method: "DELETE" }),
+  memoryReviews: (decision?: string, scope?: MemoryScope | string) => {
+    const params = new URLSearchParams();
+    if (decision) params.set("decision", decision);
+    if (scope) params.set("scope", scope);
+    const qs = params.toString();
+    return request<MemoryReviewsResponse>(`/api/memories/reviews${qs ? `?${qs}` : ""}`);
+  },
+  proposeMemory: (payload: MemoryProposalPayload) => request<MemoryProposalResponse>("/api/memories/proposals", { method: "POST", body: JSON.stringify(payload) }),
+  admitMemoryReview: (id: number, reason: string) => request<MemoryReviewAdmitResponse>(`/api/memories/reviews/${id}/admit`, { method: "POST", body: JSON.stringify({ reason }) }),
+  refuseMemoryReview: (id: number, reason: string) => request<MemoryReviewRefuseResponse>(`/api/memories/reviews/${id}/refuse`, { method: "POST", body: JSON.stringify({ reason }) }),
+  recallPreview: (query: string, tokenBudget?: number) => request<RecallPreviewResponse>("/api/memories/recall-preview", {
+    method: "POST",
+    body: JSON.stringify({ query, ...(tokenBudget !== undefined ? { token_budget: tokenBudget } : {}) }),
+  }),
   skills: () => request<SkillsResponse>("/api/skills"),
   skillCatalog: () => request<SkillsCatalogResponse>("/api/skills/catalog"),
   skill: (name: string) => request<{ skill: SkillFull }>(`/api/skills/${encodeURIComponent(name)}`),

@@ -143,13 +143,83 @@ export interface ModelsResponse {
   providers: ProviderInfo[];
 }
 
+export type MemoryScope = "global" | "project" | "session";
+export type MemoryReviewDecision = "deferred" | "admitted" | "refused";
+export type RecallDiscardReason = "scope_mismatch" | "no_match" | "token_budget" | "duplicate";
+
 export interface MemoryItem {
   id: number;
   kind: string;
   content: string;
   tags: string;
+  scope?: MemoryScope | string;
+  reason?: string;
+  use_count?: number;
+  last_used_at?: number | string | null;
   created_at: number;
   updated_at: number;
+}
+
+export interface MemoryReview {
+  id: number;
+  candidate: string;
+  kind: string;
+  tags: string;
+  scope: MemoryScope | string;
+  decision: MemoryReviewDecision | string;
+  reason: string;
+  created_at: number | string;
+  decided_at?: number | string | null;
+}
+
+export interface MemoryReviewsResponse {
+  reviews: MemoryReview[];
+}
+
+export interface MemoryReviewAdmitResponse {
+  review: MemoryReview;
+  memory: MemoryItem;
+}
+
+export interface MemoryReviewRefuseResponse {
+  review: MemoryReview;
+}
+
+export interface MemoryProposalResponse {
+  review?: MemoryReview;
+  memory?: MemoryItem;
+}
+
+export interface RecallPreviewItem {
+  id: number;
+  content: string;
+  kind: string;
+  scope: MemoryScope | string;
+  tags: string;
+  score: number;
+}
+
+export interface RecallDiscardedItem {
+  id: number;
+  content: string;
+  kind: string;
+  scope: MemoryScope | string;
+  reason: RecallDiscardReason | string;
+}
+
+export interface RecallPreviewResponse {
+  items: RecallPreviewItem[];
+  used_tokens: number;
+  budget: number;
+  discarded: RecallDiscardedItem[];
+}
+
+export interface MemoryProposalPayload {
+  content: string;
+  kind?: string;
+  tags?: string;
+  scope?: MemoryScope | string;
+  reason?: string;
 }
 
 export interface SkillSummary {
@@ -421,6 +491,7 @@ export interface Settings {
   reduce_motion?: boolean;
   routing_enabled?: boolean;
   routing_chains?: Partial<RoutingChains>;
+  memory_recall_tokens?: number;
   active_provider?: string;
   active_model?: string;
   auto_approve: string[];

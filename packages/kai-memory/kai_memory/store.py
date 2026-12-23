@@ -11,6 +11,45 @@ from typing import Any
 
 from kai_core.types import Message
 
+MEMORY_SCOPES = ("global", "project", "session")
+REVIEW_DECISIONS = ("deferred", "admitted", "refused")
+DEFAULT_PROPOSAL_REASON = "بانتظار المراجعة"
+
+
+class MemoryValidationError(ValueError):
+    """Invalid memory/review input (maps to HTTP 400)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class MemoryReviewNotFound(KeyError):
+    """Unknown review id (maps to HTTP 404)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+    def __str__(self) -> str:
+        return self.message
+
+
+class MemoryReviewConflict(RuntimeError):
+    """Review is not in the deferred state (maps to HTTP 409)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+def normalize_memory_scope(scope: Any) -> str:
+    value = str(scope or "global").strip().lower()
+    if value not in MEMORY_SCOPES:
+        raise MemoryValidationError("scope must be one of: global, project, session")
+    return value
+
+
 SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_\-]{12,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
@@ -117,8 +156,31 @@ class MemoryStore:
                 content TEXT NOT NULL,
                 tags TEXT NOT NULL DEFAULT '',
                 created_at REAL NOT NULL,
-                updated_at REAL NOT NULL
+                updated_at REAL NOT NULL,
+                scope TEXT NOT NULL DEFAULT 'global',
+                reason TEXT NOT NULL DEFAULT '',
+                project_path TEXT NOT NULL DEFAULT '',
+                session_id TEXT NOT NULL DEFAULT '',
+                last_used_at REAL,
+                use_count INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS memory_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                candidate TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'fact',
+                tags TEXT NOT NULL DEFAULT '',
+                scope TEXT NOT NULL DEFAULT 'global',
+                project_path TEXT NOT NULL DEFAULT '',
+                session_id TEXT NOT NULL DEFAULT '',
+                decision TEXT NOT NULL DEFAULT 'deferred'
+                    CHECK (decision IN ('deferred', 'admitted', 'refused')),
+                reason TEXT NOT NULL,
+                reviewer TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL,
+                decided_at REAL
+            );
+            CREATE INDEX IF NOT EXISTS idx_memory_reviews_decision ON memory_reviews(decision);
+            CREATE INDEX IF NOT EXISTS idx_memory_reviews_scope ON memory_reviews(scope);
             CREATE TABLE IF NOT EXISTS summaries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT NOT NULL,
@@ -153,6 +215,19 @@ class MemoryStore:
         cols = {row["name"] for row in c.execute("PRAGMA table_info(sessions)").fetchall()}
         if "source" not in cols:
             c.execute("ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'chat'")
+        # safe migration for v0.1 memories tables: add new columns only if absent
+        memory_cols = {row["name"] for row in c.execute("PRAGMA table_info(memories)").fetchall()}
+        memory_additions = [
+            ("scope", "TEXT NOT NULL DEFAULT 'global'"),
+            ("reason", "TEXT NOT NULL DEFAULT ''"),
+            ("project_path", "TEXT NOT NULL DEFAULT ''"),
+            ("session_id", "TEXT NOT NULL DEFAULT ''"),
+            ("last_used_at", "REAL"),
+            ("use_count", "INTEGER NOT NULL DEFAULT 0"),
+        ]
+        for col_name, col_ddl in memory_additions:
+            if col_name not in memory_cols:
+                c.execute(f"ALTER TABLE memories ADD COLUMN {col_name} {col_ddl}")
         c.commit()
 
     def close(self) -> None:
@@ -282,27 +357,60 @@ class MemoryStore:
             return [dict(r) for r in rows]
 
     # -- memories ------------------------------------------------------------
-    def add_memory(self, content: str, kind: str = "fact", tags: str = "") -> int:
-        text = (content or "").strip()
+    @staticmethod
+    def _clean_memory_content(content: Any) -> str:
+        text = str(content or "").strip()
         if not text:
-            raise ValueError("memory content is empty")
+            raise MemoryValidationError("memory content is empty")
         if contains_secret(text):
-            raise ValueError("refusing to store a secret (API key, token or password) in memory")
+            raise MemoryValidationError("refusing to store a secret (API key, token or password) in memory")
+        return text
+
+    @staticmethod
+    def _clean_reason(reason: Any, *, required: bool = False, default: str = "") -> str:
+        text = str(reason or "").strip()
+        if not text:
+            if required:
+                raise MemoryValidationError("reason is required")
+            return default
+        if contains_secret(text):
+            raise MemoryValidationError("refusing to store a secret in a memory reason")
+        return text
+
+    def add_memory(self, content: str, kind: str = "fact", tags: str = "",
+                   scope: str = "global", reason: str = "", project_path: str = "",
+                   session_id: str = "") -> int:
+        text = self._clean_memory_content(content)
+        scope_value = normalize_memory_scope(scope)
+        reason_value = self._clean_reason(reason)
+        project_value = str(project_path or "").strip()
+        session_value = str(session_id or "").strip()
         now = time.time()
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO memories(kind, content, tags, created_at, updated_at) VALUES (?,?,?,?,?)",
-                (kind or "fact", text, tags or "", now, now),
+                """INSERT INTO memories(kind, content, tags, created_at, updated_at,
+                                        scope, reason, project_path, session_id, last_used_at, use_count)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,0)""",
+                (kind or "fact", text, tags or "", now, now, scope_value, reason_value,
+                 project_value, session_value, None),
             )
             self._conn.commit()
             return int(cur.lastrowid)
 
-    def list_memories(self, kind: str | None = None) -> list[dict[str, Any]]:
+    def list_memories(self, kind: str | None = None, scope: str | None = None) -> list[dict[str, Any]]:
+        where: list[str] = []
+        params: list[Any] = []
+        if kind:
+            where.append("kind=?")
+            params.append(kind)
+        if scope is not None and str(scope).strip():
+            where.append("scope=?")
+            params.append(normalize_memory_scope(scope))
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
         with self._lock:
-            if kind:
-                rows = self._conn.execute("SELECT * FROM memories WHERE kind=? ORDER BY updated_at DESC", (kind,)).fetchall()
-            else:
-                rows = self._conn.execute("SELECT * FROM memories ORDER BY updated_at DESC").fetchall()
+            rows = self._conn.execute(
+                f"SELECT * FROM memories{clause} ORDER BY updated_at DESC, id DESC", params
+            ).fetchall()
             return [dict(r) for r in rows]
 
     def get_memory(self, memory_id: int) -> dict[str, Any] | None:
@@ -310,15 +418,16 @@ class MemoryStore:
             row = self._conn.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
             return dict(row) if row else None
 
-    def update_memory(self, memory_id: int, *, content: str | None = None, kind: str | None = None, tags: str | None = None) -> dict[str, Any] | None:
+    def update_memory(self, memory_id: int, *, content: str | None = None, kind: str | None = None,
+                      tags: str | None = None) -> dict[str, Any] | None:
         existing = self.get_memory(memory_id)
         if not existing:
             return None
         new_content = existing["content"] if content is None else content.strip()
         if content is not None and not new_content:
-            raise ValueError("memory content is empty")
+            raise MemoryValidationError("memory content is empty")
         if content is not None and contains_secret(new_content):
-            raise ValueError("refusing to store a secret (API key, token or password) in memory")
+            raise MemoryValidationError("refusing to store a secret (API key, token or password) in memory")
         new_kind = existing["kind"] if kind is None else kind
         new_tags = existing["tags"] if tags is None else tags
         with self._lock:
@@ -370,6 +479,135 @@ class MemoryStore:
                     params.append(limit)
                     rows = self._conn.execute(sql, params).fetchall()
             return [dict(r) for r in rows]
+
+    def touch_memories_used(self, memory_ids: list[int], used_at: float | None = None) -> int:
+        ids = [int(x) for x in memory_ids if isinstance(x, int) or str(x).isdigit()]
+        if not ids:
+            return 0
+        ts = float(used_at if used_at is not None else time.time())
+        placeholders = ",".join("?" for _ in ids)
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE memories SET last_used_at=?, use_count=COALESCE(use_count, 0)+1 WHERE id IN ({placeholders})",
+                [ts, *ids],
+            )
+            self._conn.commit()
+            return int(cur.rowcount)
+
+    # -- memory proposals & reviews -----------------------------------------
+    @staticmethod
+    def _row_to_review(row: sqlite3.Row | None) -> dict[str, Any] | None:
+        return dict(row) if row is not None else None
+
+    def get_review(self, review_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM memory_reviews WHERE id=?", (int(review_id),)).fetchone()
+            return self._row_to_review(row)
+
+    def propose_memory(self, content: str, kind: str = "fact", tags: str = "", scope: str = "global",
+                       reason: str | None = None, project_path: str = "", session_id: str = "") -> dict[str, Any]:
+        text = self._clean_memory_content(content)
+        scope_value = normalize_memory_scope(scope)
+        reason_value = self._clean_reason(reason, default=DEFAULT_PROPOSAL_REASON)
+        now = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                """INSERT INTO memory_reviews(candidate, kind, tags, scope, project_path, session_id,
+                                              decision, reason, reviewer, created_at, decided_at)
+                   VALUES (?,?,?,?,?,?,'deferred',?,?,?,NULL)""",
+                (text, kind or "fact", tags or "", scope_value, str(project_path or "").strip(),
+                 str(session_id or "").strip(), reason_value, "", now),
+            )
+            self._conn.commit()
+            review_id = int(cur.lastrowid)
+        return self.get_review(review_id) or {"id": review_id}
+
+    def admit_review(self, review_id: int, reason: str, reviewer: str = "user") -> tuple[dict[str, Any], dict[str, Any]]:
+        reason_value = self._clean_reason(reason, required=True)
+        reviewer_value = str(reviewer or "user").strip() or "user"
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM memory_reviews WHERE id=?", (int(review_id),)).fetchone()
+            if row is None:
+                raise MemoryReviewNotFound(f"memory review '{review_id}' not found")
+            if str(row["decision"]) != "deferred":
+                raise MemoryReviewConflict(f"memory review '{review_id}' is already {row['decision']}")
+            candidate = self._clean_memory_content(row["candidate"])
+            now = time.time()
+            try:
+                cur = self._conn.execute(
+                    """INSERT INTO memories(kind, content, tags, created_at, updated_at,
+                                            scope, reason, project_path, session_id, last_used_at, use_count)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,0)""",
+                    (str(row["kind"] or "fact"), candidate, str(row["tags"] or ""), now, now,
+                     str(row["scope"] or "global"), reason_value,
+                     str(row["project_path"] or ""), str(row["session_id"] or ""), None),
+                )
+                memory_id = int(cur.lastrowid)
+                updated = self._conn.execute(
+                    """UPDATE memory_reviews SET decision='admitted', reason=?, reviewer=?, decided_at=?
+                       WHERE id=? AND decision='deferred'""",
+                    (reason_value, reviewer_value, now, int(review_id)),
+                )
+                if updated.rowcount != 1:
+                    raise MemoryReviewConflict(f"memory review '{review_id}' is no longer deferred")
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            review = self._row_to_review(
+                self._conn.execute("SELECT * FROM memory_reviews WHERE id=?", (int(review_id),)).fetchone()
+            )
+            memory = self.get_memory(memory_id)
+        return review or {}, memory or {}
+
+    def refuse_review(self, review_id: int, reason: str, reviewer: str = "user") -> dict[str, Any]:
+        reason_value = self._clean_reason(reason, required=True)
+        reviewer_value = str(reviewer or "user").strip() or "user"
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM memory_reviews WHERE id=?", (int(review_id),)).fetchone()
+            if row is None:
+                raise MemoryReviewNotFound(f"memory review '{review_id}' not found")
+            if str(row["decision"]) != "deferred":
+                raise MemoryReviewConflict(f"memory review '{review_id}' is already {row['decision']}")
+            now = time.time()
+            self._conn.execute(
+                """UPDATE memory_reviews SET decision='refused', reason=?, reviewer=?, decided_at=?
+                   WHERE id=? AND decision='deferred'""",
+                (reason_value, reviewer_value, now, int(review_id)),
+            )
+            self._conn.commit()
+            review = self._row_to_review(
+                self._conn.execute("SELECT * FROM memory_reviews WHERE id=?", (int(review_id),)).fetchone()
+            )
+        return review or {}
+
+    def list_reviews(self, decision: str | None = None, scope: str | None = None) -> list[dict[str, Any]]:
+        where: list[str] = []
+        params: list[Any] = []
+        if decision is not None and str(decision).strip():
+            dec = str(decision).strip().lower()
+            if dec not in REVIEW_DECISIONS:
+                raise MemoryValidationError("decision must be one of: deferred, admitted, refused")
+            where.append("decision=?")
+            params.append(dec)
+        if scope is not None and str(scope).strip():
+            where.append("scope=?")
+            params.append(normalize_memory_scope(scope))
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM memory_reviews{clause} ORDER BY created_at DESC, id DESC", params
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def build_recall_pack(self, query: str, *, token_budget: int = 600, session_id: str | None = None,
+                          workspace: str | None = None, task_class: str | None = None, limit: int = 5,
+                          scope: str | None = None, record_usage: bool = True) -> dict[str, Any]:
+        from .recall import build_recall_pack_for_store
+        return build_recall_pack_for_store(
+            self, query, token_budget=token_budget, session_id=session_id, workspace=workspace,
+            task_class=task_class, limit=limit, scope=scope, record_usage=record_usage,
+        )
 
     # -- summaries -----------------------------------------------------------
     def add_summary(self, session_id: str, content: str) -> int:

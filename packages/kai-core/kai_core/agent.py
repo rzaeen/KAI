@@ -64,6 +64,7 @@ class AgentLoop:
         routing_enabled: bool = False,
         routing_chains: dict[str, list[str]] | None = None,
         task_router: Any | None = None,
+        memory_recall_tokens: int = 600,
         memory_top_k: int = 5,
         max_provider_retries: int = 2,
         retry_backoff: float = 0.25,
@@ -89,6 +90,11 @@ class AgentLoop:
         normalized_chains = validate_routing_chains(routing_chains) if routing_chains is not None else default_routing_chains()
         self.routing_chains = normalized_chains if normalized_chains is not None else default_routing_chains()
         self.task_router = task_router or TaskRouter()
+        try:
+            recall_tokens = int(memory_recall_tokens)
+        except (TypeError, ValueError, OverflowError):
+            recall_tokens = 600
+        self.memory_recall_tokens = max(100, min(4000, recall_tokens))
         self.memory_top_k = memory_top_k
         self.max_provider_retries = max(0, int(max_provider_retries))
         self.retry_backoff = max(0.0, float(retry_backoff))
@@ -109,15 +115,38 @@ class AgentLoop:
                 title = user_text.strip().replace("\n", " ")[:60] or "New chat"
                 self.memory.set_title_if_empty(session_id, title)
 
-    def _relevant_memories(self, query: str) -> str:
-        if not self.memory or not hasattr(self.memory, "search_memories"):
+    def _relevant_memories(self, query: str, *, session_id: str | None = None,
+                           task_class: str | None = None) -> str:
+        if not self.memory:
+            return ""
+        build_fn = getattr(self.memory, "build_recall_pack", None)
+        if callable(build_fn):
+            try:
+                pack = build_fn(
+                    query,
+                    token_budget=self.memory_recall_tokens,
+                    session_id=session_id,
+                    workspace=self.workspace,
+                    task_class=task_class,
+                    limit=self.memory_top_k,
+                )
+                if isinstance(pack, dict) and isinstance(pack.get("items"), list):
+                    lines = [
+                        f"- {m.get('content')}"
+                        for m in pack["items"]
+                        if isinstance(m, dict) and m.get("content")
+                    ]
+                    return "\n".join(lines)
+            except Exception:
+                pass  # fall back to the simpler backend below
+        if not hasattr(self.memory, "search_memories"):
             return ""
         try:
             found = self.memory.search_memories(query, limit=self.memory_top_k)
         except Exception:
             return ""
         lines = [f"- {m['content']}" for m in found if m.get("content")]
-        return "\n".join(lines)[:4000]
+        return "\n".join(lines)[: max(0, self.memory_recall_tokens * 3)]
 
     def _skills_block(
         self,
@@ -386,7 +415,7 @@ class AgentLoop:
         )
         for loaded_skill in loaded_skills:
             yield {"type": "skill_loaded", **loaded_skill}
-        memory_block = self._relevant_memories(user_text)
+        memory_block = self._relevant_memories(user_text, session_id=session_id, task_class=task_class)
         if active_skills:
             # Whitelist of tools declared by skills, if any (skills may only narrow).
             allowed: list[str] | None = []

@@ -73,6 +73,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "skills_auto_route": True,
     "routing_enabled": False,
     "routing_chains": default_routing_chains(),
+    "memory_recall_tokens": 600,
 }
 
 EDITABLE_SETTINGS = {
@@ -80,6 +81,7 @@ EDITABLE_SETTINGS = {
     "auto_approve", "allowed_roots", "max_steps", "max_seconds",
     "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
     "revoked_skills_file", "skills_auto_route", "routing_enabled", "routing_chains",
+    "memory_recall_tokens",
 }
 
 
@@ -249,6 +251,12 @@ class AppContainer:
                             normalized = validate_routing_chains(v)
                             if normalized is not None:
                                 self.settings[k] = normalized
+                        elif k == "memory_recall_tokens":
+                            if not isinstance(v, bool):
+                                try:
+                                    self.settings[k] = max(100, min(4000, int(v)))
+                                except (TypeError, ValueError, OverflowError):
+                                    pass
                         else:
                             self.settings[k] = v
             except Exception:
@@ -320,6 +328,14 @@ class AppContainer:
                 if normalized is None:
                     continue  # ignore invalid chain safely, keep current
                 v = normalized
+            elif k == "memory_recall_tokens":
+                if isinstance(v, bool):
+                    continue
+                try:
+                    v = int(v)
+                except (TypeError, ValueError, OverflowError):
+                    continue  # ignore invalid value safely, keep current
+                v = max(100, min(4000, v))
             self.settings[k] = v
         self.save_settings()
         if "revoked_skills_file" in patch and getattr(self, "skills", None) is not None:
@@ -428,13 +444,16 @@ class AppContainer:
                   skills_auto_route: bool | None = None,
                   bot_id: str | None = None,
                   routing_enabled: bool | None = None,
-                  routing_chains: dict[str, list[str]] | None = None) -> AgentLoop:
+                  routing_chains: dict[str, list[str]] | None = None,
+                  memory_recall_tokens: int | None = None) -> AgentLoop:
         if skills_auto_route is None:
             skills_auto_route = bool(self.settings.get("skills_auto_route", True))
         if routing_enabled is None:
             routing_enabled = bool(self.settings.get("routing_enabled", False))
         if routing_chains is None:
             routing_chains = self.settings.get("routing_chains") if isinstance(self.settings.get("routing_chains"), dict) else default_routing_chains()
+        if memory_recall_tokens is None:
+            memory_recall_tokens = int(self.settings.get("memory_recall_tokens", 600))
         return self.bot_dispatcher.build_loop(
             bot_id,
             approval_callback=approval_callback,
@@ -445,6 +464,7 @@ class AppContainer:
             skills=skills,
             routing_enabled=routing_enabled,
             routing_chains=routing_chains,
+            memory_recall_tokens=memory_recall_tokens,
         )
 
     def build_loop(self, bot_id: str | None = None, **kwargs: Any) -> AgentLoop:
@@ -528,6 +548,7 @@ class AppContainer:
             max_output_tokens=int(self.settings.get("max_output_tokens", 2048)),
             skill_provider=skill_provider,
             skills_auto_route=False,
+            memory_recall_tokens=int(self.settings.get("memory_recall_tokens", 600)),
         )
         content = ""
         async for ev in loop.run(child_session_id, task, model_ref=model_ref, agent_mode=True,

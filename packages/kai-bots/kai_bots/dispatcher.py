@@ -95,6 +95,7 @@ class BotDispatcher:
         skills: Any | None = None,
         routing_enabled: bool | None = None,
         routing_chains: dict[str, list[str]] | None = None,
+        memory_recall_tokens: int | None = None,
     ) -> AgentLoop:
         profile = self._resolve_profile(bot_id)
         workspace, skill_view, tools_view, allowed_names = self._runtime(profile)
@@ -120,6 +121,8 @@ class BotDispatcher:
             routing_enabled = bool(settings.get("routing_enabled", False))
         if routing_chains is None:
             routing_chains = settings.get("routing_chains") if isinstance(settings.get("routing_chains"), dict) else {}
+        if memory_recall_tokens is None:
+            memory_recall_tokens = int(settings.get("memory_recall_tokens", 600))
         loop = AgentLoop(
             router=self.container.router,
             tools=tools_view,
@@ -139,6 +142,7 @@ class BotDispatcher:
             extra_system=build_persona_prompt(profile),
             routing_enabled=bool(routing_enabled),
             routing_chains=routing_chains,
+            memory_recall_tokens=int(memory_recall_tokens),
         )
         loop._bot_profile = profile  # informational for callers/tests
         loop._bot_tool_names = allowed_names

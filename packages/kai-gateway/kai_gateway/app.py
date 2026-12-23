@@ -104,6 +104,31 @@ class MemoryBody(BaseModel):
     content: str = Field(min_length=1)
     kind: str = "fact"
     tags: str = ""
+    reason: str | None = None
+    scope: str | None = "global"
+    project_path: str = ""
+    session_id: str = ""
+
+
+class MemoryProposalBody(BaseModel):
+    content: str = Field(min_length=1)
+    kind: str = "fact"
+    tags: str = ""
+    scope: str = "global"
+    reason: str | None = None
+    project_path: str = ""
+    session_id: str = ""
+
+
+class MemoryReviewDecisionBody(BaseModel):
+    reason: str | None = None
+    reviewer: str = "user"
+
+
+class MemoryRecallPreviewBody(BaseModel):
+    query: str = Field(min_length=1)
+    token_budget: int | None = None
+    scope: str | None = None
 
 
 class MemoryUpdateBody(BaseModel):
@@ -186,6 +211,7 @@ class SettingsBody(BaseModel):
     skills_auto_route: bool | None = None
     routing_enabled: bool | None = None
     routing_chains: dict[str, list[str]] | None = None
+    memory_recall_tokens: int | None = None
 
 
 def _default_web_dist() -> Path:
@@ -458,20 +484,101 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         return result
 
     # ---------------- memory ----------------
+    def _memory_error(exc: Exception) -> HTTPException:
+        status = 400
+        message = "invalid memory operation"
+        try:
+            from kai_memory import MemoryReviewConflict, MemoryReviewNotFound, MemoryValidationError
+            if isinstance(exc, (MemoryReviewNotFound, KeyError, LookupError)):
+                status = 404
+                message = getattr(exc, "message", None) or str(exc) or "memory review not found"
+            elif isinstance(exc, MemoryReviewConflict):
+                status = 409
+                message = getattr(exc, "message", None) or str(exc) or "memory review conflict"
+            elif isinstance(exc, (MemoryValidationError, ValueError)):
+                status = 400
+                message = getattr(exc, "message", None) or str(exc) or "invalid memory operation"
+        except Exception:
+            message = "invalid memory operation"
+        return HTTPException(status_code=status, detail=message)
+
     @app.get("/api/memories", dependencies=auth)
-    def list_memories(kind: str | None = None) -> dict[str, Any]:
-        return {"memories": container.memory.list_memories(kind)}
+    def list_memories(kind: str | None = None, scope: str | None = None) -> dict[str, Any]:
+        try:
+            return {"memories": container.memory.list_memories(kind, scope=scope)}
+        except ValueError as exc:
+            raise _memory_error(exc)
+
+    @app.get("/api/memories/reviews", dependencies=auth)
+    def list_memory_reviews(decision: str | None = None, scope: str | None = None) -> dict[str, Any]:
+        try:
+            return {"reviews": container.memory.list_reviews(decision=decision, scope=scope)}
+        except ValueError as exc:
+            raise _memory_error(exc)
 
     @app.get("/api/memories/search", dependencies=auth)
     def search_memories(q: str = Query(min_length=1), limit: int = 10) -> dict[str, Any]:
         return {"results": container.memory.search_memories(q, limit=max(1, min(limit, 50)))}
 
+    @app.post("/api/memories/proposals", dependencies=auth)
+    def propose_memory(body: MemoryProposalBody) -> dict[str, Any]:
+        try:
+            review = container.memory.propose_memory(
+                body.content, kind=body.kind, tags=body.tags, scope=body.scope or "global",
+                reason=body.reason, project_path=body.project_path, session_id=body.session_id,
+            )
+        except ValueError as exc:
+            raise _memory_error(exc)
+        return {"review": review}
+
+    @app.post("/api/memories/recall-preview", dependencies=auth)
+    def recall_preview(body: MemoryRecallPreviewBody) -> dict[str, Any]:
+        token_budget = body.token_budget
+        if token_budget is None:
+            token_budget = int(container.settings.get("memory_recall_tokens", 600))
+        try:
+            return container.memory.build_recall_pack(
+                body.query, token_budget=token_budget, workspace=str(container.workspace),
+                scope=body.scope, record_usage=False,
+            )
+        except ValueError as exc:
+            raise _memory_error(exc)
+
+    @app.post("/api/memories/reviews/{review_id}/admit", dependencies=auth)
+    def admit_memory_review(review_id: int, body: MemoryReviewDecisionBody | None = None) -> dict[str, Any]:
+        reason = body.reason if body is not None else None
+        if not isinstance(reason, str) or not reason.strip():
+            raise HTTPException(status_code=400, detail="reason is required")
+        reviewer = (body.reviewer if body is not None else None) or "user"
+        try:
+            review, memory = container.memory.admit_review(review_id, reason, reviewer=reviewer)
+        except (KeyError, LookupError, RuntimeError, ValueError) as exc:
+            raise _memory_error(exc)
+        return {"review": review, "memory": memory}
+
+    @app.post("/api/memories/reviews/{review_id}/refuse", dependencies=auth)
+    def refuse_memory_review(review_id: int, body: MemoryReviewDecisionBody | None = None) -> dict[str, Any]:
+        reason = body.reason if body is not None else None
+        if not isinstance(reason, str) or not reason.strip():
+            raise HTTPException(status_code=400, detail="reason is required")
+        reviewer = (body.reviewer if body is not None else None) or "user"
+        try:
+            review = container.memory.refuse_review(review_id, reason, reviewer=reviewer)
+        except (KeyError, LookupError, RuntimeError, ValueError) as exc:
+            raise _memory_error(exc)
+        return {"review": review}
+
     @app.post("/api/memories", dependencies=auth)
     def add_memory(body: MemoryBody) -> dict[str, Any]:
+        reason = (body.reason or "").strip() or "manual"
         try:
-            mid = container.memory.add_memory(body.content, body.kind, body.tags)
+            mid = container.memory.add_memory(
+                body.content, body.kind, body.tags,
+                scope=body.scope or "global", reason=reason,
+                project_path=body.project_path, session_id=body.session_id,
+            )
         except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+            raise _memory_error(e)
         return {"memory": container.memory.get_memory(mid)}
 
     @app.put("/api/memories/{memory_id}", dependencies=auth)
@@ -481,7 +588,7 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         try:
             mem = container.memory.update_memory(memory_id, content=body.content, kind=body.kind, tags=body.tags)
         except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+            raise _memory_error(e)
         return {"memory": mem}
 
     @app.delete("/api/memories/{memory_id}", dependencies=auth)
