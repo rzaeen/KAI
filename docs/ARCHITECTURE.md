@@ -2,7 +2,7 @@
 
 KAI is split into small, independently installable Python packages, one gateway, and a web/desktop frontend. Dependencies point inwards: `kai_core` knows nothing about providers, tools, databases or HTTP; everything else depends on it through protocols and plain dataclasses.
 
-Feature guides: [Skills](SKILLS.md) · [Bots](BOTS.md) · [Connections](CONNECTIONS.md). They mark every capability as available now (✅) or planned (⏳). The v0.1.0 tag is the release baseline; connections, channels and skills P0 described here are additions merged after it and are available in the current tree.
+Feature guides: [Skills](SKILLS.md) · [Bots](BOTS.md) · [Connections](CONNECTIONS.md). They mark every capability as available now (✅) or planned (⏳). The v0.1.0 tag is the release baseline; connections, channels and skills P0/P1 described here are additions merged after it and are available in the current tree.
 
 ## 1. Components
 
@@ -18,13 +18,13 @@ flowchart TB
     end
     subgraph Engine["Engine"]
         CT["kai-api AppContainer (composition root)"]
-        CORE["kai-core — AgentLoop, ModelRouter, PermissionEngine, ContextManager, RunBudget"]
+        CORE["kai-core — AgentLoop, ModelRouter, PermissionEngine, ContextManager, RunBudget, SkillRouter"]
     end
     subgraph Services["Services"]
         MODELS["kai-models — Ollama, OpenAI-compatible, Anthropic, ProviderStore"]
-        TOOLS["kai-tools — ToolRegistry + 8 builtin tools"]
+        TOOLS["kai-tools — ToolRegistry + builtin tools (incl. skills_list / skill_view)"]
         MEM["kai-memory — SQLite + FTS5"]
-        SKILLS["kai-skills — SKILL.md registry, catalog, installer, index"]
+        SKILLS["kai-skills — SKILL.md registry, catalog, installer, index, reference files"]
         CH["kai-channels — channel registry, config store, Telegram lifecycle"]
         AGENTS["kai-agents — DelegationManager"]
         SCHED["kai-scheduler — jobs + asyncio loop"]
@@ -54,11 +54,11 @@ flowchart TB
 
 | Package | Module | Responsibility | Public API |
 |---|---|---|---|
-| `kai-core` | `kai_core` | Types, agent loop, budgets, context fitting, permission engine, model router, prompt builder | `AgentLoop`, `PermissionEngine`, `ModelRouter`, `Message`, `Tool`, `ToolContext`, `RunBudget` |
+| `kai-core` | `kai_core` | Types, agent loop, budgets, context fitting, permission engine, model router, deterministic skill router, prompt builder | `AgentLoop`, `PermissionEngine`, `ModelRouter`, `SkillRouter`, `RouteDecision`, `Message`, `Tool`, `ToolContext`, `RunBudget` |
 | `kai-models` | `kai_models` | Provider adapters over `httpx` with streaming; settings/keys store | `OllamaProvider`, `OpenAICompatProvider`, `AnthropicProvider`, `ProviderStore`, `build_providers` |
 | `kai-memory` | `kai_memory` | SQLite + FTS5 store for sessions, messages, memories, summaries; secret detection | `MemoryStore`, `contains_secret`, `redact_secrets` |
-| `kai-tools` | `kai_tools` | `ToolRegistry` and builtin tool implementations | `create_default_registry`, `ToolRegistry`, builtin tool classes |
-| `kai-skills` | `kai_skills` | Loader v2 (categories, support folders), index builder, revocation/disable lists, catalog, safe package installer/lock, static scanner, 23 built-in skills | `SkillsRegistry`, `Skill`, `validate_skill`, `SkillPackageManager`, `scan_skill_files`, `build_skill_index`, `builtin_skills_dir` |
+| `kai-tools` | `kai_tools` | `ToolRegistry` and builtin tool implementations, including read-only `skills_list` and `skill_view` | `create_default_registry`, `ToolRegistry`, `SkillsListTool`, `SkillViewTool`, builtin tool classes |
+| `kai-skills` | `kai_skills` | Loader v2 (categories, support folders), index builder, revocation/disable lists, catalog, safe package installer/lock, static scanner, 23 built-in skills, safe reference reads | `SkillsRegistry`, `Skill`, `validate_skill`, `SkillPackageManager`, `scan_skill_files`, `build_skill_index`, `builtin_skills_dir`, `SkillsListTool`, `SkillViewTool` |
 | `kai-agents` | `kai_agents` | Parallel subagent delegation with limits | `DelegationManager`, `DelegationLimits`, `DelegateTaskTool` |
 | `kai-scheduler` | `kai_scheduler` | SQLite job store, schedule computation, async tick loop | `Scheduler`, `SchedulerStore`, `compute_next`, `validate_schedule` |
 | `kai-gateway` | `kai_gateway` | FastAPI application: REST resources, chat WebSocket, notifications, static web app | `create_app(container, token=..., web_dist=...)` |
@@ -74,7 +74,7 @@ Each package has its own `pyproject.toml`, version `0.1.0`, Apache-2.0 license.
 
 1. Resolve `provider:model` through `ModelRouter` (explicit reference or active selection).
 2. Ensure the session exists and store the user message (redacting secrets).
-3. Load history, build the system prompt: identity, safety rules, time, workspace, available tools, relevant memories (FTS5 search), the lightweight skills index (built from enabled skills, ~1200-token budget; emits `skill_index`), and explicitly activated skill instructions (`--skill` / `skill_names`, emits `skill_loaded`).
+3. Load history, build the system prompt: identity, safety rules, time, workspace, available tools, relevant memories (FTS5 search), the lightweight skills index (built from enabled skills, ~1200-token budget; emits `skill_index`), and skill instructions for the turn. Explicit selection (`--skill` / `skill_names`) always wins; otherwise, when `skills_auto_route` is true (default), the deterministic `SkillRouter` may auto-load one confident match (`reason: "auto_route"`) or emit `skill_candidates` on ambiguity without loading anything. Loaded skills emit `skill_loaded`.
 4. Bounded loop (`RunBudget`: `max_steps`, `max_seconds`, `max_tool_calls`, `max_tokens`):
    1. Fit history to the context window (`ContextManager`, keeps newest user/assistant/tool groups; drops orphan tool results).
    2. Stream from the provider; forward `token` events.
@@ -98,7 +98,8 @@ Events over WebSocket:
 | `error` | `code`, `message` |
 | `cancelled` | `session_id` (client sends `{"type":"cancel"}`) |
 | `skill_index` | `count`, `tokens` — emitted when the automatic skills index is injected |
-| `skill_loaded` | `name`, `version`, `category`, `source`, `chars`, `truncated` — one per explicitly activated skill |
+| `skill_loaded` | `name`, `version`, `category`, `source`, `chars`, `included_chars`, `truncated`, `reason` (`explicit` / `auto_route`), `score`, `matched_triggers`, `matched_by` — one per loaded skill |
+| `skill_candidates` | `candidates` (each: `name`, `score`, `bm25`, `trigger_score`, `matched_triggers`, `matched_terms`, `matched_by`), `names`, `reason`, `score`, `margin` — emitted on ambiguous routing without loading |
 | `done` | `content`, `session_id`, `usage`, `steps`, `run_id` |
 
 Client → server messages: `user_message {session_id?, text, agent_mode, model?, skill_names?}`, `approval_response`, `cancel`, `ping`.
@@ -153,9 +154,9 @@ Storage directory (`<data_dir>`): `kai.db`, `scheduler.db`, `providers.json`, `s
 
 `SKILL.md` = YAML frontmatter (`name`, `version`, `description`; optional `tools`, `dependencies`, `category`, `tags`, `triggers`, `platforms`, `related_skills`, `requires_tools`, `author`, `license`, `source`) + markdown instructions. The loader v2 discovers both `<name>/SKILL.md` and `<category>/<name>/SKILL.md` under `builtin_skills/` and the user skills dir, and safely lists support folders `references/`, `templates/`, `assets/`, `scripts/` (no symlinks, no escapes, 1 MB/file, 5 MB and 200 files total). Validation checks name, semver, description/instructions length, known tool names, optional list bounds and directory containment. Built-in skills (23: 5 core + 18 original Arabic-first skills in 6 categories) ship inside `kai_skills/builtin_skills` and cannot be deleted or shadowed by user skills.
 
-Every turn the agent injects a deterministic, budgeted skills index (`index.py`, default 1200 tokens; sorted, short descriptions capped at 100 chars; degrades full → compact → names by category → trimmed names). Disabled, revoked or invalid skills are excluded from the index and from loading. Explicitly activated skills (`--skill` / `skill_names`) inject their full instructions (each truncated to 4000 chars), emit `skill_loaded`, and narrow the offered tool set to the union of their declared `tools` (a skill without `tools` does not restrict). Skills never carry permissions of their own.
+Every turn the agent injects a deterministic, budgeted skills index (`index.py`, default 1200 tokens; sorted, short descriptions capped at 100 chars; degrades full → compact → names by category → trimmed names). Disabled, revoked or invalid skills are excluded from the index and from loading. Explicitly activated skills (`--skill` / `skill_names`) always win: they inject their instructions (each truncated to 4000 chars), emit `skill_loaded` with `reason: "explicit"`, and narrow the offered tool set to the union of their declared `tools` (a skill without `tools` does not restrict). With no explicit selection and `skills_auto_route` enabled (default `true` in `/api/settings`), `SkillRouter` normalises Arabic/English text, scores declared `triggers` (weighted highest) and BM25 over name/description/tags/triggers, and uses confidence thresholds plus a margin over the runner-up to decide `load_one`, `suggest` (up to 3 candidates, emitted as `skill_candidates`) or `none`; it never calls a model and excludes disabled, revoked and untrusted skills. Skills never carry permissions of their own.
 
-The P0 management surface is available: catalog (`GET /api/skills/catalog`), install (`POST /api/skills/install`) from local folder/zip or GitHub `owner/repo@commit` (branch/tag only with explicit `allow_branch`), update, enable/disable via `disabled_skills.json`, file listing, a lock file (`skills_lock.json`), and a static safety scanner that refuses `dangerous` packages by default. The CLI exposes `kai skills list|show|catalog|install|update|enable|disable|uninstall`. Skills also have a KAI-native local revocation list (`revoked_skills.json`). Planned for P1 (not implemented): `skills_list`/`skill_view` read-only tools, on-demand reference loading, a deterministic Arabic/English skill router, and catalog/install/disable controls in the web panel — see [SKILLS.md](SKILLS.md).
+The P0 management surface is available: catalog (`GET /api/skills/catalog`), install (`POST /api/skills/install`) from local folder/zip or GitHub `owner/repo@commit` (branch/tag only with explicit `allow_branch`), update, enable/disable via `disabled_skills.json`, file listing, a lock file (`skills_lock.json`), and a static safety scanner that refuses `dangerous` packages by default. The CLI exposes `kai skills list|show|catalog|install|update|enable|disable|uninstall`. Skills also have a KAI-native local revocation list (`revoked_skills.json`). The web Skills panel exposes both Installed and Catalog tabs with filters, a secure install dialog (GitHub/folder/ZIP with scanner results and an explicit dangerous override), enable/disable, update with `force`, files/references listing, and raw `SKILL.md`. The P1 agent surface is also available: `skills_list()` (compact index within 1200 tokens) and `skill_view(name, file_path=None)` (read-only, `read` permission with no approval, path jail with symlink refusal, 4000-char skill body and 60,000-char resource caps, disabled/revoked/untrusted skills refused); `skill_view` can read `references/` file contents, while `GET /api/skills/{name}/files` returns `path`/`kind`/`size` metadata only and does not return file contents yet. See [SKILLS.md](SKILLS.md).
 
 ## 8. Subagents
 
@@ -181,7 +182,7 @@ i18n: `src/i18n.tsx` holds typed `ar` and `en` dictionaries (`Record<Key,string>
 
 API client: `src/api.ts` uses relative URLs in the browser (same origin as the gateway), or `http://127.0.0.1:8765` inside Tauri, or `VITE_KAI_API` when set. Optional token is stored in `localStorage["kai_token"]` and sent as a bearer header / WS query param.
 
-`ConnectionsPanel` and the Connections sidebar entry (12 Vitest tests) are live against `/api/connections`: Telegram card with hidden token input, numeric allowlists, `getMe` test, enable/disable switch, pending requests with Allow, disconnect confirmation, and coming-soon cards for the other channels. `SkillsPanel` surfaces source trust, revoked skills, validation/revocation errors and instruction text; catalog/install/disable buttons are not in the UI yet (available via REST and CLI). The bots interface (`BotsPanel`) is planned and not present. See [CONNECTIONS.md](CONNECTIONS.md) and [BOTS.md](BOTS.md).
+`ConnectionsPanel` and the Connections sidebar entry (12 Vitest tests) are live against `/api/connections`: Telegram card with hidden token input, numeric allowlists, `getMe` test, enable/disable switch, pending requests with Allow, disconnect confirmation, and coming-soon cards for the other channels. `SkillsPanel` has Installed/Catalog tabs, search and category/status filters, a secure install dialog (GitHub/folder/ZIP with scan results), enable/disable, update with `force`, files/references, raw `SKILL.md`, source trust, revoked skills, validation/revocation errors, and instruction text. The bots interface (`BotsPanel`) is planned and not present. See [CONNECTIONS.md](CONNECTIONS.md) and [BOTS.md](BOTS.md).
 
 ## 12. Desktop shell
 
@@ -235,11 +236,11 @@ After the first release-gate pass, two workstreams hardened the backend and the 
 
 ## 16. Available additions and planned work: Skills, Bots and Connections
 
-The v0.1.0 tag shipped: 5 builtin skills + user create/delete with the basic `SKILL.md` loader, no bot profiles, the Telegram CLI bridge, and the REST surface in §10. The following are **available now** in the current tree (covered by pytest 272 passed + 2 skipped live-Ollama, Vitest 50/50, Playwright E2E 9/9, with a passing web build):
+The v0.1.0 tag shipped: 5 builtin skills + user create/delete with the basic `SKILL.md` loader, no bot profiles, the Telegram CLI bridge, and the REST surface in §10. The following are **available now** in the current tree (covered by pytest 301 passed + 2 skipped live-Ollama, Vitest 58/58, Playwright E2E 9/9, with a passing web build):
 
-- **Skills P0 (✅ available):** loader v2 with categories and support folders, budgeted progressive-disclosure index in the system prompt, safe installer/catalog with lock file and static scanner, reversible disable list, full `/api/skills` surface and `kai skills` CLI, 18 original Arabic-first skills (23 built-ins total), and the enriched SkillsPanel (source trust, revoked list, errors, instruction text). Not yet in the web panel: catalog/install/disable buttons (use REST or CLI). See [SKILLS.md](SKILLS.md).
+- **Skills P0 (✅ available):** loader v2 with categories and support folders, budgeted progressive-disclosure index in the system prompt, safe installer/catalog with lock file and static scanner, reversible disable list, full `/api/skills` surface and `kai skills` CLI, 18 original Arabic-first skills (23 built-ins total), and the full SkillsPanel (Installed/Catalog tabs, filters, secure install dialog with scan results, enable/disable, update, files/references, raw `SKILL.md`, source trust, revoked list, errors, instruction text). The REST file listing returns metadata only; reference file contents are available to the agent through `skill_view` (P1). See [SKILLS.md](SKILLS.md).
+- **Skills P1 (✅ available):** read-only agent tools `skills_list` (compact index within 1200 tokens) and `skill_view` (safe `SKILL.md` and reference-file reads inside the skill folder with path/symlink/size guards, `read` permission without approval); the deterministic Arabic/English `SkillRouter` (normalisation, weighted triggers, BM25, confidence thresholds and margin; `load_one` / `suggest` up to 3 / `none`); `skills_auto_route` setting defaulting to `true`; `skill_loaded` events with `reason`/`score` and `skill_candidates` events; and explicit `--skill`/`skill_names` always taking precedence. See [SKILLS.md](SKILLS.md).
 - **Connections — Telegram (✅ available):** `packages/kai-channels` and `/api/connections` manage the Telegram bridge inside `kai serve` (auto-start when `enabled=true` with a saved token; stop on shutdown), with write-only hidden token, numeric allowlists (empty = answers nobody), real `getMe` test, pending requests (max 20) with Allow, and disconnect; `ConnectionsPanel` works live (12 Vitest tests). Verified live against `@Aerrzaeen_bot` (`running=true`, `token_set=true`, `getMe` ok). See [CONNECTIONS.md](CONNECTIONS.md).
-- **Skills P1 (⏳ planned):** `skills_list`/`skill_view` read-only tools, on-demand reference loading, deterministic Arabic/English skill router with token budgets and `skill_loaded`/`skill_candidates` events, and catalog/install/disable controls in the Skills panel. See [SKILLS.md](SKILLS.md).
 - **Bots (P2, ⏳ planned):** `packages/kai-bots` with profiles (persona, model, per-bot skills, workspace subdir, approval policy), default-bot migration, original templates, multi-bot Telegram bridge and group rules, REST `/api/bots`, `kai bots ...`, BotsPanel. No bot framework exists in the current tree. See [BOTS.md](BOTS.md).
 - **More channels (P3, ⏳ planned):** Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams adapters over the now-available `ChannelAdapter`/`ChannelRegistry` layer; today they are registered as coming-soon cards (`available: false`) whose API actions return 400, and unknown channels return 404. See [CONNECTIONS.md](CONNECTIONS.md).
 

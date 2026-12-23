@@ -32,15 +32,15 @@ cd apps/web && npm run dev     # open http://127.0.0.1:5173
 | Integration | pytest + FastAPI `TestClient` | REST + WebSocket flows: chat, tool calls, approval grant/reject, models/providers, memory, skills catalog/install/enable/disable, `/api/connections` save/test/allow/delete for Telegram and upcoming channels, tasks, uploads, settings |
 | Security | pytest | workspace escape variants, hard deny-list never prompts, dangerous always needs approval, auth token, secret masking, skill fencing, skill package zip-slip/scanner, token never leaked by connections API |
 | Live model | pytest (opt-in) | `KAI_TEST_OLLAMA=1` real Ollama streaming and a real tool call |
-| Frontend | Vitest + Testing Library (jsdom) | 50 tests: i18n dictionary parity + RTL/LTR switch, message conversion, API client, ChatView (welcome, markdown, Enter send, approval card, stop, tool chips), Sidebar navigation, SkillsPanel (8), ConnectionsPanel (12) |
+| Frontend | Vitest + Testing Library (jsdom) | 58 tests: i18n dictionary parity + RTL/LTR switch, message conversion, API client, ChatView (welcome, markdown, Enter send, approval card, stop, tool chips), Sidebar navigation, SkillsPanel (16: tabs, filters, install dialog/scan, enable/disable, update, files/references, raw text), ConnectionsPanel (12) |
 | E2E | Playwright (Chromium) | Real browser against a real gateway process with a scripted model: RTL welcome, chat streaming, tool approval, file creation, panels, language switch |
 
 Run:
 
 ```bash
-python -m pytest                                    # 272 passed, 2 skipped (live Ollama)
+python -m pytest                                    # 301 passed, 2 skipped (live Ollama)
 KAI_TEST_OLLAMA=1 KAI_TEST_MODEL=qwen2.5:3b python -m pytest tests/integration/test_ollama_live.py
-cd apps/web && npm test                              # 50 Vitest tests
+cd apps/web && npm test                              # 58 Vitest tests
 python -m pytest tests/e2e -m e2e                   # requires: pip install playwright && playwright install chromium
 ```
 

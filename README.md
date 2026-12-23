@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/version-0.1.0-00C2FF?style=for-the-badge" alt="الإصدار 0.1.0" />
   <img src="https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge" alt="رخصة Apache 2.0" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/tests-272_pytest_%C2%B7_50_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="الاختبارات" />
+  <img src="https://img.shields.io/badge/tests-301_pytest_%C2%B7_58_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="الاختبارات" />
   <img src="https://img.shields.io/badge/interface-Arabic_first-00C2FF?style=for-the-badge" alt="عربي أولاً" />
 </p>
 
@@ -55,19 +55,19 @@
 | الأدوات: `file_manager`، `terminal`، `python_runner`، `git`، `web_search`، `http_request`، `system_info`، `browser` (Playwright)، `delegate_task` | ✅ (أداة المتصفح تحتاج تثبيت Playwright الاختياري) |
 | الصلاحيات: قراءة تلقائية، كتابة وتشغيل بموافقة، عمليات خطرة بموافقة صريحة، قائمة منع صلبة للأوامر المدمّرة، وسجن مجلد العمل | ✅ |
 | الذاكرة: محادثات وحقائق وتفضيلات وملخصات جلسات، بحث FTS5 عربي وإنجليزي، إخفاء الأسرار ورفض تخزينها | ✅ |
-| المهارات: 23 مهارة مدمجة أصلية (5 أساسية + 18 في 6 فئات)، `SKILL.md` مع تحقق موسّع وفئات ومجلدات دعم، فهرس خفيف تلقائي في رسالة النظام، كتالوج ومثبّت آمن (مجلد/ZIP/GitHub@commit) وقفل وفاحص وتعطيل/تمكين وتحديث وإزالة، وأوامر `kai skills` وواجهة REST، وإنشاء/حذف مهارات المستخدم؛ والمهارة تضيّق الأدوات ولا توسّعها ([docs/SKILLS.md](docs/SKILLS.md)) | ✅ (أدوات `skills_list`/`skill_view` وموجّه المهارات العربي/الإنجليزي وأزرار الكتالوج في اللوحة مخططة P1) |
+| المهارات: 23 مهارة مدمجة أصلية (5 أساسية + 18 في 6 فئات)، `SKILL.md` مع تحقق موسّع وفئات ومجلدات دعم، فهرس خفيف تلقائي في رسالة النظام، كتالوج ومثبّت آمن (مجلد/ZIP/GitHub@commit) وقفل وفاحص وتعطيل/تمكين وتحديث وإزالة، وأوامر `kai skills` وواجهة REST، وإنشاء/حذف مهارات المستخدم؛ أداتا `skills_list` و`skill_view` للوكيل (قراءة بلا موافقة وقراءة آمنة للمراجع داخل مجلد المهارة)، وموجّه مهارات عربي/إنجليزي حتمي (triggers + BM25 + عتبات، تحميل أو اقتراح حتى 3 مرشحين أو لا شيء) مع `skills_auto_route` الافتراضي `true` وحدثي `skill_loaded` (مع reason/score) و`skill_candidates`، والاختيار الصريح `--skill`/`skill_names` يتقدّم دائماً؛ والمهارة تضيّق الأدوات ولا توسّعها ([docs/SKILLS.md](docs/SKILLS.md)) | ✅ (لوحة المهارات: تبويبا المثبتة والكتالوج، بحث وتصفية بالفئة والحالة، حوار تثبيت آمن من GitHub/مجلد/ZIP مع عرض الفحص وتجاوز التحذير بعد تأكيد صريح، تفعيل/تعطيل، تحديث مع خيار التجاوز عند التعديل المحلي، الملفات والمراجع والنص الخام) |
 | الوكلاء الفرعيون: تفويض متوازٍ، جلسات فرعية معزولة ومخفية من السجل، حدود ومهل | ✅ |
 | المجدول: مهام مرة واحدة أو كل فترة أو Cron، إيقاف مؤقت واستئناف، سجل تنفيذ، وإشعارات واجهة | ✅ |
 | البوابة: FastAPI REST + WebSocket للبث وبطاقات الموافقة، محلية افتراضياً، ورمز حامل اختياري للشبكة المحلية | ✅ |
-| الواجهة: محادثة، سجل، مسودات لكل محادثة، محادثات مثبتة، طابور رسائل محلي، مهام، مهارات (مع حالة السحب والثقة والأخطاء)، الربط، ذاكرة، نماذج، أدوات، إعدادات، وصحة النظام | ✅ |
+| الواجهة: محادثة، سجل، مسودات لكل محادثة، محادثات مثبتة، طابور رسائل محلي، مهام، مهارات (المثبتة والكتالوج، بحث وتصفية، تثبيت آمن مع الفحص، تفعيل/تعطيل وتحديث، الملفات والمراجع والنص الخام)، الربط، ذاكرة، نماذج، أدوات، إعدادات، وصحة النظام | ✅ |
 | هيكل سطح المكتب: Tauri 2 مع مُثبّت Windows NSIS | ✅ |
 | سطر الأوامر: `kai serve`، `kai chat`، `kai telegram`، `kai skills`، `kai doctor`، `kai models`، `kai version` | ✅ |
 | جسر تلغرام الأصلي: long polling بلا webhook، قائمة سماح للمستخدمين/المحادثات، جلسة مستقلة لكل محادثة، وأوامر `/start` و`/help` و`/new`، وموافقات بأزرار Inline مربوطة بصاحب الطلب | ✅ (يحتاج توكن BotFather — [docs/TELEGRAM.md](docs/TELEGRAM.md)) |
 | قسم «الربط والتكاملات» داخل التطبيق: مدخل «الربط» ولوحة `ConnectionsPanel` (بطاقة تلغرام: توكن مخفي لا يُعاد، قائمة سماح، اختبار `getMe` حقيقي، تشغيل/إيقاف، طلبات معلقة وزر «سماح»، قطع اتصال بتأكيد) وبطاقات القنوات القادمة «قريباً» | ✅ متوفر الآن (12 اختبار واجهة، وتحقّق حي على @Aerrzaeen_bot) — [docs/CONNECTIONS.md](docs/CONNECTIONS.md) |
 | خادم قسم الربط: `packages/kai-channels` و`/api/connections` (حالة كاملة دون التوكن، حفظ/اختبار/سماح/قطع اتصال، وتشغيل تلقائي لجسر تلغرام داخل `kai serve` عند `enabled=true`) | ✅ متوفر الآن ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
-| تطوير المهارات P0: فئات ومراجع، 18 مهارة أصلية جديدة (المجموع 23)، فهرس في البرومبت، كتالوج ومثبّت آمن وقفل وفاحص وتعطيل عبر API وCLI | ✅ متوفر الآن · ⏳ أدوات `skills_list`/`skill_view` والموجّه مخططان ([docs/SKILLS.md](docs/SKILLS.md)) |
+| تطوير المهارات P0+P1: فئات ومراجع، 18 مهارة أصلية جديدة (المجموع 23)، فهرس في البرومبت، كتالوج ومثبّت آمن وقفل وفاحص وتعطيل عبر API وCLI؛ وأداتا `skills_list`/`skill_view` والموجّه الحتمي العربي/الإنجليزي (`skill_router`) وإعداد `skills_auto_route` (افتراضياً `true`) وأحداث `skill_loaded` و`skill_candidates` | ✅ متوفر الآن ([docs/SKILLS.md](docs/SKILLS.md)) |
 | بوتات KAI (ملف تعريف وشخصية ونموذج ومهارات لكل بوت، وتعدد بوتات تلغرام) | ⏳ مخطَّط — لم يبدأ تنفيذه بعد ([docs/BOTS.md](docs/BOTS.md)) |
-| الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 272 اختبار pytest ناجحاً + 2 مُتخطّيان بدون Ollama الحي · 50 Vitest · 9 E2E |
+| الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 301 اختبار pytest ناجحاً + 2 مُتخطّيان بدون Ollama الحي · 58 Vitest · 9 E2E |
 | قنوات Discord وWhatsApp وSlack وSignal والبريد الإلكتروني وSMS وMatrix وMicrosoft Teams | ⏳ قادمة، غير منفّذة — تظهر «قريباً» ولا تقبل أي تفعيل ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
 | الذاكرة المتجهية، الصوت، وحزم لكل الأنظمة | ⏳ إصدارات لاحقة، انظر [ROADMAP.md](ROADMAP.md) |
 
@@ -187,7 +187,7 @@ kai skills disable research && kai skills enable research
 kai skills uninstall my-skill
 ```
 
-المكتبة المدمجة تضم **23 مهارة أصلية** (5 أساسية + 18 في 6 فئات)، والفهرس الخفيف يُحقن تلقائياً في رسالة النظام، وتُحمَّل تعليمات المهارة كاملة عند تفعيلها صراحة (`kai chat --skill NAME`). راجع [docs/SKILLS.md](docs/SKILLS.md).
+المكتبة المدمجة تضم **23 مهارة أصلية** (5 أساسية + 18 في 6 فئات)، والفهرس الخفيف يُحقن تلقائياً في رسالة النظام، وتُحمَّل تعليمات المهارة عند تفعيلها صراحة (`kai chat --skill NAME`) أو تلقائياً عبر الموجّه الحتمي (عربي/إنجليزي) عند تفعيل `skills_auto_route` (افتراضياً `true`)، مع إمكانية قراءة المهارات والمراجع عبر أداتي `skills_list` و`skill_view`. راجع [docs/SKILLS.md](docs/SKILLS.md).
 
 ## المعمارية
 
@@ -258,7 +258,7 @@ pip install playwright && python -m playwright install chromium
 python -m pytest tests/e2e
 ```
 
-نتيجة الاختبارات الحالية: **272 اختبار pytest ناجحاً + اختباران مُتخطّيان** (اختبارا Ollama الحيّان يُتخطيان تلقائياً دون `KAI_TEST_OLLAMA=1`)، **50 اختبار Vitest** (منها 12 للوحة الربط و8 للمهارات)، **9 اختبارات Playwright E2E**، وبناء الواجهة ناجح. لقطة إصدار v0.1.0 الأصلية في [PROJECT_STATUS.md](PROJECT_STATUS.md).
+نتيجة الاختبارات الحالية: **301 اختبار pytest ناجحاً + اختباران مُتخطّيان** (اختبارا Ollama الحيّان يُتخطيان تلقائياً دون `KAI_TEST_OLLAMA=1`)، **58 اختبار Vitest** (منها 12 للوحة الربط و16 للمهارات)، **9 اختبارات Playwright E2E**، وبناء الواجهة ناجح. لقطة إصدار v0.1.0 الأصلية في [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## سطح المكتب (Tauri)
 
@@ -289,9 +289,9 @@ npm run build             # المُثبّت في src-tauri/target/release/bundl
 
 ## خارطة الطريق
 
-**متوفر الآن (أُضيف بعد إصدار v0.1.0):** قسم «الربط والتكاملات» كاملاً في التطبيق والخادم (`packages/kai-channels` + `/api/connections`) مع تشغيل/إيقاف جسر تلغرام تلقائياً داخل `kai serve` والطلبات المعلقة وزر «سماح»؛ ومهارات P0 (الفئات والمراجع، الفهرس التلقائي، الكتالوج والمثبّت الآمن والقفل والفاحص والتعطيل، API وCLI، و18 مهارة أصلية ليصبح المجموع 23). التفاصيل: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md).
+**متوفر الآن (أُضيف بعد إصدار v0.1.0):** قسم «الربط والتكاملات» كاملاً في التطبيق والخادم (`packages/kai-channels` + `/api/connections`) مع تشغيل/إيقاف جسر تلغرام تلقائياً داخل `kai serve` والطلبات المعلقة وزر «سماح»؛ ومهارات P0 (الفئات والمراجع، الفهرس التلقائي، الكتالوج والمثبّت الآمن والقفل والفاحص والتعطيل، API وCLI، و18 مهارة أصلية ليصبح المجموع 23)؛ ومهارات P1 (أداتا `skills_list` و`skill_view` للوكيل، والموجّه الحتمي العربي/الإنجليزي `skill_router`، وإعداد `skills_auto_route` الافتراضي `true`، وحدثا `skill_loaded` و`skill_candidates`، والاختيار الصريح `--skill`/`skill_names` يتقدّم دائماً). التفاصيل: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md).
 
-**مخطط:** أدوات `skills_list`/`skill_view` وتحميل المرجعيات عند الطلب وموجّه المهارات العربي/الإنجليزي ([docs/SKILLS.md](docs/SKILLS.md))؛ بوتات KAI بملفات تعريف وشخصيات ومهارات لكل بوت وتعدد بوتات تلغرام ([docs/BOTS.md](docs/BOTS.md))؛ قنوات Discord وWhatsApp وSlack وSignal والبريد وSMS وMatrix وMicrosoft Teams (قادمة ولا تعمل الآن)؛ وفي `v0.2.0`: توجيه النماذج حسب نوع المهمة، مراجعة الذاكرة بأسباب مكتوبة وحدود رموز، مخططات مهام DAG وأهداف مستمرة، سجل أدلة قبل إعلان الإنجاز، عزل التنفيذ في حاويات، وتصدير المحادثات. التفاصيل في [ROADMAP.md](ROADMAP.md).
+**مخطط:** بوتات KAI بملفات تعريف وشخصيات ومهارات لكل بوت وتعدد بوتات تلغرام ([docs/BOTS.md](docs/BOTS.md))؛ قنوات Discord وWhatsApp وSlack وSignal والبريد وSMS وMatrix وMicrosoft Teams (قادمة ولا تعمل الآن)؛ وفي `v0.2.0`: توجيه النماذج حسب نوع المهمة، مراجعة الذاكرة بأسباب مكتوبة وحدود رموز، مخططات مهام DAG وأهداف مستمرة، سجل أدلة قبل إعلان الإنجاز، عزل التنفيذ في حاويات، وتصدير المحادثات. التفاصيل في [ROADMAP.md](ROADMAP.md).
 
 ## المساهمة
 
