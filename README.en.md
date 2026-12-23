@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/kai-icon-256.png" width="128" alt="KAI logo" />
+  <img src="assets/brand/kai-logo.png" width="112" alt="KAI logo" />
 </p>
 
 <h1 align="center">KAI · كاي</h1>
@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="README.md">العربية</a> ·
+  <a href="docs/RUN_GUIDE.ar.md">Run guide</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a> ·
   <a href="docs/RELEASE_NOTES_v0.1.0.md">Release notes</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
@@ -61,16 +62,21 @@
 | Tests: pytest, Vitest, Playwright E2E, GitHub Actions CI | ✅ 130 pytest (plus 2 live Ollama tests when enabled) · 30 Vitest · 9 E2E |
 | Messaging bots, vector memory, voice, installers for every OS | ⏳ later releases, see [ROADMAP.md](ROADMAP.md) |
 
-<details>
-<summary>Extra screenshot: settings and security</summary>
+## App screenshots
 
-![KAI settings](docs/screenshots/02-settings-en.png)
-
-</details>
+| Chat | Settings |
+|:---:|:---:|
+| ![KAI chat](docs/screenshots/01-chat-ar.png) | ![KAI settings](docs/screenshots/02-settings-ar.png) |
+| **Skills** | **Tasks** |
+| ![KAI skills](docs/screenshots/04-skills-ar.png) | ![KAI tasks](docs/screenshots/05-tasks-ar.png) |
+| **Memory** | **Home** |
+| ![KAI memory](docs/screenshots/06-memory-ar.png) | ![KAI home](docs/screenshots/07-home-ar.png) |
 
 ## Quick start
 
 Requirements: **Python 3.11+**, **Node.js 20+** only to build the web UI, and **Ollama** optionally for local models.
+
+For the full step-by-step Windows guide (Arabic): [docs/RUN_GUIDE.ar.md](docs/RUN_GUIDE.ar.md).
 
 ```bash
 git clone https://github.com/rzaeen/KAI.git

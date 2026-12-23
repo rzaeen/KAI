@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/kai-icon-256.png" width="128" alt="KAI logo" />
+  <img src="assets/brand/kai-logo.png" width="112" alt="KAI logo" />
 </p>
 
 <h1 align="center">KAI · كاي</h1>
@@ -11,6 +11,7 @@
 
 <p align="center">
   <a href="README.en.md">English</a> ·
+  <a href="docs/RUN_GUIDE.ar.md">دليل التشغيل</a> ·
   <a href="docs/ARCHITECTURE.md">المعمارية</a> ·
   <a href="docs/RELEASE_NOTES_v0.1.0.md">ملاحظات الإصدار</a> ·
   <a href="ROADMAP.md">خارطة الطريق</a> ·
@@ -61,16 +62,21 @@
 | الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 130 pytest (واختبارا Ollama حيّان عند تفعيلهما) · 30 Vitest · 9 E2E |
 | بوتات المراسلة، الذاكرة المتجهية، الصوت، وحزم لكل الأنظمة | ⏳ إصدارات لاحقة، انظر [ROADMAP.md](ROADMAP.md) |
 
-<details>
-<summary>لقطة إضافية: الإعدادات والأمان</summary>
+## لقطات من التطبيق
 
-![إعدادات كاي](docs/screenshots/02-settings-en.png)
-
-</details>
+| المحادثة | الإعدادات |
+|:---:|:---:|
+| ![محادثة كاي](docs/screenshots/01-chat-ar.png) | ![إعدادات كاي](docs/screenshots/02-settings-ar.png) |
+| **المهارات** | **المهام** |
+| ![المهارات](docs/screenshots/04-skills-ar.png) | ![المهام](docs/screenshots/05-tasks-ar.png) |
+| **الذاكرة** | **الشاشة الرئيسية** |
+| ![الذاكرة](docs/screenshots/06-memory-ar.png) | ![الشاشة الرئيسية](docs/screenshots/07-home-ar.png) |
 
 ## البدء السريع
 
 المتطلبات: **Python 3.11+**، و**Node.js 20+** لبناء الواجهة فقط، و**Ollama** اختياري للنماذج المحلية.
+
+للدليل الكامل خطوة بخطوة على Windows: [docs/RUN_GUIDE.ar.md](docs/RUN_GUIDE.ar.md).
 
 ```bash
 git clone https://github.com/rzaeen/KAI.git
