@@ -279,6 +279,15 @@ class MemoryStore:
             self._conn.commit()
             return cur.rowcount > 0
 
+    def export_session(self, session_id: str, fmt: str = "markdown", *,
+                       format: str | None = None) -> dict[str, Any] | str | None:
+        from .export import export_session_for_store
+        return export_session_for_store(self, session_id, fmt, format=format)
+
+    def import_session(self, payload: Any, *, source: str = "import") -> dict[str, Any]:
+        from .export import import_session_for_store
+        return import_session_for_store(self, payload, source=source)
+
     # -- messages ------------------------------------------------------------
     @staticmethod
     def _redacted_tool_calls(message: Message) -> str | None:

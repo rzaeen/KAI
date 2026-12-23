@@ -432,6 +432,19 @@ export interface ToolInfo {
   parameters: Record<string, unknown>;
 }
 
+export type SessionExportFormat = "markdown" | "json";
+
+export interface SessionExportResult {
+  text: string;
+  filename?: string;
+  contentType?: string;
+}
+
+export interface SessionImportResponse {
+  session: SessionInfo;
+  imported_messages: number;
+}
+
 export type EvidenceStatus = "answered" | "reported_done" | "verified";
 export type EvidenceKind = "tool_result" | "command_exit" | "test_summary" | "user_accepted";
 

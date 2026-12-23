@@ -6,6 +6,7 @@ import type {
   MemoryReviewRefuseResponse, MemoryScope, ModelsResponse, RecallPreviewResponse, RoutePreviewResponse, RunInfo,
   SessionInfo, Settings, SkillFilesResponse, SkillFull,
   SkillInstallPayload, SkillMutationResult, SkillsCatalogResponse, SkillsResponse, SkillStateResponse,
+  SessionExportFormat, SessionExportResult, SessionImportResponse,
   SkillUpdatePayload, StoredMessage, SystemInfo, TaskInfo, ToolInfo,
 } from "./types";
 
@@ -28,21 +29,52 @@ export class ApiError extends Error {
   }
 }
 
+async function responseError(resp: Response): Promise<ApiError> {
+  let detail = `HTTP ${resp.status}`;
+  try {
+    const raw = await resp.text();
+    if (raw) {
+      try {
+        const data: unknown = JSON.parse(raw);
+        if (data && typeof data === "object" && "detail" in data) {
+          const value = (data as { detail?: unknown }).detail;
+          if (value !== undefined && value !== null && value !== "") {
+            detail = typeof value === "string" ? value : JSON.stringify(value);
+          }
+        } else if (typeof data === "string" && data.trim()) {
+          detail = data;
+        } else if (raw.trim()) {
+          detail = raw.trim();
+        }
+      } catch {
+        if (raw.trim()) detail = raw.trim();
+      }
+    }
+  } catch { /* ignore */ }
+  return new ApiError(detail, resp.status);
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...(options.headers as Record<string, string> | undefined) };
   if (options.body && !(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
   const token = getToken();
   if (token) headers["Authorization"] = `Bearer ${token}`;
   const resp = await fetch(`${API_BASE}${path}`, { ...options, headers });
-  if (!resp.ok) {
-    let detail = `HTTP ${resp.status}`;
-    try {
-      const data = await resp.json();
-      if (data?.detail) detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
-    } catch { /* ignore */ }
-    throw new ApiError(detail, resp.status);
-  }
+  if (!resp.ok) throw await responseError(resp);
   return resp.json() as Promise<T>;
+}
+
+function parseContentDispositionFilename(header: string | null): string | undefined {
+  if (!header) return undefined;
+  const star = header.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i);
+  if (star?.[1]) {
+    const value = star[1].trim().replace(/^"|"$/g, "");
+    try { return decodeURIComponent(value); } catch { return value; }
+  }
+  const quoted = header.match(/filename\s*=\s*"([^"]+)"/i);
+  if (quoted?.[1]) return quoted[1].trim();
+  const plain = header.match(/filename\s*=\s*([^;]+)/i);
+  return plain?.[1]?.trim();
 }
 
 export function wsUrl(path: string): string {
@@ -61,6 +93,26 @@ export const api = {
   getSession: (id: string) => request<{ session: SessionInfo; messages: StoredMessage[] }>(`/api/sessions/${encodeURIComponent(id)}`),
   renameSession: (id: string, title: string) => request<{ session: SessionInfo }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ title }) }),
   deleteSession: (id: string) => request<{ deleted: boolean }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  exportSession: async (id: string, format: SessionExportFormat): Promise<SessionExportResult> => {
+    const headers: Record<string, string> = {};
+    const token = getToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const resp = await fetch(
+      `${API_BASE}/api/sessions/${encodeURIComponent(id)}/export?format=${encodeURIComponent(format)}`,
+      { method: "GET", headers },
+    );
+    if (!resp.ok) throw await responseError(resp);
+    const text = await resp.text();
+    return {
+      text,
+      filename: parseContentDispositionFilename(resp.headers.get("content-disposition")),
+      contentType: resp.headers.get("content-type") || undefined,
+    };
+  },
+  importSession: (payload: unknown) => request<SessionImportResponse>("/api/sessions/import", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
   search: (q: string, sessionId?: string) => request<{ results: { id: number; session_id: string; role: string; content: string; session_title?: string; created_at: number }[] }>(`/api/search?q=${encodeURIComponent(q)}${sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : ""}`),
   models: () => request<ModelsResponse>("/api/models"),
   setActiveModel: (provider: string, model: string) => request<{ active: { provider: string; model: string } }>("/api/models/active", { method: "POST", body: JSON.stringify({ provider, model }) }),

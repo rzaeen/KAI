@@ -9,6 +9,17 @@ from .recall import (
     clamp_recall_tokens,
     estimate_recall_tokens,
 )
+from .export import (
+    MAX_IMPORT_BYTES,
+    MAX_IMPORT_CONTENT,
+    MAX_IMPORT_MESSAGES,
+    MAX_IMPORT_TITLE,
+    SESSION_SCHEMA,
+    export_session,
+    import_session,
+    sanitize_tool_calls,
+    validate_import_payload,
+)
 from .store import (
     DEFAULT_PROPOSAL_REASON,
     REVIEW_DECISIONS,
@@ -29,4 +40,7 @@ __all__ = [
     "MemoryValidationError", "MemoryReviewNotFound", "MemoryReviewConflict", "normalize_memory_scope",
     "DEFAULT_RECALL_TOKENS", "MIN_RECALL_TOKENS", "MAX_RECALL_TOKENS",
     "clamp_recall_tokens", "estimate_recall_tokens", "build_recall_pack", "build_recall_pack_for_store",
+    "SESSION_SCHEMA", "MAX_IMPORT_BYTES", "MAX_IMPORT_TITLE", "MAX_IMPORT_MESSAGES",
+    "MAX_IMPORT_CONTENT", "sanitize_tool_calls", "validate_import_payload",
+    "export_session", "import_session",
 ]

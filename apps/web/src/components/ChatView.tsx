@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   AlertCircle, AlertTriangle, ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronUp, Copy, CornerDownRight,
-  FolderTree, GitBranch, GraduationCap, Info, Loader2, Paperclip, Play, RotateCcw, Send, ShieldAlert, ShieldCheck,
-  Sparkles, Square, Trash2, Wrench, X, XCircle, Code2,
+  FileText, FolderTree, GitBranch, GraduationCap, Info, Loader2, Paperclip, Play, RotateCcw, Send, ShieldAlert,
+  ShieldCheck, Sparkles, Square, Trash2, Wrench, X, XCircle, Code2,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import type { ApprovalRequest, EvidenceState, LiveTool, RouteChangedNotice, UIMessage } from "../types";
+import type {
+  ApprovalRequest, EvidenceState, LiveTool, RouteChangedNotice, SessionExportFormat, UIMessage,
+} from "../types";
 import { routeClassLabel } from "../lib/routing";
 import {
   evidenceKindLabel, evidenceStatusHintKey, evidenceStatusLabelKey, formatEvidenceTimestamp,
 } from "../lib/evidence";
+import { downloadSessionExport } from "../lib/sessionExport";
 import type { QueuedPrompt } from "../lib/chatStore";
 import { Avatar, Markdown } from "./Brand";
 import { copyText } from "../lib/clipboard";
@@ -55,6 +58,8 @@ interface Props {
   routeNotice?: RouteChangedNotice | null;
   /** حالة الدليل للتشغيل الحالي من أحداث evidence/done. */
   evidence?: EvidenceState | null;
+  /** معرّف الجلسة الحالية لتصديرها (null/undefined في محادثة جديدة بلا جلسة). */
+  sessionId?: string | null;
 }
 
 function ToolChip({ name, args, status, output, error }: {
@@ -255,6 +260,9 @@ export default function ChatView(props: Props) {
   const { messages, live, running, approvals, agentMode } = props;
   const [text, setText] = useState(() => props.draft ?? "");
   const [attaching, setAttaching] = useState(false);
+  const [exporting, setExporting] = useState<SessionExportFormat | null>(null);
+  const [exportFeedback, setExportFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const exportRequestRef = useRef(0);
   const [atBottom, setAtBottom] = useState(true);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -281,6 +289,13 @@ export default function ChatView(props: Props) {
     textRef.current = props.draft ?? "";
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.scopeKey]);
+
+  // إعادة ضبط حالة التصدير عند تغيّر الجلسة أو نطاق المحادثة
+  useEffect(() => {
+    exportRequestRef.current += 1;
+    setExporting(null);
+    setExportFeedback(null);
+  }, [props.sessionId, props.scopeKey]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     atBottomRef.current = true;
@@ -400,8 +415,85 @@ export default function ChatView(props: Props) {
     return null;
   }, [messages]);
 
+  const hasSession = Boolean(props.sessionId);
+  const canExport = hasSession && messages.length > 0;
+  const exportHint = !hasSession
+    ? t("exportNoSessionHint")
+    : messages.length === 0
+      ? t("exportNoMessagesHint")
+      : "";
+  const showExportBar = hasSession || messages.length > 0;
+
+  const exportConversation = async (format: SessionExportFormat) => {
+    if (!canExport || exporting !== null || !props.sessionId) return;
+    const requestId = ++exportRequestRef.current;
+    setExporting(format);
+    setExportFeedback(null);
+    try {
+      await downloadSessionExport(props.sessionId, format);
+      if (requestId !== exportRequestRef.current) return;
+      setExportFeedback({
+        ok: true,
+        message: format === "json" ? t("exportSuccessJson") : t("exportSuccessMarkdown"),
+      });
+    } catch (error) {
+      if (requestId !== exportRequestRef.current) return;
+      setExportFeedback({
+        ok: false,
+        message: `${t("exportFailed")}: ${(error as Error).message || t("errorOccurred")}`,
+      });
+    } finally {
+      if (requestId === exportRequestRef.current) setExporting(null);
+    }
+  };
+
   return (
     <div className="chat-area">
+      {showExportBar && (
+        <div className="chat-export-bar">
+          <div className="chat-export-actions" role="group" aria-label={t("exportActionsLabel")}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => { void exportConversation("markdown"); }}
+              disabled={!canExport || exporting !== null}
+              aria-busy={exporting === "markdown"}
+              aria-label={t("exportMarkdown")}
+              title={canExport ? t("exportMarkdown") : exportHint}
+            >
+              {exporting === "markdown"
+                ? <Loader2 size={16} className="spin" aria-hidden="true" />
+                : <FileText size={16} aria-hidden="true" />}
+              {exporting === "markdown" ? t("exportingMarkdown") : t("exportMarkdown")}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => { void exportConversation("json"); }}
+              disabled={!canExport || exporting !== null}
+              aria-busy={exporting === "json"}
+              aria-label={t("exportJson")}
+              title={canExport ? t("exportJson") : exportHint}
+            >
+              {exporting === "json"
+                ? <Loader2 size={16} className="spin" aria-hidden="true" />
+                : <Code2 size={16} aria-hidden="true" />}
+              {exporting === "json" ? t("exportingJson") : t("exportJson")}
+            </button>
+          </div>
+          {exportFeedback && (
+            <span
+              className={`chat-export-feedback ${exportFeedback.ok ? "ok" : "error"}`}
+              role={exportFeedback.ok ? "status" : "alert"}
+              aria-live="polite"
+            >
+              {exportFeedback.message}
+            </span>
+          )}
+          {!exportFeedback && exportHint && <span className="chat-export-hint">{exportHint}</span>}
+        </div>
+      )}
+
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
         {props.loading ? (
           <LoadingMessages />

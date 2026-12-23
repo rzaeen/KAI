@@ -26,3 +26,98 @@ describe("api client", () => {
     expect(typeof API_BASE).toBe("string");
   });
 });
+
+describe("session export and import API", () => {
+  it("downloads markdown exports with auth, content type and filename header", async () => {
+    localStorage.clear();
+    setToken("tok-export");
+    const calls: { url: string; init: RequestInit }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init || {} });
+      return new Response("# محادثة كاي", {
+        status: 200,
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="kai-s1.md"',
+        },
+      });
+    }) as typeof fetch;
+    try {
+      const result = await api.exportSession("s/1", "markdown");
+      expect(result.text).toBe("# محادثة كاي");
+      expect(result.filename).toBe("kai-s1.md");
+      expect(result.contentType).toContain("text/markdown");
+      expect(calls[0].url).toContain("/api/sessions/s%2F1/export?format=markdown");
+      expect(calls[0].init.method).toBe("GET");
+      expect((calls[0].init.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok-export");
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+
+  it("parses UTF-8 filename* and surfaces raw text server errors for exports", async () => {
+    localStorage.clear();
+    setToken("tok-json");
+    const original = globalThis.fetch;
+    let mode: "ok" | "error" = "ok";
+    globalThis.fetch = (async () => {
+      if (mode === "error") {
+        return new Response("الجلسة غير موجودة", { status: 404, headers: { "Content-Type": "text/plain; charset=utf-8" } });
+      }
+      return new Response('{"schema":"kai.session.v1"}', {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Disposition": "attachment; filename*=UTF-8''kai-%D9%85%D8%AD%D8%A7%D8%AF%D8%AB%D8%A9.json",
+        },
+      });
+    }) as typeof fetch;
+    try {
+      const ok = await api.exportSession("s1", "json");
+      expect(ok.text).toBe('{"schema":"kai.session.v1"}');
+      expect(ok.filename).toBe("kai-محادثة.json");
+      expect(ok.contentType).toContain("application/json");
+      mode = "error";
+      await expect(api.exportSession("missing", "json")).rejects.toMatchObject({
+        message: "الجلسة غير موجودة", status: 404,
+      });
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+
+  it("posts import payloads and surfaces JSON server validation errors", async () => {
+    localStorage.clear();
+    const calls: { url: string; init: RequestInit }[] = [];
+    const original = globalThis.fetch;
+    let fail = false;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init || {} });
+      if (fail) {
+        return new Response(JSON.stringify({ detail: "unsupported schema" }), {
+          status: 400, headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({
+        session: { id: "new-1", title: "مستوردة", created_at: 1, updated_at: 2 },
+        imported_messages: 4,
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      const payload = { schema: "kai.session.v1", session: { title: "x" }, messages: [] };
+      const res = await api.importSession(payload);
+      expect(res.imported_messages).toBe(4);
+      expect(calls[0].url).toContain("/api/sessions/import");
+      expect(calls[0].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[0].init.body))).toEqual(payload);
+      expect((calls[0].init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+      fail = true;
+      await expect(api.importSession(payload)).rejects.toMatchObject({ message: "unsupported schema", status: 400 });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});

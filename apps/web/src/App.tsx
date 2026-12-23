@@ -1,23 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, BookOpen, Bot, Brain, CalendarClock, Cpu, History, Keyboard, Languages, Link2, Menu,
+  AlertTriangle, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, History, Keyboard, Languages, Link2, Menu,
   MessageSquarePlus, MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
-  Settings as SettingsIcon, Sparkles, Sun, Wrench, X,
+  Settings as SettingsIcon, Sparkles, Sun, Upload, Wrench, X,
 } from "lucide-react";
 import { api, wsUrl } from "./api";
 import { useI18n, type Lang } from "./i18n";
 import type {
-  ApprovalRequest, BotInfo, BotsResponse, EvidenceState, ModelsResponse, ResolvedTheme, RouteChangedNotice, SessionInfo, Settings, SystemInfo, UIMessage,
+  ApprovalRequest, BotInfo, BotsResponse, EvidenceState, ModelsResponse, ResolvedTheme, RouteChangedNotice,
+  SessionExportFormat, SessionInfo, Settings, SystemInfo, UIMessage,
 } from "./types";
 import Sidebar, { type View } from "./components/Sidebar";
 import ChatView, { type LiveState } from "./components/ChatView";
 import BotSwitcher from "./components/BotSwitcher";
 import CommandPalette, { type CommandAction } from "./components/CommandPalette";
-import { Modal } from "./components/ui";
+import { Modal, Spinner } from "./components/ui";
 import {
   applyAppearance, normalizeAppearance, resolveTheme, subscribeAppearance,
 } from "./lib/appearance";
 import { parseEvidenceEvent, parseEvidenceState } from "./lib/evidence";
+import { downloadSessionExport } from "./lib/sessionExport";
 import { toUIMessages } from "./lib/convert";
 import {
   loadChatStore, newQueuedPrompt, removeSessionData, saveDraft, saveQueue, scopeKey, setPinnedSession,
@@ -37,6 +39,16 @@ const MOBILE_QUERY = "(max-width: 860px)";
 
 function readCollapsed(): boolean {
   try { return localStorage.getItem("kai_sidebar_collapsed") === "1"; } catch { return false; }
+}
+
+async function readFileText(file: File): Promise<string> {
+  if (typeof file.text === "function") return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("File read failed"));
+    reader.readAsText(file);
+  });
 }
 
 export default function App() {
@@ -63,6 +75,9 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [routeNotice, setRouteNotice] = useState<RouteChangedNotice | null>(null);
   const [evidence, setEvidence] = useState<EvidenceState | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [dataDir, setDataDir] = useState("");
@@ -97,6 +112,8 @@ export default function App() {
   const defaultBotIdRef = useRef("");
   const botsRef = useRef<BotInfo[]>([]);
   const sessionsRef = useRef<SessionInfo[]>([]);
+  const importFileInputRef = useRef<HTMLInputElement>(null);
+  const importInFlightRef = useRef(false);
   sessionRef.current = sessionId;
   runningRef.current = running;
   liveRef.current = live;
@@ -436,6 +453,43 @@ export default function App() {
 
   const handleBotCreateSignal = useCallback(() => setBotCreateSignal(0), []);
 
+  const importConversation = useCallback(async (file: File | null) => {
+    if (!file || importInFlightRef.current) return;
+    importInFlightRef.current = true;
+    setImporting(true);
+    setImportError("");
+    setPendingImportFile(file);
+    try {
+      const raw = await readFileText(file);
+      let payload: unknown;
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        throw new Error(t("importInvalidJson"));
+      }
+      const res = await api.importSession(payload);
+      const importedSession = res?.session;
+      if (!importedSession || !importedSession.id) throw new Error(t("importFailed"));
+      const nextList = [importedSession, ...sessionsRef.current.filter((session) => session.id !== importedSession.id)];
+      sessionsRef.current = nextList;
+      setSessions(nextList);
+      setPendingImportFile(null);
+      setImportError("");
+      if (importFileInputRef.current) importFileInputRef.current.value = "";
+      await openSession(importedSession.id);
+      await refreshSessions();
+      const count = Number(res.imported_messages ?? 0);
+      notify(`${t("importSuccess")} (${count} ${t("importMessagesUnit")})`);
+    } catch (error) {
+      const message = (error as Error).message || t("importFailed");
+      setImportError(message);
+      notify(message, true);
+    } finally {
+      importInFlightRef.current = false;
+      setImporting(false);
+    }
+  }, [notify, openSession, refreshSessions, t]);
+
   const sendMessage = useCallback((raw: string): boolean => {
     const text = raw.trim();
     if (!text) return false;
@@ -711,6 +765,13 @@ export default function App() {
     return true;
   };
 
+  const exportCurrentConversation = (format: SessionExportFormat) => {
+    if (!sessionId || messages.length === 0) return;
+    void downloadSessionExport(sessionId, format)
+      .then(() => notify(format === "json" ? t("exportSuccessJson") : t("exportSuccessMarkdown")))
+      .catch((error) => notify(`${t("exportFailed")}: ${(error as Error).message || t("errorOccurred")}`, true));
+  };
+
   const commandActions: CommandAction[] = [
     {
       id: "new-chat", group: t("commandGroupActions"), icon: MessageSquarePlus,
@@ -792,6 +853,33 @@ export default function App() {
       description: `${t("cmdToggleLanguageDesc")}${lang === "ar" ? " (English)" : " (العربية)"}`,
       keywords: "language english arabic لغة إنجليزية عربية تبديل",
       onRun: () => { void switchLanguage(); return true; },
+    },
+    ...(sessionId && messages.length > 0 ? [
+      {
+        id: "export-markdown", group: t("commandGroupActions"), icon: FileText,
+        label: t("commandExportMarkdown"),
+        keywords: "export markdown download تصدير ماركداون تنزيل حفظ",
+        onRun: () => { exportCurrentConversation("markdown"); return true; },
+      },
+      {
+        id: "export-json", group: t("commandGroupActions"), icon: Code2,
+        label: t("commandExportJson"),
+        keywords: "export json download تصدير تنزيل حفظ",
+        onRun: () => { exportCurrentConversation("json"); return true; },
+      },
+    ] : []),
+    {
+      id: "import-conversation", group: t("commandGroupActions"), icon: Upload,
+      label: t("importConversation"),
+      keywords: "import conversation json استيراد محادثة ملف",
+      onRun: () => {
+        if (runningRef.current) { notify(t("running"), true); return false; }
+        setView("history");
+        if (isMobile) setSidebarOpen(false);
+        refreshSystem();
+        importFileInputRef.current?.click();
+        return true;
+      },
     },
   ];
 
@@ -940,7 +1028,7 @@ export default function App() {
             queue={currentQueue} queuePaused={queuePaused}
             onEnqueue={enqueueMessage} onRemoveQueued={removeQueued}
             onSendQueued={sendQueuedNow} onResumeQueue={resumeQueue}
-            routeNotice={routeNotice} evidence={evidence}
+            routeNotice={routeNotice} evidence={evidence} sessionId={sessionId}
           />
         )}
         {view === "history" && (
@@ -951,7 +1039,40 @@ export default function App() {
                   <h1 className="panel-title">{t("chatHistory")}</h1>
                   <p className="panel-sub">{sessions.length} {t("sessionsCount")}</p>
                 </div>
+                <div className="panel-actions">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => importFileInputRef.current?.click()}
+                    disabled={importing}
+                    aria-busy={importing}
+                    aria-label={t("importConversation")}
+                    title={t("importConversation")}
+                  >
+                    {importing ? <Spinner /> : <Upload size={16} aria-hidden="true" />}
+                    {importing ? t("importingConversation") : t("importConversation")}
+                  </button>
+                </div>
               </div>
+              {importError && (
+                <div className="inline-alert error" role="alert" style={{ marginBottom: "1rem", alignItems: "flex-start" }}>
+                  <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div className="grow">
+                    <strong>{t("importFailedTitle")}</strong>
+                    <span dir="auto" style={{ overflowWrap: "anywhere" }}>{importError}</span>
+                  </div>
+                  {pendingImportFile && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => { void importConversation(pendingImportFile); }}
+                      disabled={importing}
+                    >
+                      {importing ? <Spinner /> : <RefreshCw size={16} aria-hidden="true" />} {t("retry")}
+                    </button>
+                  )}
+                </div>
+              )}
               <div style={{ position: "relative", marginBottom: "1rem", maxWidth: 420 }}>
                 <input
                   className="input"
@@ -1055,6 +1176,21 @@ export default function App() {
           </div>
         </form>
       </Modal>
+
+      <input
+        ref={importFileInputRef}
+        type="file"
+        accept=".json,application/json"
+        hidden
+        aria-label={t("importConversation")}
+        disabled={importing}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          setPendingImportFile(file);
+          void importConversation(file);
+        }}
+      />
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={commandActions} />
 

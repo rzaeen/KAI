@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -346,6 +346,68 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     @app.delete("/api/sessions/{session_id}", dependencies=auth)
     def delete_session(session_id: str) -> dict[str, Any]:
         return {"deleted": container.bots.delete_session(session_id)}
+
+    @app.get("/api/sessions/{session_id}/export", dependencies=auth)
+    def export_session_endpoint(session_id: str, format: str = "markdown"):
+        fmt = (format or "markdown").strip().lower()
+        if fmt == "md":
+            fmt = "markdown"
+        if fmt not in ("markdown", "json"):
+            raise HTTPException(status_code=400, detail="format must be markdown or json")
+        try:
+            exported = container.memory.export_session(session_id, fmt)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if exported is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        safe_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(session_id)) or "session"
+        if fmt == "json":
+            content = json.dumps(exported, ensure_ascii=False, indent=2)
+            media_type = "application/json"
+            filename = f"kai-{safe_id}.json"
+        else:
+            content = str(exported)
+            media_type = "text/markdown"
+            filename = f"kai-{safe_id}.md"
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    MAX_SESSION_IMPORT_BYTES = 5 * 1024 * 1024
+
+    @app.post("/api/sessions/import", dependencies=auth)
+    async def import_session_endpoint(request: Request) -> dict[str, Any]:
+        raw_len = request.headers.get("content-length")
+        if raw_len:
+            try:
+                if int(raw_len) > MAX_SESSION_IMPORT_BYTES:
+                    raise HTTPException(status_code=400, detail="import payload too large (max 5 MB)")
+            except ValueError:
+                pass
+        raw = await request.body()
+        if len(raw) > MAX_SESSION_IMPORT_BYTES:
+            raise HTTPException(status_code=400, detail="import payload too large (max 5 MB)")
+        if not raw.strip():
+            raise HTTPException(status_code=400, detail="invalid JSON payload")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="invalid JSON payload")
+        try:
+            result = container.memory.import_session(payload, source="import")
+        except ValueError as exc:
+            message = getattr(exc, "message", None) or str(exc) or "invalid import payload"
+            raise HTTPException(status_code=400, detail=message)
+        except Exception:
+            raise HTTPException(status_code=400, detail="invalid import payload")
+        sid = (result.get("session") or {}).get("id")
+        session = container.bots.get_session(sid) if sid and getattr(container, "bots", None) is not None else None
+        return {
+            "session": session or result.get("session"),
+            "imported_messages": int(result.get("imported_messages") or 0),
+        }
 
     @app.get("/api/search", dependencies=auth)
     def search(q: str = Query(min_length=1), session_id: str | None = None, limit: int = 20) -> dict[str, Any]:
