@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/version-0.1.0-00C2FF?style=for-the-badge" alt="Version 0.1.0" />
   <img src="https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge" alt="Apache 2.0 license" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/tests-369_pytest_%C2%B7_96_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="Tests" />
+  <img src="https://img.shields.io/badge/tests-421_pytest_%C2%B7_104_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="Tests" />
   <img src="https://img.shields.io/badge/interface-Arabic_first-00C2FF?style=for-the-badge" alt="Arabic-first" />
 </p>
 
@@ -60,7 +60,7 @@
 | Scheduler: once/interval/cron jobs, pause and resume, run history, UI notifications | ✅ |
 | Gateway: FastAPI REST + WebSocket streaming and approval cards, localhost by default, optional bearer token for LAN use | ✅ |
 | UI: chat, bot switcher, history, per-chat drafts, pinned chats, local message queue, tasks, skills (Installed/Catalog tabs, search and filters, secure install with scan results, enable/disable, update, files/references and raw text), bots, connections, memory, models, tools, settings, system health | ✅ |
-| Settings, appearance, command palette and icons: 7-tab settings panel with search (General, Appearance, Agent, Security, Data, Shortcuts, About); dark/light/System theme, 4 accent palettes (`cyan`/`azure`/`emerald`/`amber` via `data-accent`), font scale (`small`/`medium`/`large`), sidebar density (`comfortable`/`compact`), reduce motion; server-side `theme`/`accent`/`font_scale`/`sidebar_density`/`reduce_motion` persisted through `/api/settings`; `Ctrl/Cmd+K` command palette with search/navigation/run; `Ctrl/Cmd+N`, `Ctrl/Cmd+,`, `Ctrl/Cmd+B` and `Esc` shortcuts; line Lucide icons in `IconTile` with no emoji | ✅ available now ([docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md)) |
+| Settings, appearance, command palette and icons: 8-tab settings panel with search (General, Appearance, Routing, Agent, Security, Data, Shortcuts, About); dark/light/System theme, 4 accent palettes (`cyan`/`azure`/`emerald`/`amber` via `data-accent`), font scale (`small`/`medium`/`large`), sidebar density (`comfortable`/`compact`), reduce motion; server-side `theme`/`accent`/`font_scale`/`sidebar_density`/`reduce_motion` persisted through `/api/settings`; `Ctrl/Cmd+K` command palette with search/navigation/run; `Ctrl/Cmd+N`, `Ctrl/Cmd+,`, `Ctrl/Cmd+B` and `Esc` shortcuts; line Lucide icons in `IconTile` with no emoji | ✅ available now ([docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md)) |
 | Desktop shell: Tauri 2 with a Windows NSIS installer | ✅ |
 | CLI: `kai serve`, `kai chat`, `kai bots`, `kai telegram`, `kai skills`, `kai doctor`, `kai models`, `kai version` | ✅ |
 | Native Telegram bridge: long polling with no webhook, user/chat allowlist, an independent session per chat, `/start` `/help` `/new` commands, and inline-button approvals bound to the requesting user | ✅ (needs a BotFather token — [docs/TELEGRAM.md](docs/TELEGRAM.md)) |
@@ -68,8 +68,9 @@
 | Connections backend: `packages/kai-channels` and `/api/connections` (full status without the token, save/test/allow/disconnect, automatic Telegram bridge start/stop inside `kai serve` when `enabled=true`) | ✅ available now ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
 | Skills P0+P1: categories and support folders, 18 new original skills (23 total), automatic index in the system prompt, catalog, safe installer, lock file, scanner, enable/disable via API and CLI; `skills_list`/`skill_view` tools, the deterministic Arabic/English router (`skill_router`), `skills_auto_route` setting (default `true`), and `skill_loaded`/`skill_candidates` events | ✅ available now ([docs/SKILLS.md](docs/SKILLS.md)) |
 | KAI bots (P2): `packages/kai-bots` profiles (persona, provider/model, skills, allowed tools, workspace, language, approval policy), 6 original templates, protected default bot and legacy session migration, `BotDispatcher` with isolated sessions/skills/tools and `<workspace>/bots/<slug>` jails, REST `/api/bots`, CLI `kai bots` and `kai chat --bot`, `BotsPanel` and `BotSwitcher` | ✅ available now ([docs/BOTS.md](docs/BOTS.md)) |
+| Task-class model routing (v0.2): `kai_core/task_router.py` deterministic Arabic/English classifier for `chat`/`research`/`code`/`tools-heavy`/`summarize`; `routing_enabled` (default `false`) and `routing_chains` (`provider:model` chains, max 16 per class) in `/api/settings` and `settings.json`; when enabled and only without an explicit model or bot-specific model, the first available chain entry for the class is selected and `route_changed` is emitted on a change with a "routed to" line in chat; `POST /api/route/preview`; CLI `kai route preview`; Routing tab in Settings with toggle, chains, model suggestions and preview | ✅ available now ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
 | Multi-bot Telegram, group rules and binding KAI bots to channels | ⏳ planned P3 — current Telegram is single-bot and does not go through KAI bots ([docs/BOTS.md](docs/BOTS.md)) |
-| Tests: pytest, Vitest, Playwright E2E, GitHub Actions CI | ✅ 369 pytest passed + 2 skipped without live Ollama · 96 Vitest · 9 E2E |
+| Tests: pytest, Vitest, Playwright E2E, GitHub Actions CI | ✅ 421 pytest passed + 2 skipped without live Ollama · 104 Vitest · 9 E2E |
 | Discord, WhatsApp, Slack, Signal, Email, SMS, Matrix and Microsoft Teams channels | ⏳ coming, not implemented — shown as coming-soon cards that accept no actions ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
 | Vector memory, voice, installers for every OS | ⏳ later releases, see [ROADMAP.md](ROADMAP.md) |
 
@@ -87,6 +88,8 @@
 | ![KAI command palette in Arabic](docs/screenshots/10-command-palette-ar.png) | ![KAI bots panel with clearly fake demo profiles](docs/screenshots/11-bots-ar.png) |
 | **Connections: live Telegram card + coming-soon channels (Arabic)** | **Connections: live Telegram card + coming-soon channels (English)** |
 | ![Connections in Arabic — live Telegram card and coming-soon channel cards](docs/screenshots/08-connections-ar.png) | ![Connections in English — live Telegram card and coming-soon channel cards](docs/screenshots/08-connections-en.png) |
+| **Routing: Settings tab (demo data)** | **Routing: Settings tab (demo data, Arabic)** |
+| ![Routing tab in English — enable switch and clearly fake demo:kai-* chains](docs/screenshots/12-routing-en.png) | ![Routing tab in Arabic — enable switch and clearly fake demo:kai-* chains](docs/screenshots/12-routing-ar.png) |
 
 | Settings: Appearance tab (English) | Command palette (English) |
 |:---:|:---:|
@@ -94,7 +97,7 @@
 | **Bots: demo profiles (English)** | |
 | ![KAI bots panel in English with clearly fake demo profiles](docs/screenshots/11-bots-en.png) | |
 
-The Connections screenshots show the Telegram card in its running state with a saved token (the saved-token badge and a deliberately empty input), plus the other channels marked coming soon. The Bots screenshots show **demo display data** (the default bot plus fake mail and code-review bots), not user profiles. All screenshots are generated safely by `python scripts/capture_screenshots.py` against a throwaway server with a temporary `KAI_DATA_DIR` and Playwright route interception for fake demo payloads (`kai_demo_bot`, `kai-demo-7b`, demo bots, fake system info); no real token, model, bot identity or user ID is rendered.
+The Connections screenshots show the Telegram card in its running state with a saved token (the saved-token badge and a deliberately empty input), plus the other channels marked coming soon. The Bots screenshots show **demo display data** (the default bot plus fake mail and code-review bots), not user profiles. The Routing screenshots show **demo settings and model chains** using clearly fake `demo:kai-*` identifiers (for example `demo:kai-coder` and `demo:kai-demo-7b`), not the user's models. All screenshots are generated safely by `python scripts/capture_screenshots.py` against a throwaway server with a temporary `KAI_DATA_DIR` and Playwright route interception for fake demo payloads (`kai_demo_bot`, `kai-demo-7b`, demo bots, demo models and routing chains, fake system info); no real token, model, bot identity or user ID is rendered.
 
 ## Quick start
 
@@ -173,6 +176,7 @@ API keys are stored only in the KAI data folder (`%APPDATA%\KAI` on Windows, `~/
 | `kai skills list · show · catalog · install · update · enable · disable · uninstall` | Manage skills, catalog and safe installs (e.g. `kai skills install ./my-skill` or `kai skills install owner/repo@commit --source github`; add `--json`) |
 | `kai doctor [--json]` | Check installation, database, Ollama, and Telegram config status |
 | `kai models [list \| active provider:model \| test provider]` | Manage models and providers |
+| `kai route preview "<text>" [--json]` | Preview the task class and selected model using saved routing settings without saving anything |
 | `kai version` | Print the version |
 
 Global options: `--data-dir PATH` and `--workspace PATH`.
@@ -216,7 +220,16 @@ kai bots edit mail --persona "..." --skill mail-sorter
 kai chat --bot mail                            # chat as a specific bot
 ```
 
-Each bot has its own persona, model, skills, allowed tools, workspace (`<workspace>/bots/<slug>`) and approval policy; the default bot is protected from deletion. REST `/api/bots`, the Bots panel and the limits (multi-bot Telegram is still planned) are in [docs/BOTS.md](docs/BOTS.md). The UI also has a 7-section **Settings** panel with an **Appearance** tab (dark/light/System, 4 accent palettes, font size, sidebar density, reduce motion) and a **command palette** on `Ctrl/Cmd+K`; see [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
+Each bot has its own persona, model, skills, allowed tools, workspace (`<workspace>/bots/<slug>`) and approval policy; the default bot is protected from deletion. REST `/api/bots`, the Bots panel and the limits (multi-bot Telegram is still planned) are in [docs/BOTS.md](docs/BOTS.md). The UI also has an 8-tab **Settings** panel including **Appearance** (dark/light/System, 4 accent palettes, font size, sidebar density, reduce motion) and **Routing** (enable switch, per-class model chains and preview), plus a **command palette** on `Ctrl/Cmd+K`; see [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
+
+### Task-class model routing (v0.2)
+
+```bash
+kai route preview "write a Python function"       # preview class and selected model
+kai route preview "لخّص هذا التقرير" --json
+```
+
+A deterministic Arabic/English classifier maps the user message to `chat`, `research`, `code`, `tools-heavy` or `summarize`, then the agent picks the first available entry in that class's chain only when `routing_enabled` is on and only if there is no explicit model or bot-specific model. Defaults are `routing_enabled=false` and empty chains; edit them in the **Routing** tab or through `/api/settings`, stored in `settings.json`. Preview is computed on the server from saved settings. When routing changes the active model for a turn, a `route_changed` event is emitted and a "routed to" line appears above the composer. The loop does not automatically fall back to another model if the selected model fails during execution.
 
 ## Architecture
 
@@ -289,7 +302,7 @@ pip install playwright && python -m playwright install chromium
 python -m pytest tests/e2e
 ```
 
-Current test result: **369 pytest tests passed + 2 skipped** (the 2 live Ollama tests are skipped automatically unless `KAI_TEST_OLLAMA=1` is set), **96 Vitest tests across 12 files** (including 19 for the Bots panel, 3 for bot chat, 12 for Connections, 16 for Skills, 10 for Settings and 6 for the command palette), **9 Playwright E2E tests**, and a passing web build. The original v0.1.0 release snapshot is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
+Current test result: **421 pytest tests passed + 2 skipped** (the 2 live Ollama tests are skipped automatically unless `KAI_TEST_OLLAMA=1` is set), **104 Vitest tests across 13 files** (including 19 for the Bots panel, 3 for bot chat, 12 for Connections, 16 for Skills, 10 for Settings, 6 for the command palette and 8 for routing), **9 Playwright E2E tests**, and a passing web build. The original v0.1.0 release snapshot is in [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## Desktop (Tauri)
 
@@ -321,9 +334,9 @@ Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.m
 
 ## Roadmap
 
-**Available now (added after the v0.1.0 tag):** the complete Connections & integrations section in app and backend (`packages/kai-channels` + `/api/connections`) with automatic Telegram bridge start/stop inside `kai serve`, pending requests and the Allow action; skills P0 (categories and support folders, automatic index, catalog, safe installer, lock file, scanner, reversible disable, API and CLI, and 18 original skills for 23 total); skills P1 (`skills_list`/`skill_view` agent tools, the deterministic Arabic/English `skill_router`, `skills_auto_route` defaulting to `true`, `skill_loaded`/`skill_candidates` events, and explicit `--skill`/`skill_names` always winning); and KAI bots P2 (`packages/kai-bots`, 6 templates, dispatcher and isolation, REST `/api/bots`, `kai bots` and `kai chat --bot`, `BotsPanel` and `BotSwitcher`), plus settings/appearance customization (tabbed settings with search, themes, 4 accents, font scale, sidebar density, reduce motion), the `Ctrl/Cmd+K` command palette, shortcuts and Lucide icons inside `IconTile`. Details: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md) · [docs/BOTS.md](docs/BOTS.md) · [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
+**Available now (added after the v0.1.0 tag):** the complete Connections & integrations section in app and backend (`packages/kai-channels` + `/api/connections`) with automatic Telegram bridge start/stop inside `kai serve`, pending requests and the Allow action; skills P0 (categories and support folders, automatic index, catalog, safe installer, lock file, scanner, reversible disable, API and CLI, and 18 original skills for 23 total); skills P1 (`skills_list`/`skill_view` agent tools, the deterministic Arabic/English `skill_router`, `skills_auto_route` defaulting to `true`, `skill_loaded`/`skill_candidates` events, and explicit `--skill`/`skill_names` always winning); and KAI bots P2 (`packages/kai-bots`, 6 templates, dispatcher and isolation, REST `/api/bots`, `kai bots` and `kai chat --bot`, `BotsPanel` and `BotSwitcher`), plus task-class model routing (v0.2: deterministic `task_router.py` classifier, `routing_enabled`/`routing_chains`, `route_changed` event, `POST /api/route/preview`, `kai route preview`, Routing tab and routed-to line in chat), and settings/appearance customization (tabbed settings with search, themes, 4 accents, font scale, sidebar density, reduce motion), the `Ctrl/Cmd+K` command palette, shortcuts and Lucide icons inside `IconTile`. Details: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md) · [docs/BOTS.md](docs/BOTS.md) · [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
 
-**Planned:** multi-bot Telegram, group rules and binding KAI bots to channels, the Discord/WhatsApp/Slack/Signal/Email/SMS/Matrix/Microsoft Teams channels (coming, not working yet), and thread mode ([docs/BOTS.md](docs/BOTS.md)); and for `v0.2.0`: task-aware model routing, reviewed memory with written reasons and token limits, DAG task graphs and persistent goals, an evidence ledger before claiming done, containerized execution, and conversation export. See [ROADMAP.md](ROADMAP.md).
+**Planned:** multi-bot Telegram, group rules and binding KAI bots to channels, the Discord/WhatsApp/Slack/Signal/Email/SMS/Matrix/Microsoft Teams channels (coming, not working yet), and thread mode ([docs/BOTS.md](docs/BOTS.md)); and for `v0.2.0`: reviewed memory with written reasons and token limits, DAG task graphs and persistent goals, an evidence ledger before claiming done, containerized execution, and conversation export. See [ROADMAP.md](ROADMAP.md).
 
 ## Contributing
 

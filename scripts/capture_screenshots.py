@@ -2,9 +2,10 @@
 
 Privacy: screenshots never use the user's real KAI data directory. The script
 starts ``kai serve`` with a temporary ``KAI_DATA_DIR`` and replaces the live
-Telegram connection payload and bot list with clearly fake demo values through
-Playwright route interception only. No real bot token, bot identity, bot
-profile or user ID is ever rendered.
+Telegram connection payload, bot list, model list and the routing tab's saved
+chains with clearly fake ``demo:kai-demo-*`` values through Playwright route
+interception only. No real bot token, bot identity, bot profile, model name,
+routing chain or user ID is ever rendered.
 
 Usage::
 
@@ -28,6 +29,22 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "docs" / "screenshots"
+
+DEMO_ROUTING_CHAINS = {
+    "chat": ["demo:kai-demo-7b"],
+    "research": ["demo:kai-demo-7b", "demo:kai-long"],
+    "code": ["demo:kai-coder", "demo:kai-demo-7b"],
+    "tools-heavy": ["demo:kai-tools"],
+    "summarize": ["demo:kai-fast"],
+}
+
+DEMO_MODELS = (
+    ("kai-demo-7b", "KAI Demo 7B (fake)"),
+    ("kai-coder", "KAI Demo Coder (fake)"),
+    ("kai-fast", "KAI Demo Fast (fake)"),
+    ("kai-long", "KAI Demo Long (fake)"),
+    ("kai-tools", "KAI Demo Tools (fake)"),
+)
 
 DEMO_TELEGRAM = {
     "configured": True,
@@ -152,7 +169,11 @@ def install_routes(page, language: str) -> None:
             return
         response = route.fetch()
         data = response.json()
-        data.setdefault("settings", {})["language"] = language
+        settings = data.setdefault("settings", {})
+        settings["language"] = language
+        # Demo routing chains only; these values never touch the user's KAI data.
+        settings["routing_enabled"] = True
+        settings["routing_chains"] = DEMO_ROUTING_CHAINS
         route.fulfill(status=response.status, content_type="application/json", body=json.dumps(data))
 
     def handle_bots(route):
@@ -171,15 +192,16 @@ def install_routes(page, language: str) -> None:
             return
         demo = {
             "models": [{
-                "provider": "demo", "id": "kai-demo-7b", "label": "KAI Demo",
-                "size": "demo", "family": "demo", "local": True, "key": "demo:kai-demo-7b",
-            }],
+                "provider": "demo", "id": model_id, "label": label,
+                "size": "demo", "family": "demo", "local": True, "key": f"demo:{model_id}",
+            } for model_id, label in DEMO_MODELS],
             "errors": [],
             "active": {"provider": "demo", "model": "kai-demo-7b"},
             "providers": [{
-                "id": "demo", "kind": "ollama", "label": "Demo provider",
+                "id": "demo", "kind": "ollama", "label": "Demo provider (fake)",
                 "base_url": "http://127.0.0.1:11434", "has_key": False, "key_hint": "",
-                "models": ["kai-demo-7b"], "enabled": True, "requires_key": False,
+                "models": [model_id for model_id, _label in DEMO_MODELS],
+                "enabled": True, "requires_key": False,
             }],
         }
         route.fulfill(status=200, content_type="application/json", body=json.dumps(demo))
@@ -228,6 +250,11 @@ def capture(base: str, out: Path) -> None:
             page.locator("#settings-tab-appearance").click()
             page.wait_for_timeout(900)
             page.screenshot(path=str(out / f"09-settings-{lang}.png"))
+
+            page.locator("#settings-tab-routing").click()
+            page.locator(".routing-chains-grid input").first.wait_for(timeout=15000)
+            page.wait_for_timeout(1100)
+            page.screenshot(path=str(out / f"12-routing-{lang}.png"))
 
             page.get_by_role("button", name=new_chat, exact=True).first.click()
             page.wait_for_timeout(500)
@@ -294,6 +321,7 @@ def main() -> int:
             "09-settings-ar.png", "09-settings-en.png",
             "10-command-palette-ar.png", "10-command-palette-en.png",
             "11-bots-ar.png", "11-bots-en.png",
+            "12-routing-ar.png", "12-routing-en.png",
         )
         missing = [name for name in expected if not (Path(args.out) / name).is_file()]
         if missing:

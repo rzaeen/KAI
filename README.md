@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/version-0.1.0-00C2FF?style=for-the-badge" alt="الإصدار 0.1.0" />
   <img src="https://img.shields.io/badge/license-Apache_2.0-blue?style=for-the-badge" alt="رخصة Apache 2.0" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/tests-369_pytest_%C2%B7_96_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="الاختبارات" />
+  <img src="https://img.shields.io/badge/tests-421_pytest_%C2%B7_104_Vitest_%C2%B7_9_E2E-2EA44F?style=for-the-badge" alt="الاختبارات" />
   <img src="https://img.shields.io/badge/interface-Arabic_first-00C2FF?style=for-the-badge" alt="عربي أولاً" />
 </p>
 
@@ -60,7 +60,7 @@
 | المجدول: مهام مرة واحدة أو كل فترة أو Cron، إيقاف مؤقت واستئناف، سجل تنفيذ، وإشعارات واجهة | ✅ |
 | البوابة: FastAPI REST + WebSocket للبث وبطاقات الموافقة، محلية افتراضياً، ورمز حامل اختياري للشبكة المحلية | ✅ |
 | الواجهة: محادثة، مبدّل البوتات، سجل، مسودات لكل محادثة، محادثات مثبتة، طابور رسائل محلي، مهام، مهارات (المثبتة والكتالوج، بحث وتصفية، تثبيت آمن مع الفحص، تفعيل/تعطيل وتحديث، الملفات والمراجع والنص الخام)، بوتات، الربط، ذاكرة، نماذج، أدوات، إعدادات، وصحة النظام | ✅ |
-| الإعدادات والمظهر ولوحة الأوامر والأيقونات: لوحة إعدادات بسبعة تبويبات (عام، المظهر، الوكيل، الأمان، البيانات، الاختصارات، حول) وبحث داخلي؛ سمة داكن/فاتح/النظام، 4 مجموعات ألوان (`cyan`/`azure`/`emerald`/`amber` عبر `data-accent`)، حجم خط (`small`/`medium`/`large`)، كثافة شريط جانبي (`comfortable`/`compact`)، تقليل الحركة؛ حفظ خادمي للمفاتيح `theme`/`accent`/`font_scale`/`sidebar_density`/`reduce_motion` في `/api/settings`؛ لوحة أوامر `Ctrl/Cmd+K` بالبحث والتنقل والتنفيذ؛ اختصارات `Ctrl/Cmd+N` و`Ctrl/Cmd+,` و`Ctrl/Cmd+B` و`Esc`؛ أيقونات Lucide خطية موحّدة داخل `IconTile` بلا إيموجي | ✅ متوفر الآن ([docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md)) |
+| الإعدادات والمظهر ولوحة الأوامر والأيقونات: لوحة إعدادات بثمانية تبويبات (عام، المظهر، التوجيه، الوكيل، الأمان، البيانات، الاختصارات، حول) وبحث داخلي؛ سمة داكن/فاتح/النظام، 4 مجموعات ألوان (`cyan`/`azure`/`emerald`/`amber` عبر `data-accent`)، حجم خط (`small`/`medium`/`large`)، كثافة شريط جانبي (`comfortable`/`compact`)، تقليل الحركة؛ حفظ خادمي للمفاتيح `theme`/`accent`/`font_scale`/`sidebar_density`/`reduce_motion` في `/api/settings`؛ لوحة أوامر `Ctrl/Cmd+K` بالبحث والتنقل والتنفيذ؛ اختصارات `Ctrl/Cmd+N` و`Ctrl/Cmd+,` و`Ctrl/Cmd+B` و`Esc`؛ أيقونات Lucide خطية موحّدة داخل `IconTile` بلا إيموجي | ✅ متوفر الآن ([docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md)) |
 | هيكل سطح المكتب: Tauri 2 مع مُثبّت Windows NSIS | ✅ |
 | سطر الأوامر: `kai serve`، `kai chat`، `kai bots`، `kai telegram`، `kai skills`، `kai doctor`، `kai models`، `kai version` | ✅ |
 | جسر تلغرام الأصلي: long polling بلا webhook، قائمة سماح للمستخدمين/المحادثات، جلسة مستقلة لكل محادثة، وأوامر `/start` و`/help` و`/new`، وموافقات بأزرار Inline مربوطة بصاحب الطلب | ✅ (يحتاج توكن BotFather — [docs/TELEGRAM.md](docs/TELEGRAM.md)) |
@@ -68,8 +68,9 @@
 | خادم قسم الربط: `packages/kai-channels` و`/api/connections` (حالة كاملة دون التوكن، حفظ/اختبار/سماح/قطع اتصال، وتشغيل تلقائي لجسر تلغرام داخل `kai serve` عند `enabled=true`) | ✅ متوفر الآن ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
 | تطوير المهارات P0+P1: فئات ومراجع، 18 مهارة أصلية جديدة (المجموع 23)، فهرس في البرومبت، كتالوج ومثبّت آمن وقفل وفاحص وتعطيل عبر API وCLI؛ وأداتا `skills_list`/`skill_view` والموجّه الحتمي العربي/الإنجليزي (`skill_router`) وإعداد `skills_auto_route` (افتراضياً `true`) وأحداث `skill_loaded` و`skill_candidates` | ✅ متوفر الآن ([docs/SKILLS.md](docs/SKILLS.md)) |
 | بوتات KAI (P2): `packages/kai-bots` بملفات تعريف (شخصية، نموذج/مزود، مهارات، أدوات مسموحة، مساحة عمل، لغة، سياسة موافقات)، 6 قوالب أصلية، بوت افتراضي محمي وترحيل الجلسات القديمة، موزّع `BotDispatcher` وعزل الجلسات/المهارات/الأدوات/مساحة `<workspace>/bots/<slug>`، REST `/api/bots`، CLI `kai bots` و`kai chat --bot`، لوحة `BotsPanel` ومبدّل `BotSwitcher` | ✅ متوفر الآن ([docs/BOTS.md](docs/BOTS.md)) |
+| توجيه النماذج حسب فئة المهمة (v0.2): `kai_core/task_router.py` مصنّف حتمي عربي/إنجليزي إلى `chat`/`research`/`code`/`tools-heavy`/`summarize`؛ إعدادا `routing_enabled` (افتراضياً `false`) و`routing_chains` (سلاسل `provider:model`، حد 16 لكل سلسلة) في `/api/settings` و`settings.json`؛ عند التفعيل وفقط دون اختيار صريح أو نموذج خاص بالبوت يُختار أول نموذج متاح من سلسلة الفئة ويُطلق `route_changed` عند التغيير مع سطر «تم توجيه هذه المهمة إلى» في المحادثة؛ `POST /api/route/preview`؛ CLI `kai route preview`؛ تبويب «التوجيه» في الإعدادات مع toggle والسلاسل واقتراح النماذج والمعاينة | ✅ متوفر الآن ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)) |
 | تعدد بوتات تلغرام والمجموعات وربط بوتات KAI بالقنوات | ⏳ مخطط P3 — تلغرام الحالي أحادي البوت ولا يمرّ عبر بوتات KAI ([docs/BOTS.md](docs/BOTS.md)) |
-| الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 369 اختبار pytest ناجحاً + 2 مُتخطّيان بدون Ollama الحي · 96 Vitest · 9 E2E |
+| الاختبارات: pytest وVitest وPlaywright E2E وGitHub Actions CI | ✅ 421 اختبار pytest ناجحاً + 2 مُتخطّيان بدون Ollama الحي · 104 Vitest · 9 E2E |
 | قنوات Discord وWhatsApp وSlack وSignal والبريد الإلكتروني وSMS وMatrix وMicrosoft Teams | ⏳ قادمة، غير منفّذة — تظهر «قريباً» ولا تقبل أي تفعيل ([docs/CONNECTIONS.md](docs/CONNECTIONS.md)) |
 | الذاكرة المتجهية، الصوت، وحزم لكل الأنظمة | ⏳ إصدارات لاحقة، انظر [ROADMAP.md](ROADMAP.md) |
 
@@ -86,6 +87,8 @@
 | ![لوحة الأوامر بالعربية](docs/screenshots/10-command-palette-ar.png) | ![لوحة بوتات كاي ببطاقات البوت الافتراضي وبوتات تجريبية](docs/screenshots/11-bots-ar.png) |
 | **الربط: بطاقة تلغرام تعمل + بطاقات «قريباً»** | **Connections: live Telegram card + coming-soon channels** |
 | ![الربط بالعربية — بطاقة تلغرام تعمل وبطاقات القنوات القادمة](docs/screenshots/08-connections-ar.png) | ![الربط بالإنجليزية — بطاقة تلغرام تعمل وبطاقات القنوات القادمة](docs/screenshots/08-connections-en.png) |
+| **التوجيه: تبويب الإعدادات (بيانات تجريبية)** | **Routing: Settings tab (demo data)** |
+| ![تبويب التوجيه بالعربية — مفتاح التفعيل وسلاسل نماذج تجريبية demo:kai-*](docs/screenshots/12-routing-ar.png) | ![Routing tab in English — enable switch and clearly fake demo:kai-* chains](docs/screenshots/12-routing-en.png) |
 
 | Settings: Appearance tab (English) | Command palette (English) |
 |:---:|:---:|
@@ -93,7 +96,7 @@
 | **Bots: demo profiles (English)** | |
 | ![KAI bots panel with clearly fake demo profiles](docs/screenshots/11-bots-en.png) | |
 
-لقطات «الربط» تعرض بطاقة تلغرام بحالة «يعمل» مع توكن محفوظ (شارة «التوكن محفوظ بأمان» وحقل فارغ عمداً) وبطاقات القنوات الأخرى بوسم «قريباً» فقط. لقطتا «البوتات» تعرضان **بيانات عرض تجريبية** (البوت الافتراضي وبوتا بريد ومراجعة كود وهميان) وليست ملفات مستخدم. جميع اللقطات تُولَّد بأمان عبر `python scripts/capture_screenshots.py` على خادم تجريبي بخادم بيانات مؤقت واعتراض مسارات Playwright لبيانات وهمية (`kai_demo_bot` و`kai-demo-7b` وبوتات العرض) من دون أي توكن أو نموذج أو هوية أو معرّفات مستخدم حقيقية.
+لقطات «الربط» تعرض بطاقة تلغرام بحالة «يعمل» مع توكن محفوظ (شارة «التوكن محفوظ بأمان» وحقل فارغ عمداً) وبطاقات القنوات الأخرى بوسم «قريباً» فقط. لقطتا «البوتات» تعرضان **بيانات عرض تجريبية** (البوت الافتراضي وبوتا بريد ومراجعة كود وهميان) وليست ملفات مستخدم. لقطتا «التوجيه» تعرضان **إعدادات وسلاسل نماذج وهمية** بصيغة `demo:kai-*` (مثل `demo:kai-coder` و`demo:kai-demo-7b`) وليست نماذج المستخدم. جميع اللقطات تُولَّد بأمان عبر `python scripts/capture_screenshots.py` على خادم تجريبي بمجلد بيانات مؤقت واعتراض مسارات Playwright لبيانات وهمية (`kai_demo_bot` و`kai-demo-7b` والبوتات والنماذج وسلاسل التوجيه التجريبية) من دون أي توكن أو نموذج أو هوية أو معرّفات مستخدم حقيقية.
 
 ## البدء السريع
 
@@ -172,6 +175,7 @@ kai chat                    # محادثة من الطرفية مع بطاقات
 | `kai skills list · show · catalog · install · update · enable · disable · uninstall` | إدارة المهارات والكتالوج والتثبيت الآمن (مثال: `kai skills install ./my-skill` أو `kai skills install owner/repo@commit --source github`، أضف `--json`) |
 | `kai doctor [--json]` | فحص التثبيت وقاعدة البيانات وOllama وحالة إعداد تلغرام |
 | `kai models [list \| active provider:model \| test provider]` | إدارة النماذج والمزودين |
+| `kai route preview "<text>" [--json]` | معاينة فئة المهمة والنموذج المختار وفق إعدادات التوجيه المحفوظة دون حفظ أي شيء |
 | `kai version` | عرض الإصدار |
 
 خيارات عامة: `--data-dir PATH` و`--workspace PATH`.
@@ -215,7 +219,16 @@ kai bots edit mail --persona "..." --skill mail-sorter
 kai chat --bot mail                            # محادثة ببوت محدد
 ```
 
-لكل بوت شخصية ونموذج ومهارات وأدوات مسموحة ومساحة عمل خاصة (`<workspace>/bots/<slug>`) وسياسة موافقات؛ والبوت الافتراضي محمي ولا يُحذف. تفاصيل REST `/api/bots` ولوحة «البوتات» والحدود (تعدد بوتات تلغرام ما زال مخططاً) في [docs/BOTS.md](docs/BOTS.md). في الواجهة أيضاً: **الإعدادات** بسبعة تبويبات مع تبويب «المظهر» (داكن/فاتح/النظام، 4 مجموعات ألوان، حجم الخط، كثافة الشريط الجانبي، تقليل الحركة) و**لوحة الأوامر** عبر `Ctrl/Cmd+K`؛ راجع [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
+لكل بوت شخصية ونموذج ومهارات وأدوات مسموحة ومساحة عمل خاصة (`<workspace>/bots/<slug>`) وسياسة موافقات؛ والبوت الافتراضي محمي ولا يُحذف. تفاصيل REST `/api/bots` ولوحة «البوتات» والحدود (تعدد بوتات تلغرام ما زال مخططاً) في [docs/BOTS.md](docs/BOTS.md). في الواجهة أيضاً: **الإعدادات** بثمانية تبويبات منها «المظهر» (داكن/فاتح/النظام، 4 مجموعات ألوان، حجم الخط، كثافة الشريط الجانبي، تقليل الحركة) و«التوجيه» (تفعيل التوجيه وسلاسل النماذج حسب الفئة والمعاينة)، و**لوحة الأوامر** عبر `Ctrl/Cmd+K`؛ راجع [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
+
+### توجيه النماذج حسب فئة المهمة (v0.2)
+
+```bash
+kai route preview "اكتب دالة بايثون"          # معاينة الفئة والنموذج المختار
+kai route preview "Summarize this report" --json
+```
+
+مصنّف حتمي عربي/إنجليزي يحوّل الرسالة إلى `chat` أو `research` أو `code` أو `tools-heavy` أو `summarize`، ثم يختار أول نموذج متاح من سلسلة الفئة عند تفعيل `routing_enabled` فقط، وفقط إن لم يكن هناك اختيار صريح للنموذج أو نموذج خاص بالبوت. الإعدادات الافتراضية `routing_enabled=false` وسلاسل فارغة؛ تُحرَّر من تبويب «التوجيه» أو عبر `/api/settings` وتُحفظ في `settings.json`، والمعاينة تُحسب على الخادم وفق الإعدادات المحفوظة. عند تغيير النموذج يُطلق حدث `route_changed` ويظهر سطر «تم توجيه هذه المهمة إلى» أعلى المحرر. لا يُنتقل تلقائياً إلى نموذج آخر إذا فشل النموذج المختار أثناء التنفيذ.
 
 ## المعمارية
 
@@ -288,7 +301,7 @@ pip install playwright && python -m playwright install chromium
 python -m pytest tests/e2e
 ```
 
-نتيجة الاختبارات الحالية: **369 اختبار pytest ناجحاً + اختباران مُتخطّيان** (اختبارا Ollama الحيّان يُتخطيان تلقائياً دون `KAI_TEST_OLLAMA=1`)، **96 اختبار Vitest في 12 ملفاً** (منها 19 للوحة البوتات و3 لمحادثة البوتات و12 للربط و16 للمهارات و10 للإعدادات و6 للوحة الأوامر)، **9 اختبارات Playwright E2E**، وبناء الواجهة ناجح. لقطة إصدار v0.1.0 الأصلية في [PROJECT_STATUS.md](PROJECT_STATUS.md).
+نتيجة الاختبارات الحالية: **421 اختبار pytest ناجحاً + اختباران مُتخطّيان** (اختبارا Ollama الحيّان يُتخطيان تلقائياً دون `KAI_TEST_OLLAMA=1`)، **104 اختبارات Vitest في 13 ملفاً** (منها 19 للوحة البوتات و3 لمحادثة البوتات و12 للربط و16 للمهارات و10 للإعدادات و6 للوحة الأوامر و8 للتوجيه)، **9 اختبارات Playwright E2E**، وبناء الواجهة ناجح. لقطة إصدار v0.1.0 الأصلية في [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 ## سطح المكتب (Tauri)
 
@@ -320,9 +333,9 @@ npm run build             # المُثبّت في src-tauri/target/release/bundl
 
 ## خارطة الطريق
 
-**متوفر الآن (أُضيف بعد إصدار v0.1.0):** قسم «الربط والتكاملات» كاملاً في التطبيق والخادم (`packages/kai-channels` + `/api/connections`) مع تشغيل/إيقاف جسر تلغرام تلقائياً داخل `kai serve` والطلبات المعلقة وزر «سماح»؛ ومهارات P0 (الفئات والمراجع، الفهرس التلقائي، الكتالوج والمثبّت الآمن والقفل والفاحص والتعطيل، API وCLI، و18 مهارة أصلية ليصبح المجموع 23)؛ ومهارات P1 (أداتا `skills_list` و`skill_view` للوكيل، والموجّه الحتمي العربي/الإنجليزي `skill_router`، وإعداد `skills_auto_route` الافتراضي `true`، وحدثا `skill_loaded` و`skill_candidates`، والاختيار الصريح `--skill`/`skill_names` يتقدّم دائماً)؛ وبوتات KAI P2 (`packages/kai-bots`، 6 قوالب، موزّع وعزل، REST `/api/bots`، `kai bots` و`kai chat --bot`، `BotsPanel` و`BotSwitcher`)؛ وتخصيص الإعدادات والمظهر (تبويبات وبحث، سمات و4 ألوان وحجم خط وكثافة وتقليل حركة) ولوحة الأوامر `Ctrl/Cmd+K` والاختصارات وأيقونات Lucide داخل `IconTile`. التفاصيل: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md) · [docs/BOTS.md](docs/BOTS.md) · [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
+**متوفر الآن (أُضيف بعد إصدار v0.1.0):** قسم «الربط والتكاملات» كاملاً في التطبيق والخادم (`packages/kai-channels` + `/api/connections`) مع تشغيل/إيقاف جسر تلغرام تلقائياً داخل `kai serve` والطلبات المعلقة وزر «سماح»؛ ومهارات P0 (الفئات والمراجع، الفهرس التلقائي، الكتالوج والمثبّت الآمن والقفل والفاحص والتعطيل، API وCLI، و18 مهارة أصلية ليصبح المجموع 23)؛ ومهارات P1 (أداتا `skills_list` و`skill_view` للوكيل، والموجّه الحتمي العربي/الإنجليزي `skill_router`، وإعداد `skills_auto_route` الافتراضي `true`، وحدثا `skill_loaded` و`skill_candidates`، والاختيار الصريح `--skill`/`skill_names` يتقدّم دائماً)؛ وبوتات KAI P2 (`packages/kai-bots`، 6 قوالب، موزّع وعزل، REST `/api/bots`، `kai bots` و`kai chat --bot`، `BotsPanel` و`BotSwitcher`)؛ وتوجيه النماذج حسب فئة المهمة (v0.2: مصنّف `task_router.py` الحتمي، `routing_enabled`/`routing_chains`، حدث `route_changed`، `POST /api/route/preview`، `kai route preview`، تبويب «التوجيه» وسطر التوجيه في المحادثة)؛ وتخصيص الإعدادات والمظهر (تبويبات وبحث، سمات و4 ألوان وحجم خط وكثافة وتقليل حركة) ولوحة الأوامر `Ctrl/Cmd+K` والاختصارات وأيقونات Lucide داخل `IconTile`. التفاصيل: [docs/CONNECTIONS.md](docs/CONNECTIONS.md) · [docs/SKILLS.md](docs/SKILLS.md) · [docs/BOTS.md](docs/BOTS.md) · [docs/UI_UX_SPEC.md](docs/UI_UX_SPEC.md).
 
-**مخطط:** تعدد بوتات تلغرام والمجموعات وربط بوتات KAI بالقنوات، وقنوات Discord وWhatsApp وSlack وSignal والبريد وSMS وMatrix وMicrosoft Teams (قادمة ولا تعمل الآن)، ووضع الخيوط ([docs/BOTS.md](docs/BOTS.md))؛ وفي `v0.2.0`: توجيه النماذج حسب نوع المهمة، مراجعة الذاكرة بأسباب مكتوبة وحدود رموز، مخططات مهام DAG وأهداف مستمرة، سجل أدلة قبل إعلان الإنجاز، عزل التنفيذ في حاويات، وتصدير المحادثات. التفاصيل في [ROADMAP.md](ROADMAP.md).
+**مخطط:** تعدد بوتات تلغرام والمجموعات وربط بوتات KAI بالقنوات، وقنوات Discord وWhatsApp وSlack وSignal والبريد وSMS وMatrix وMicrosoft Teams (قادمة ولا تعمل الآن)، ووضع الخيوط ([docs/BOTS.md](docs/BOTS.md))؛ وفي `v0.2.0`: مراجعة الذاكرة بأسباب مكتوبة وحدود رموز، مخططات مهام DAG وأهداف مستمرة، سجل أدلة قبل إعلان الإنجاز، عزل التنفيذ في حاويات، وتصدير المحادثات. التفاصيل في [ROADMAP.md](ROADMAP.md).
 
 ## المساهمة
 
