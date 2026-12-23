@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  AlertCircle, ArrowDown, Bot, Check, Copy, CornerDownRight, FolderTree, GraduationCap, Loader2, Paperclip, Play, RotateCcw,
+  AlertCircle, ArrowDown, Bot, Check, Copy, CornerDownRight, FolderTree, GitBranch, GraduationCap, Loader2, Paperclip, Play, RotateCcw,
   Send, ShieldAlert, Sparkles, Square, Trash2, Wrench, X, Code2,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import type { ApprovalRequest, LiveTool, UIMessage } from "../types";
+import type { ApprovalRequest, LiveTool, RouteChangedNotice, UIMessage } from "../types";
+import { routeClassLabel } from "../lib/routing";
 import type { QueuedPrompt } from "../lib/chatStore";
 import { Avatar, Markdown } from "./Brand";
 import { copyText } from "../lib/clipboard";
@@ -46,6 +47,8 @@ interface Props {
   onRemoveQueued?: (id: string) => void;
   onSendQueued?: (id: string) => void;
   onResumeQueue?: () => void;
+  /** آخر حدث route_changed من الخادم لهذه المحادثة. */
+  routeNotice?: RouteChangedNotice | null;
 }
 
 function ToolChip({ name, args, status, output, error }: {
@@ -431,6 +434,23 @@ export default function ChatView(props: Props) {
       )}
 
       <div className="composer-wrap">
+        {props.routeNotice && (
+          <div
+            className="route-notice"
+            role="status"
+            aria-live="polite"
+            title={props.routeNotice.reason || undefined}
+          >
+            <GitBranch size={16} aria-hidden="true" />
+            <span className="route-notice-text">
+              {t("routeNoticePrefix")}{" "}
+              <bdi className="mono route-notice-model" dir="ltr">
+                {props.routeNotice.model || props.routeNotice.provider || "—"}
+              </bdi>{" "}
+              <span>({t("routeNoticeClass")} {routeClassLabel(props.routeNotice.task_class, t)})</span>
+            </span>
+          </div>
+        )}
         {queue.length > 0 && (
           <div className="queue-panel" role="region" aria-label={t("queueTitle")}>
             <div className="queue-head">

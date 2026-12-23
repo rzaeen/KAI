@@ -7,7 +7,7 @@ import {
 import { api, wsUrl } from "./api";
 import { useI18n, type Lang } from "./i18n";
 import type {
-  ApprovalRequest, BotInfo, BotsResponse, ModelsResponse, ResolvedTheme, SessionInfo, Settings, SystemInfo, UIMessage,
+  ApprovalRequest, BotInfo, BotsResponse, ModelsResponse, ResolvedTheme, RouteChangedNotice, SessionInfo, Settings, SystemInfo, UIMessage,
 } from "./types";
 import Sidebar, { type View } from "./components/Sidebar";
 import ChatView, { type LiveState } from "./components/ChatView";
@@ -60,6 +60,7 @@ export default function App() {
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>("dark");
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("general");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [routeNotice, setRouteNotice] = useState<RouteChangedNotice | null>(null);
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [dataDir, setDataDir] = useState("");
@@ -294,6 +295,15 @@ export default function App() {
             setSessionId((cur) => cur ?? sid);
           }
           setLive({ ...EMPTY_LIVE, sessionId: sid || null, status: "thinking" });
+        } else if (type === "route_changed") {
+          setRouteNotice({
+            task_class: String(ev.task_class || "chat"),
+            provider: ev.provider !== null && ev.provider !== undefined && ev.provider !== "" ? String(ev.provider) : null,
+            model: ev.model !== null && ev.model !== undefined && ev.model !== "" ? String(ev.model) : null,
+            reason: ev.reason !== null && ev.reason !== undefined && ev.reason !== "" ? String(ev.reason) : null,
+            previous_model: ev.previous_model !== null && ev.previous_model !== undefined && ev.previous_model !== ""
+              ? String(ev.previous_model) : null,
+          });
         } else if (type === "status") {
           setLive((prev) => ({ ...prev, status: "thinking" }));
         } else if (type === "token") {
@@ -381,7 +391,7 @@ export default function App() {
       }
     }
     setView("chat"); setSessionId(id); sessionRef.current = id; setLive(EMPTY_LIVE); setApprovals([]);
-    setMessages([]); setQueuePaused(false);
+    setMessages([]); setQueuePaused(false); setRouteNotice(null);
     if (isMobile) setSidebarOpen(false);
     await loadSessionMessages(id);
   }, [isMobile, loadSessionMessages, notify, t]);
@@ -393,7 +403,7 @@ export default function App() {
     setRunning(false);
     setSessionId(null); sessionRef.current = null;
     setMessages([]); setLive(EMPTY_LIVE); setApprovals([]); setLoadingSession(false);
-    setQueuePaused(false);
+    setQueuePaused(false); setRouteNotice(null);
     setView("chat");
     if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
@@ -919,6 +929,7 @@ export default function App() {
             queue={currentQueue} queuePaused={queuePaused}
             onEnqueue={enqueueMessage} onRemoveQueued={removeQueued}
             onSendQueued={sendQueuedNow} onResumeQueue={resumeQueue}
+            routeNotice={routeNotice}
           />
         )}
         {view === "history" && (
@@ -994,7 +1005,7 @@ export default function App() {
         {view === "settings" && (
           <SettingsPanel
             settings={settings} system={system} workspace={workspace} dataDir={dataDir} notify={notify}
-            group={settingsGroup} onGroupChange={setSettingsGroup}
+            models={modelsData?.models} group={settingsGroup} onGroupChange={setSettingsGroup}
             onSaved={(s) => { applySettings(s); refreshSystem(); refreshModels(); }}
           />
         )}

@@ -48,7 +48,9 @@ class BotDispatcher:
             return None
         if requested_model:
             return self.container._model_ref(requested_model)
-        return self.container._model_ref(None)
+        # No explicit request model and no bot-specific model: let AgentLoop
+        # resolve the active model (or apply task routing when enabled).
+        return None
 
     def _runtime(self, profile: BotProfile) -> tuple[Any, BotSkillView, ToolRegistry, list[str]]:
         workspace = self.service.workspace_for(profile, create=True)
@@ -91,6 +93,8 @@ class BotDispatcher:
         auto_approve: set[str] | None = None,
         skills_auto_route: bool | None = None,
         skills: Any | None = None,
+        routing_enabled: bool | None = None,
+        routing_chains: dict[str, list[str]] | None = None,
     ) -> AgentLoop:
         profile = self._resolve_profile(bot_id)
         workspace, skill_view, tools_view, allowed_names = self._runtime(profile)
@@ -112,6 +116,10 @@ class BotDispatcher:
             allowed_roots = []
         if skills_auto_route is None:
             skills_auto_route = bool(settings.get("skills_auto_route", True))
+        if routing_enabled is None:
+            routing_enabled = bool(settings.get("routing_enabled", False))
+        if routing_chains is None:
+            routing_chains = settings.get("routing_chains") if isinstance(settings.get("routing_chains"), dict) else {}
         loop = AgentLoop(
             router=self.container.router,
             tools=tools_view,
@@ -129,6 +137,8 @@ class BotDispatcher:
             skill_provider=skill_view,
             skills_auto_route=bool(skills_auto_route),
             extra_system=build_persona_prompt(profile),
+            routing_enabled=bool(routing_enabled),
+            routing_chains=routing_chains,
         )
         loop._bot_profile = profile  # informational for callers/tests
         loop._bot_tool_names = allowed_names

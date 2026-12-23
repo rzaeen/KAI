@@ -35,6 +35,17 @@ from .skill_router import (
     route_skills,
     tokenize,
 )
+from .task_router import (
+    TASK_CLASSES,
+    RouteDecision as TaskRouteDecision,
+    TaskRouter,
+    classify,
+    classify_text,
+    default_routing_chains,
+    parse_chain_entry,
+    select_chain_entry,
+    validate_routing_chains,
+)
 from .tools import Tool, ToolContext
 from .types import (
     Message,
@@ -58,5 +69,7 @@ __all__ = [
     "KAI_IDENTITY", "SKILLS_INDEX_TOKEN_BUDGET", "SKILL_INSTRUCTIONS_CHAR_BUDGET",
     "build_system_prompt", "ModelRouter", "Tool", "ToolContext",
     "RouteDecision", "SkillCandidate", "SkillRouter", "normalize_arabic", "route_skills", "tokenize",
+    "TASK_CLASSES", "TaskRouteDecision", "TaskRouter", "classify", "classify_text",
+    "default_routing_chains", "parse_chain_entry", "select_chain_entry", "validate_routing_chains",
     "Message", "ModelInfo", "ModelResponse", "ResponseDone", "TextDelta", "ToolCall", "ToolResult", "Usage",
 ]

@@ -2,7 +2,7 @@ import type {
   BotConversationsResponse, BotCreatePayload, BotDeleteResponse, BotResponse, BotsResponse,
   BotTemplatesResponse, BotUpdatePayload,
   ConnectionAllowPayload, ConnectionInfo, ConnectionTestResult, ConnectionsResponse, ConnectionUpdate,
-  MemoryItem, ModelsResponse, RunInfo, SessionInfo, Settings, SkillFilesResponse, SkillFull,
+  MemoryItem, ModelsResponse, RoutePreviewResponse, RunInfo, SessionInfo, Settings, SkillFilesResponse, SkillFull,
   SkillInstallPayload, SkillMutationResult, SkillsCatalogResponse, SkillsResponse, SkillStateResponse,
   SkillUpdatePayload, StoredMessage, SystemInfo, TaskInfo, ToolInfo,
 } from "./types";
@@ -103,6 +103,7 @@ export const api = {
   taskRuns: (id: number) => request<{ runs: RunInfo[] }>(`/api/tasks/${id}/runs`),
   settings: () => request<{ settings: Settings; workspace: string; data_dir: string }>("/api/settings"),
   updateSettings: (patch: Partial<Settings>) => request<{ settings: Settings }>("/api/settings", { method: "PUT", body: JSON.stringify(patch) }),
+  routePreview: (text: string) => request<RoutePreviewResponse>("/api/route/preview", { method: "POST", body: JSON.stringify({ text }) }),
   upload: (file: File) => {
     const fd = new FormData();
     fd.append("file", file);

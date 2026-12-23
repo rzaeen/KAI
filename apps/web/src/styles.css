@@ -1047,6 +1047,34 @@ button:disabled:not(.input):not(.select) { opacity: 0.55; }
   .theme-card .choice-card-body { flex: 1; }
 }
 
+/* ---------- routing & route notice ---------- */
+.routing-chains-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 0.8rem; margin-top: 0.55rem; }
+.routing-models-note { display: flex; align-items: center; gap: 0.45rem; color: var(--text-muted); font-size: 0.8rem; }
+.routing-preview-form { display: grid; gap: 0.65rem; justify-items: start; }
+.routing-preview-form .field { width: 100%; }
+.routing-preview-loading { display: flex; align-items: center; gap: 0.5rem; color: var(--text-muted); font-size: 0.84rem; margin-top: 0.7rem; }
+.routing-preview-result { margin-top: 0.8rem; display: grid; gap: 0.6rem; }
+.routing-preview-facts {
+  display: grid; gap: 0.45rem; margin: 0; padding: 0.7rem 0.8rem; background: var(--bg-elev);
+  border: 1px solid var(--border-subtle); border-radius: var(--kai-radius-md);
+}
+.routing-preview-fact { display: flex; align-items: flex-start; gap: 0.6rem; flex-wrap: wrap; font-size: 0.84rem; }
+.routing-preview-fact dt { color: var(--text-muted); font-size: 0.78rem; min-width: 120px; margin: 0; }
+.routing-preview-fact dd {
+  margin: 0; flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 0.3rem;
+  align-items: center; color: var(--text); overflow-wrap: anywhere;
+}
+
+.route-notice {
+  display: flex; align-items: center; gap: 0.45rem; width: fit-content; max-width: min(100%, var(--kai-chat-max-width));
+  margin: 0 auto 0.45rem; padding: 0.3rem 0.65rem; background: var(--bg-elev);
+  border: 1px solid var(--border-subtle); border-radius: 999px; color: var(--text-muted);
+  font-size: 0.78rem; line-height: 1.55;
+}
+.route-notice > svg { color: var(--accent); flex-shrink: 0; }
+.route-notice-text { min-width: 0; overflow-wrap: anywhere; }
+.route-notice-model { color: var(--text); font-weight: 600; }
+
 .overlay {
   position: fixed; inset: 0; background: var(--kai-color-overlay); backdrop-filter: blur(4px);
   display: flex; align-items: center; justify-content: center; z-index: var(--kai-z-modal); padding: 1rem;

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import copy
 import os
 import re
 import time
@@ -11,7 +12,17 @@ from pathlib import Path
 from typing import Any, AsyncIterator
 
 from kai_agents import DelegateTaskTool, DelegationLimits, DelegationManager
-from kai_core import AgentLoop, ContextManager, ModelRouter, PermissionEngine
+from kai_core import (
+    AgentLoop,
+    ContextManager,
+    ModelRouter,
+    PermissionEngine,
+    TASK_CLASSES,
+    TaskRouter,
+    default_routing_chains,
+    select_chain_entry,
+    validate_routing_chains,
+)
 from kai_bots import BotDispatcher, BotService
 from kai_core.types import Usage
 from kai_gateway.app import create_app  # noqa: F401  (re-exported convenience)
@@ -60,13 +71,15 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_context_tokens": 24000,
     "revoked_skills_file": "",
     "skills_auto_route": True,
+    "routing_enabled": False,
+    "routing_chains": default_routing_chains(),
 }
 
 EDITABLE_SETTINGS = {
     "language", "theme", "accent", "font_scale", "sidebar_density", "reduce_motion",
     "auto_approve", "allowed_roots", "max_steps", "max_seconds",
     "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
-    "revoked_skills_file", "skills_auto_route",
+    "revoked_skills_file", "skills_auto_route", "routing_enabled", "routing_chains",
 }
 
 
@@ -113,8 +126,9 @@ class AppContainer:
         self.workspace = Path(workspace).expanduser().resolve() if workspace else default_ws
         self.workspace.mkdir(parents=True, exist_ok=True)
         (self.workspace / "uploads").mkdir(exist_ok=True)
-        self.settings: dict[str, Any] = dict(DEFAULT_SETTINGS)
+        self.settings: dict[str, Any] = copy.deepcopy(DEFAULT_SETTINGS)
         self._load_settings()
+        self.task_router = TaskRouter()
 
         self.memory = MemoryStore(self.data_dir / "kai.db")
         self.provider_store = ProviderStore(self.data_dir / "providers.json")
@@ -227,6 +241,14 @@ class AppContainer:
                             parsed = _parse_bool_setting(v)
                             if parsed is not None:
                                 self.settings[k] = parsed
+                        elif k == "routing_enabled":
+                            parsed = _parse_bool_setting(v)
+                            if parsed is not None:
+                                self.settings[k] = parsed
+                        elif k == "routing_chains":
+                            normalized = validate_routing_chains(v)
+                            if normalized is not None:
+                                self.settings[k] = normalized
                         else:
                             self.settings[k] = v
             except Exception:
@@ -288,11 +310,42 @@ class AppContainer:
                     v = v.strip().lower() in ("1", "true", "yes", "on")
                 else:
                     v = bool(v)
+            elif k == "routing_enabled":
+                parsed = _parse_bool_setting(v)
+                if parsed is None:
+                    continue
+                v = parsed
+            elif k == "routing_chains":
+                normalized = validate_routing_chains(v, base=self.settings.get("routing_chains"))
+                if normalized is None:
+                    continue  # ignore invalid chain safely, keep current
+                v = normalized
             self.settings[k] = v
         self.save_settings()
         if "revoked_skills_file" in patch and getattr(self, "skills", None) is not None:
             self.reload_skills()
         return dict(self.settings)
+
+    def preview_route(self, text: str) -> dict[str, Any]:
+        """Preview task classification and model selection without saving anything."""
+        decision = self.task_router.classify(text)
+        chains = validate_routing_chains(self.settings.get("routing_chains")) or default_routing_chains()
+        chain = list(chains.get(decision.task_class, []))
+        enabled = bool(self.settings.get("routing_enabled", False))
+        provider = str(getattr(self.router, "active_provider", "") or "")
+        model = str(getattr(self.router, "active_model", "") or "")
+        if enabled:
+            chosen = select_chain_entry(self.router, chains, decision.task_class)
+            if chosen is not None:
+                provider, model = chosen
+        return {
+            "task_class": decision.task_class,
+            "reason": decision.reason,
+            "model": model,
+            "provider": provider,
+            "chain": chain,
+            "enabled": enabled,
+        }
 
     # -- providers -----------------------------------------------------------
     def reload_providers(self) -> None:
@@ -373,9 +426,15 @@ class AppContainer:
                   max_seconds: float | None = None, skills: SkillsRegistry | None = None,
                   auto_approve: set[str] | None = None,
                   skills_auto_route: bool | None = None,
-                  bot_id: str | None = None) -> AgentLoop:
+                  bot_id: str | None = None,
+                  routing_enabled: bool | None = None,
+                  routing_chains: dict[str, list[str]] | None = None) -> AgentLoop:
         if skills_auto_route is None:
             skills_auto_route = bool(self.settings.get("skills_auto_route", True))
+        if routing_enabled is None:
+            routing_enabled = bool(self.settings.get("routing_enabled", False))
+        if routing_chains is None:
+            routing_chains = self.settings.get("routing_chains") if isinstance(self.settings.get("routing_chains"), dict) else default_routing_chains()
         return self.bot_dispatcher.build_loop(
             bot_id,
             approval_callback=approval_callback,
@@ -384,6 +443,8 @@ class AppContainer:
             auto_approve=auto_approve,
             skills_auto_route=skills_auto_route,
             skills=skills,
+            routing_enabled=routing_enabled,
+            routing_chains=routing_chains,
         )
 
     def build_loop(self, bot_id: str | None = None, **kwargs: Any) -> AgentLoop:

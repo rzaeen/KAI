@@ -154,6 +154,10 @@ class ConnectionAllowBody(BaseModel):
     chat_id: int | None = None
 
 
+class RoutePreviewBody(BaseModel):
+    text: str = Field(min_length=1)
+
+
 class TaskBody(BaseModel):
     name: str = "Task"
     prompt: str = Field(min_length=1)
@@ -180,6 +184,8 @@ class SettingsBody(BaseModel):
     max_context_tokens: int | None = None
     revoked_skills_file: str | None = None
     skills_auto_route: bool | None = None
+    routing_enabled: bool | None = None
+    routing_chains: dict[str, list[str]] | None = None
 
 
 def _default_web_dist() -> Path:
@@ -331,6 +337,14 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         except Exception as exc:
             raise _bot_error(exc)
         return result
+
+    # ---------------- task routing preview ----------------
+    @app.post("/api/route/preview", dependencies=auth)
+    def route_preview(body: RoutePreviewBody) -> dict[str, Any]:
+        try:
+            return container.preview_route(body.text)
+        except Exception:
+            raise HTTPException(status_code=400, detail="invalid route preview request")
 
     # ---------------- bots ----------------
     @app.get("/api/bots", dependencies=auth)

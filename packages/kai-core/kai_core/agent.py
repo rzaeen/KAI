@@ -23,6 +23,13 @@ from .prompt import (
     messages_for_model,
 )
 from .skill_router import RouteDecision, SkillRouter, route_skills
+from .task_router import (
+    TaskRouteDecision,
+    TaskRouter,
+    default_routing_chains,
+    select_chain_entry,
+    validate_routing_chains,
+)
 from .permissions import PermissionEngine
 from .router import ModelRouter
 from .types import Message, ModelResponse, ResponseDone, TextDelta, ToolCall, ToolResult, Usage
@@ -53,6 +60,9 @@ class AgentLoop:
         skill_router: Any | None = None,
         auto_route: bool | None = None,
         extra_system: str = "",
+        routing_enabled: bool = False,
+        routing_chains: dict[str, list[str]] | None = None,
+        task_router: Any | None = None,
         memory_top_k: int = 5,
         max_provider_retries: int = 2,
         retry_backoff: float = 0.25,
@@ -74,6 +84,10 @@ class AgentLoop:
         self.skills_auto_route = bool(skills_auto_route if auto_route is None else auto_route)
         self.skill_router = skill_router
         self.extra_system = str(extra_system or "")
+        self.routing_enabled = bool(routing_enabled)
+        normalized_chains = validate_routing_chains(routing_chains) if routing_chains is not None else default_routing_chains()
+        self.routing_chains = normalized_chains if normalized_chains is not None else default_routing_chains()
+        self.task_router = task_router or TaskRouter()
         self.memory_top_k = memory_top_k
         self.max_provider_retries = max(0, int(max_provider_retries))
         self.retry_backoff = max(0.0, float(retry_backoff))
@@ -198,6 +212,27 @@ class AgentLoop:
             return None
         return None
 
+    def _classify_task(self, user_text: str) -> TaskRouteDecision:
+        try:
+            router = self.task_router
+            if hasattr(router, "classify"):
+                decision = router.classify(user_text)
+            elif callable(router):
+                decision = router(user_text)
+            else:
+                decision = TaskRouter().classify(user_text)
+            if isinstance(decision, TaskRouteDecision):
+                return decision
+            if isinstance(decision, dict) and decision.get("task_class"):
+                return TaskRouteDecision(
+                    task_class=str(decision["task_class"]),
+                    reason=str(decision.get("reason") or ""),
+                    matched_signals=list(decision.get("matched_signals") or []),
+                )
+        except Exception:
+            pass
+        return TaskRouteDecision(task_class="chat", reason="classifier unavailable; default chat", matched_signals=[])
+
     async def _wait_before_retry(self, delay: float, cancel_event: asyncio.Event | None) -> bool:
         """Sleep up to `delay`; return False when cancelled during the wait."""
         if delay <= 0:
@@ -241,12 +276,40 @@ class AgentLoop:
         def cancelled() -> bool:
             return bool(cancel_event and cancel_event.is_set())
 
+        task_decision = self._classify_task(user_text)
+        task_class = task_decision.task_class
+        explicit_model = bool(model_ref is not None and str(model_ref).strip())
+        selected_pair: tuple[str, str] | None = None
+        route_changed_event: dict[str, Any] | None = None
+        if self.routing_enabled and not explicit_model:
+            chosen = select_chain_entry(self.router, self.routing_chains, task_class)
+            if chosen is not None:
+                current_provider = str(getattr(self.router, "active_provider", "") or "")
+                current_model = str(getattr(self.router, "active_model", "") or "")
+                if chosen != (current_provider, current_model):
+                    route_changed_event = {
+                        "type": "route_changed",
+                        "task_class": task_class,
+                        "provider": chosen[0],
+                        "model": chosen[1],
+                        "reason": task_decision.reason,
+                        "previous_model": current_model,
+                    }
+                selected_pair = chosen
+        if route_changed_event is not None:
+            yield route_changed_event
+
         try:
-            provider_name, model = self.router.resolve(model_ref)
-            provider = self.router.provider(provider_name)
+            if selected_pair is not None:
+                provider_name, model = selected_pair
+                provider = self.router.provider(provider_name)
+            else:
+                provider_name, model = self.router.resolve(model_ref)
+                provider = self.router.provider(provider_name)
         except KaiError as e:
             yield {"type": "error", "code": e.code, "message": e.message}
-            yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict(), "bot_id": bot_id}
+            yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict(),
+                   "bot_id": bot_id, "task_class": task_class}
             return
 
         self._ensure_session(session_id, user_text, source=session_source)
@@ -504,6 +567,7 @@ class AgentLoop:
             "run_id": run_id,
             "active_skills": active_skills,
             "bot_id": bot_id,
+            "task_class": task_class,
         }
 
     async def _execute_tool(

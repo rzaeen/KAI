@@ -1,22 +1,28 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  Activity, AlertTriangle, AlignJustify, Check, Cpu, Database, HardDrive, Info, Keyboard,
+  Activity, AlertTriangle, AlignJustify, Check, Cpu, Database, Eye, GitBranch, HardDrive, Info, Keyboard,
   Languages, List, MessageSquarePlus, Monitor, Moon, Palette, PanelLeftClose, RotateCcw, Save,
   Search, Settings as SettingsIcon, Shield, SlidersHorizontal, Sparkles, Sun, X, type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n, type Lang } from "../i18n";
-import type { AppearanceSettings, Settings, SystemInfo } from "../types";
+import type {
+  AppearanceSettings, ModelEntry, RoutePreviewResponse, RouteTaskClass, Settings, SystemInfo,
+} from "../types";
 import {
   ACCENT_NAMES, FONT_SCALES, SIDEBAR_DENSITIES, THEME_PREFERENCES, applyAppearance, normalizeAppearance,
 } from "../lib/appearance";
+import {
+  ROUTING_TASKS, normalizeRoutingChains, normalizeRoutingEnabled, parseAllRoutingChains,
+  parseRoutingChainInput, routeClassDescriptionKey, routeClassLabel, routingChainsToText,
+} from "../lib/routing";
 import { Spinner } from "../components/ui";
 import IconTile from "../components/IconTile";
 import { KaiMark } from "../components/Brand";
 
 type Notify = (msg: string, isError?: boolean) => void;
 
-export type SettingsGroup = "general" | "appearance" | "agent" | "security" | "data" | "shortcuts" | "about";
+export type SettingsGroup = "general" | "appearance" | "routing" | "agent" | "security" | "data" | "shortcuts" | "about";
 
 interface Props {
   settings: Settings | null;
@@ -27,6 +33,7 @@ interface Props {
   notify: Notify;
   group?: SettingsGroup;
   onGroupChange?: (group: SettingsGroup) => void;
+  models?: ModelEntry[];
 }
 
 type NumKey = "max_steps" | "max_seconds" | "max_tool_calls" | "max_tokens" | "max_output_tokens" | "max_context_tokens" | "temperature";
@@ -43,9 +50,12 @@ const NUM_RULES: Record<NumKey, { min: number; max: number; integer: boolean }> 
 
 function snapshot(s: Settings): string {
   const appearance = normalizeAppearance(s);
+  const routingChains = normalizeRoutingChains(s.routing_chains);
   return JSON.stringify([
     s.language,
     appearance.theme, appearance.accent, appearance.font_scale, appearance.sidebar_density, appearance.reduce_motion,
+    normalizeRoutingEnabled(s.routing_enabled),
+    ROUTING_TASKS.map((task) => [task, routingChains[task]]),
     [...(s.auto_approve || [])].sort(),
     Number(s.max_steps), Number(s.max_seconds), Number(s.max_tool_calls), Number(s.max_tokens),
     Number(s.temperature), Number(s.max_output_tokens), Number(s.max_context_tokens),
@@ -60,7 +70,7 @@ interface GroupDef {
 }
 
 export default function SettingsPanel({
-  settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange,
+  settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange, models,
 }: Props) {
   const { t, setLang } = useI18n();
   const [draft, setDraft] = useState<Settings | null>(settings);
@@ -69,8 +79,23 @@ export default function SettingsPanel({
   const [saveError, setSaveError] = useState("");
   const [search, setSearch] = useState("");
   const [internalGroup, setInternalGroup] = useState<SettingsGroup>(groupProp || "general");
+  const [routingText, setRoutingText] = useState<Record<RouteTaskClass, string>>(
+    () => routingChainsToText(settings?.routing_chains),
+  );
+  const [availableModels, setAvailableModels] = useState<ModelEntry[]>(() => models || []);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsLoaded, setModelsLoaded] = useState(Boolean(models && models.length > 0));
+  const [modelsError, setModelsError] = useState("");
+  const [previewText, setPreviewText] = useState("");
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewResult, setPreviewResult] = useState<RoutePreviewResponse | null>(null);
+  const [previewError, setPreviewError] = useState("");
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const tRef = useRef(t);
+  tRef.current = t;
+  const modelsFetchRef = useRef(false);
+  const previewRequestRef = useRef(0);
   const uid = useId();
 
   const groups = useMemo<GroupDef[]>(() => [
@@ -81,6 +106,10 @@ export default function SettingsPanel({
     {
       id: "appearance", label: t("settingsGroupAppearance"), icon: Palette,
       keywords: "appearance مظهر theme ثيم سمة dark light system accent لون أكسنت font خط حجم density كثافة motion حركة",
+    },
+    {
+      id: "routing", label: t("settingsGroupRouting"), icon: GitBranch,
+      keywords: "routing توجيه chains سلاسل models نماذج chat research code tools-heavy summarize معاينة preview",
     },
     {
       id: "agent", label: t("settingsGroupAgent"), icon: Sparkles,
@@ -131,15 +160,55 @@ export default function SettingsPanel({
     setDraft(settings);
     setTouched(false);
     setSaveError("");
+    setRoutingText(routingChainsToText(settings?.routing_chains));
+    setPreviewResult(null);
+    setPreviewError("");
     if (settings) applyAppearance(settings);
   }, [settings]);
 
   // Preview changes are discarded when leaving the panel without saving.
   useEffect(() => () => {
+    previewRequestRef.current += 1;
     const saved = settingsRef.current;
     applyAppearance(saved);
     if (saved && (saved.language === "ar" || saved.language === "en")) setLang(saved.language);
   }, [setLang]);
+
+  useEffect(() => {
+    if (models && models.length > 0) {
+      setAvailableModels(models);
+      setModelsLoaded(true);
+    }
+  }, [models]);
+
+  const loadRoutingModels = useCallback(async () => {
+    if (typeof api.models !== "function") {
+      setModelsLoaded(true);
+      return;
+    }
+    setModelsLoading(true);
+    setModelsError("");
+    try {
+      const res = await api.models();
+      setAvailableModels(Array.isArray(res?.models) ? res.models : []);
+      setModelsLoaded(true);
+    } catch (error) {
+      setModelsError((error as Error).message || tRef.current("errorOccurred"));
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeGroup !== "routing" || modelsLoaded || modelsFetchRef.current) return;
+    if (models && models.length > 0) {
+      setAvailableModels(models);
+      setModelsLoaded(true);
+      return;
+    }
+    modelsFetchRef.current = true;
+    void loadRoutingModels().finally(() => { modelsFetchRef.current = false; });
+  }, [activeGroup, loadRoutingModels, models, modelsLoaded]);
 
   const errors = useMemo(() => {
     if (!draft) return {} as Partial<Record<NumKey, string>>;
@@ -155,8 +224,33 @@ export default function SettingsPanel({
   }, [draft, t]);
 
   const appearance = useMemo<AppearanceSettings>(() => normalizeAppearance(draft), [draft]);
-  const dirty = Boolean(draft && settings && snapshot(draft) !== snapshot(settings));
-  const hasErrors = Object.keys(errors).length > 0;
+  const routingParsed = useMemo(() => {
+    const out = {} as Record<RouteTaskClass, { models: string[]; invalid: string[]; tooMany: boolean }>;
+    for (const task of ROUTING_TASKS) out[task] = parseRoutingChainInput(routingText[task] || "");
+    return out;
+  }, [routingText]);
+  const routingHasErrors = useMemo(
+    () => ROUTING_TASKS.some((task) => routingParsed[task].invalid.length > 0 || routingParsed[task].tooMany),
+    [routingParsed],
+  );
+  const savedRoutingText = useMemo(() => routingChainsToText(settings?.routing_chains), [settings]);
+  const routingTextDirty = useMemo(
+    () => ROUTING_TASKS.some((task) => (routingText[task] || "").trim() !== savedRoutingText[task].trim()),
+    [routingText, savedRoutingText],
+  );
+  const modelSuggestions = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { value: string; label: string }[] = [];
+    for (const model of availableModels) {
+      const value = `${model.provider}:${model.id}`;
+      if (seen.has(value)) continue;
+      seen.add(value);
+      out.push({ value, label: model.label || model.id });
+    }
+    return out;
+  }, [availableModels]);
+  const dirty = Boolean(draft && settings && (snapshot(draft) !== snapshot(settings) || routingTextDirty));
+  const hasErrors = Object.keys(errors).length > 0 || routingHasErrors;
 
   if (!draft) {
     return (
@@ -197,11 +291,50 @@ export default function SettingsPanel({
     markTouched();
   };
 
+  const updateRoutingEnabled = () => {
+    const next = !normalizeRoutingEnabled(draft.routing_enabled);
+    setDraft({ ...draft, routing_enabled: next });
+    markTouched();
+  };
+
+  const updateRoutingText = (task: RouteTaskClass, value: string) => {
+    setRoutingText((prev) => ({ ...prev, [task]: value }));
+    const parsed = parseRoutingChainInput(value);
+    setDraft((prev) => (prev ? {
+      ...prev,
+      routing_chains: { ...normalizeRoutingChains(prev.routing_chains), [task]: parsed.models },
+    } : prev));
+    markTouched();
+  };
+
+  const runPreview = async () => {
+    const text = previewText.trim();
+    if (!text || previewBusy) return;
+    const requestId = ++previewRequestRef.current;
+    setPreviewBusy(true);
+    setPreviewError("");
+    setPreviewResult(null);
+    try {
+      if (typeof api.routePreview !== "function") throw new Error(t("errorOccurred"));
+      const res = await api.routePreview(text);
+      if (requestId !== previewRequestRef.current) return;
+      setPreviewResult(res);
+    } catch (error) {
+      if (requestId !== previewRequestRef.current) return;
+      setPreviewError((error as Error).message || t("errorOccurred"));
+    } finally {
+      if (requestId === previewRequestRef.current) setPreviewBusy(false);
+    }
+  };
+
   const revert = () => {
     if (!settings || busy) return;
     setDraft(settings);
+    setRoutingText(routingChainsToText(settings.routing_chains));
     setTouched(false);
     setSaveError("");
+    setPreviewResult(null);
+    setPreviewError("");
     applyAppearance(settings);
     if (settings.language === "ar" || settings.language === "en") setLang(settings.language);
   };
@@ -212,6 +345,8 @@ export default function SettingsPanel({
     setSaveError("");
     const previousSaved = settings;
     const normalized = normalizeAppearance(draft);
+    const sentRoutingEnabled = normalizeRoutingEnabled(draft.routing_enabled);
+    const sentRoutingChains = parseAllRoutingChains(routingText);
     try {
       const res = await api.updateSettings({
         language: draft.language,
@@ -220,6 +355,8 @@ export default function SettingsPanel({
         font_scale: normalized.font_scale,
         sidebar_density: normalized.sidebar_density,
         reduce_motion: normalized.reduce_motion,
+        routing_enabled: sentRoutingEnabled,
+        routing_chains: sentRoutingChains,
         auto_approve: draft.auto_approve,
         max_steps: Number(draft.max_steps),
         max_seconds: Number(draft.max_seconds),
@@ -236,9 +373,14 @@ export default function SettingsPanel({
       merged.font_scale = mergedAppearance.font_scale;
       merged.sidebar_density = mergedAppearance.sidebar_density;
       merged.reduce_motion = mergedAppearance.reduce_motion;
+      merged.routing_enabled = normalizeRoutingEnabled(merged.routing_enabled ?? sentRoutingEnabled);
+      merged.routing_chains = normalizeRoutingChains(merged.routing_chains ?? sentRoutingChains);
       if (merged.language !== "ar" && merged.language !== "en") merged.language = draft.language;
       setDraft(merged);
+      setRoutingText(routingChainsToText(merged.routing_chains));
       setTouched(false);
+      setPreviewResult(null);
+      setPreviewError("");
       onSaved(merged);
       applyAppearance(merged);
       setLang(merged.language);
@@ -248,6 +390,7 @@ export default function SettingsPanel({
       setSaveError(message);
       if (previousSaved) {
         setDraft(previousSaved);
+        setRoutingText(routingChainsToText(previousSaved.routing_chains));
         setTouched(false);
         applyAppearance(previousSaved);
         if (previousSaved.language === "ar" || previousSaved.language === "en") setLang(previousSaved.language);
@@ -303,6 +446,7 @@ export default function SettingsPanel({
 
   const autoWrite = (draft.auto_approve || []).includes("write");
   const autoExecute = (draft.auto_approve || []).includes("execute");
+  const routingEnabled = normalizeRoutingEnabled(draft.routing_enabled);
 
   const themeLabels: Record<string, string> = {
     dark: t("dark"), light: t("light"), system: t("themeSystem"),
@@ -620,6 +764,208 @@ export default function SettingsPanel({
                   </section>
                 )}
 
+                {activeGroup === "routing" && (
+                  <>
+                    <section className="card settings-card" aria-labelledby={`${uid}-routing-title`}>
+                      {sectionHead(GitBranch, t("settingsGroupRouting"), t("settingsRoutingSub"), `${uid}-routing-title`)}
+                      <div className="setting-toggle-row" style={{ marginBottom: "0.9rem" }}>
+                        <div className="setting-toggle-text">
+                          <div id={`${uid}-routing-enabled-label`} className="setting-toggle-label">{t("routingEnabledLabel")}</div>
+                          <div id={`${uid}-routing-enabled-hint`} className="setting-toggle-hint">{t("routingEnabledHint")}</div>
+                        </div>
+                        <span className={`badge ${routingEnabled ? "badge-accent" : ""}`}>
+                          {routingEnabled ? t("stateOn") : t("stateOff")}
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={routingEnabled}
+                          aria-labelledby={`${uid}-routing-enabled-label`}
+                          aria-describedby={`${uid}-routing-enabled-hint`}
+                          className={`switch ${routingEnabled ? "on" : ""}`}
+                          onClick={updateRoutingEnabled}
+                        />
+                      </div>
+
+                      <div className="settings-block" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: "0.9rem", marginTop: 0 }}>
+                        <p className="settings-field-label">{t("routingChainsTitle")}</p>
+                        <p className="settings-field-hint">{t("routingChainsHint")}</p>
+
+                        {modelsLoading && (
+                          <div className="routing-models-note" role="status" aria-live="polite">
+                            <Spinner /> {t("routingModelsLoading")}
+                          </div>
+                        )}
+                        {modelsError && !modelsLoading && (
+                          <div className="inline-alert warn" role="status" style={{ alignItems: "center" }}>
+                            <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                            <div className="grow">
+                              <strong>{t("routingModelsError")}</strong>
+                              <span dir="auto" style={{ overflowWrap: "anywhere" }}>{modelsError}</span>
+                            </div>
+                            <button type="button" className="btn btn-sm" onClick={() => { void loadRoutingModels(); }}>
+                              <RotateCcw size={16} aria-hidden="true" /> {t("retry")}
+                            </button>
+                          </div>
+                        )}
+                        {!modelsLoading && !modelsError && modelSuggestions.length > 0 && (
+                          <p className="settings-field-hint" style={{ display: "flex", alignItems: "center", gap: "0.35rem", flexWrap: "wrap" }}>
+                            <Info size={16} aria-hidden="true" />
+                            <span>{t("routingModelsAvailable")}</span>
+                            <span className="badge">{modelSuggestions.length}</span>
+                          </p>
+                        )}
+                        {!modelsLoading && !modelsError && modelsLoaded && modelSuggestions.length === 0 && (
+                          <p className="settings-field-hint">{t("routingModelsNone")}</p>
+                        )}
+                        {modelSuggestions.length > 0 && (
+                          <datalist id={`${uid}-model-options`}>
+                            {modelSuggestions.map((suggestion) => (
+                              <option key={suggestion.value} value={suggestion.value}>{suggestion.label}</option>
+                            ))}
+                          </datalist>
+                        )}
+
+                        <div className="routing-chains-grid">
+                          {ROUTING_TASKS.map((task) => {
+                            const id = `${uid}-routing-${task}`;
+                            const errId = `${id}-err`;
+                            const hintId = `${id}-hint`;
+                            const parsed = routingParsed[task];
+                            const invalid = parsed.invalid.length > 0;
+                            const invalidField = invalid || parsed.tooMany;
+                            return (
+                              <div className="field" key={task}>
+                                <label className="label" htmlFor={id}>
+                                  {routeClassLabel(task, t)} <span className="badge mono">{task}</span>
+                                </label>
+                                <input
+                                  id={id}
+                                  className="input mono"
+                                  dir="ltr"
+                                  type="text"
+                                  value={routingText[task]}
+                                  placeholder={t("routingChainPlaceholder")}
+                                  list={modelSuggestions.length > 0 ? `${uid}-model-options` : undefined}
+                                  aria-invalid={invalidField}
+                                  aria-describedby={`${hintId}${invalid ? ` ${errId}` : ""}${parsed.tooMany ? ` ${id}-max` : ""}`}
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  onChange={(event) => updateRoutingText(task, event.target.value)}
+                                />
+                                <div id={hintId} className="field-hint">{t(routeClassDescriptionKey(task))}</div>
+                                {invalid && (
+                                  <div id={errId} className="field-error" role="alert">
+                                    {t("routingChainInvalid")}: <bdi className="mono" dir="ltr">{parsed.invalid.join(", ")}</bdi>
+                                  </div>
+                                )}
+                                {parsed.tooMany && (
+                                  <div id={`${id}-max`} className="field-error" role="alert">{t("routingChainTooMany")}</div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </section>
+
+                    <section className="card settings-card" aria-labelledby={`${uid}-preview-title`}>
+                      {sectionHead(Eye, t("routingPreviewTitle"), t("routingPreviewHint"), `${uid}-preview-title`)}
+                      <form className="routing-preview-form" onSubmit={(event) => { event.preventDefault(); void runPreview(); }}>
+                        <div className="field">
+                          <label className="label" htmlFor={`${uid}-preview-text`}>{t("routingPreviewInputLabel")}</label>
+                          <textarea
+                            id={`${uid}-preview-text`}
+                            className="textarea"
+                            style={{ minHeight: 74 }}
+                            dir="auto"
+                            value={previewText}
+                            placeholder={t("routingPreviewPlaceholder")}
+                            aria-describedby={`${uid}-preview-note`}
+                            onChange={(event) => {
+                              setPreviewText(event.target.value);
+                              setPreviewResult(null);
+                              if (previewError) setPreviewError("");
+                            }}
+                          />
+                          <div id={`${uid}-preview-note`} className="field-hint">{t("routingPreviewSavedNote")}</div>
+                        </div>
+                        <button type="submit" className="btn btn-primary" disabled={previewBusy || !previewText.trim()}>
+                          {previewBusy ? <Spinner /> : <Eye size={16} aria-hidden="true" />}
+                          {previewBusy ? t("routingPreviewRunning") : t("routingPreviewRun")}
+                        </button>
+                      </form>
+
+                      {previewBusy && (
+                        <div className="routing-preview-loading" role="status" aria-live="polite">
+                          <Spinner /> {t("routingPreviewRunning")}
+                        </div>
+                      )}
+
+                      {previewError && (
+                        <div className="inline-alert error" role="alert" style={{ alignItems: "flex-start" }}>
+                          <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                          <div className="grow">
+                            <strong>{t("routingPreviewFailedTitle")}</strong>
+                            <span dir="auto" style={{ overflowWrap: "anywhere" }}>{previewError}</span>
+                          </div>
+                          <button type="button" className="btn btn-sm" onClick={() => { void runPreview(); }} disabled={previewBusy || !previewText.trim()}>
+                            <RotateCcw size={16} aria-hidden="true" /> {t("retry")}
+                          </button>
+                        </div>
+                      )}
+
+                      {previewResult && (
+                        <div className="routing-preview-result" role="status" aria-live="polite">
+                          {!previewResult.enabled && (
+                            <div className="inline-alert warn" role="note" style={{ alignItems: "flex-start" }}>
+                              <AlertTriangle size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                              <div className="grow"><span>{t("routingPreviewDisabled")}</span></div>
+                            </div>
+                          )}
+                          <dl className="routing-preview-facts">
+                            <div className="routing-preview-fact">
+                              <dt>{t("routingPreviewClass")}</dt>
+                              <dd>
+                                <span className="badge badge-accent">{routeClassLabel(previewResult.task_class, t)}</span>
+                                {previewResult.task_class && <bdi className="mono" dir="ltr">{previewResult.task_class}</bdi>}
+                              </dd>
+                            </div>
+                            <div className="routing-preview-fact">
+                              <dt>{t("routingPreviewModel")}</dt>
+                              <dd>
+                                {previewResult.model
+                                  ? <bdi className="mono" dir="ltr">{previewResult.model}</bdi>
+                                  : <span>{t("routingPreviewNoModel")}</span>}
+                              </dd>
+                            </div>
+                            {previewResult.provider && (
+                              <div className="routing-preview-fact">
+                                <dt>{t("routingPreviewProvider")}</dt>
+                                <dd><bdi className="mono" dir="ltr">{previewResult.provider}</bdi></dd>
+                              </div>
+                            )}
+                            <div className="routing-preview-fact">
+                              <dt>{t("routingPreviewReason")}</dt>
+                              <dd dir="auto">{previewResult.reason || "—"}</dd>
+                            </div>
+                            {Array.isArray(previewResult.chain) && previewResult.chain.length > 0 && (
+                              <div className="routing-preview-fact">
+                                <dt>{t("routingPreviewChain")}</dt>
+                                <dd>
+                                  {previewResult.chain.map((item) => (
+                                    <span key={item} className="badge mono" dir="ltr">{item}</span>
+                                  ))}
+                                </dd>
+                              </div>
+                            )}
+                          </dl>
+                        </div>
+                      )}
+                    </section>
+                  </>
+                )}
+
                 {activeGroup === "agent" && (
                   <section className="card settings-card" aria-labelledby={`${uid}-agent-title`}>
                     {sectionHead(SlidersHorizontal, t("agentBehaviour"), t("settingsAgentSub"), `${uid}-agent-title`)}
@@ -764,7 +1110,11 @@ export default function SettingsPanel({
                 <RotateCcw size={16} aria-hidden="true" /> {t("revertChanges")}
               </button>
               {dirty && !hasErrors && <span className="badge badge-warn" role="status">{t("unsavedChanges")}</span>}
-              {touched && hasErrors && <span className="field-error" role="alert">{t("invalidNumber")}</span>}
+              {touched && hasErrors && (
+                <span className="field-error" role="alert">
+                  {routingHasErrors ? t("routingFixErrors") : t("invalidNumber")}
+                </span>
+              )}
               <span className="settings-actions-meta">
                 <Info size={16} aria-hidden="true" /> KAI {t("versionLabel")} {system?.kai_version || "0.1.0"} — Apache-2.0
               </span>

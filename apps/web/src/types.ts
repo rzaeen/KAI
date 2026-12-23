@@ -362,6 +362,26 @@ export interface ToolInfo {
   parameters: Record<string, unknown>;
 }
 
+export type RouteTaskClass = "chat" | "research" | "code" | "tools-heavy" | "summarize";
+export type RoutingChains = Record<RouteTaskClass, string[]>;
+
+export interface RoutePreviewResponse {
+  task_class: string;
+  reason: string;
+  model: string | null;
+  provider: string | null;
+  chain: string[];
+  enabled: boolean;
+}
+
+export interface RouteChangedNotice {
+  task_class: string;
+  provider?: string | null;
+  model?: string | null;
+  reason?: string | null;
+  previous_model?: string | null;
+}
+
 export type ThemePreference = "dark" | "light" | "system";
 export type ResolvedTheme = "dark" | "light";
 export type AccentName = "cyan" | "azure" | "emerald" | "amber";
@@ -383,6 +403,8 @@ export interface Settings {
   font_scale?: FontScale;
   sidebar_density?: SidebarDensity;
   reduce_motion?: boolean;
+  routing_enabled?: boolean;
+  routing_chains?: Partial<RoutingChains>;
   active_provider?: string;
   active_model?: string;
   auto_approve: string[];

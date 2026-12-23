@@ -543,6 +543,41 @@ def cmd_bots(args: argparse.Namespace) -> int:
     return rc
 
 
+def cmd_route(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    rc = 0
+    try:
+        action = getattr(args, "route_action", None) or "preview"
+        if action != "preview":
+            print("usage: kai route preview <text> [--json]", file=sys.stderr)
+            return 2
+        text = getattr(args, "text", None)
+        if text is None or not str(text).strip():
+            print("route preview: text is required", file=sys.stderr)
+            return 2
+        result = container.preview_route(str(text))
+        if bool(getattr(args, "route_json", False)):
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            target = f"{result.get('provider')}:{result.get('model')}" if result.get("provider") or result.get("model") else "(none)"
+            print(f"task_class: {result.get('task_class')}")
+            print(f"reason: {result.get('reason')}")
+            print(f"enabled: {str(bool(result.get('enabled'))).lower()}")
+            print(f"model: {target}")
+            chain = result.get("chain") or []
+            print("chain: " + (", ".join(chain) if chain else "(empty)"))
+    finally:
+        try:
+            container.bots.close()
+            container.memory.close()
+            container.scheduler_store.close()
+        except Exception:
+            pass
+    return rc
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from .server import serve
 
@@ -661,6 +696,14 @@ def build_parser() -> argparse.ArgumentParser:
     sk_un.add_argument("name")
     sk_un.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
     sk.set_defaults(func=cmd_skills)
+
+    rt = sub.add_parser("route", help="inspect deterministic task routing (class + model chain)")
+    rt.add_argument("--json", action="store_true", dest="route_json", default=False)
+    rta = rt.add_subparsers(dest="route_action")
+    rtp = rta.add_parser("preview", help="preview classification and selected model for a message")
+    rtp.add_argument("text", help="user message text to classify")
+    rtp.add_argument("--json", action="store_true", dest="route_json", default=argparse.SUPPRESS)
+    rt.set_defaults(func=cmd_route)
 
     s = sub.add_parser("serve", help="run the gateway and desktop web UI")
     s.add_argument("--host", default="127.0.0.1")
