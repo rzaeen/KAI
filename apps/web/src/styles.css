@@ -1472,9 +1472,9 @@ button:disabled:not(.input):not(.select) { opacity: 0.55; }
   padding: 0.15rem 0.5rem; border-radius: 999px; border: 1px solid var(--border);
   font-size: 0.78rem; font-weight: 700; line-height: 1.5;
 }
-.evidence-badge.verified { color: var(--ok); background: var(--kai-color-success-soft); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
-.evidence-badge.reported_done { color: var(--warn); background: var(--kai-color-warning-soft); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
-.evidence-badge.answered { color: var(--text-muted); background: var(--bg-elev); border-color: var(--border); }
+.evidence-badge.verified, .evidence-badge.evidence-verified { color: var(--ok); background: var(--kai-color-success-soft); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.evidence-badge.reported_done, .evidence-badge.evidence-reported_done { color: var(--warn); background: var(--kai-color-warning-soft); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.evidence-badge.answered, .evidence-badge.evidence-answered { color: var(--text-muted); background: var(--bg-elev); border-color: var(--border); }
 .evidence-badge > svg { flex-shrink: 0; }
 .evidence-count { font-size: 0.72rem; font-weight: 600; opacity: 0.9; }
 .evidence-hint { font-size: 0.76rem; color: var(--warn); line-height: 1.5; }
