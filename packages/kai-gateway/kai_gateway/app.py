@@ -131,6 +131,7 @@ class SettingsBody(BaseModel):
     max_output_tokens: int | None = None
     max_context_tokens: int | None = None
     revoked_skills_file: str | None = None
+    skills_auto_route: bool | None = None
 
 
 def _default_web_dist() -> Path:

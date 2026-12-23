@@ -61,6 +61,15 @@ from .sources import (
 
 __version__ = "0.2.0"
 
+
+def __getattr__(name: str):
+    """Lazily expose the agent skill tools from kai_tools without a hard import."""
+    if name in ("SkillViewTool", "SkillsListTool"):
+        from kai_tools import SkillViewTool, SkillsListTool
+        return {"SkillViewTool": SkillViewTool, "SkillsListTool": SkillsListTool}[name]
+    raise AttributeError(f"module 'kai_skills' has no attribute {name!r}")
+
+
 __all__ = [
     "Skill", "SkillsRegistry", "load_skill_file", "parse_frontmatter", "validate_skill",
     "discover_skill_files", "scan_skill_resources", "CATEGORY_RE", "RESOURCE_KINDS",

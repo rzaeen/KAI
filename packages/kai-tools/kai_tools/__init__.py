@@ -2,19 +2,33 @@
 from .registry import ToolRegistry
 from .builtin import (
     BrowserTool, FileManagerTool, GitTool, HttpRequestTool,
-    PythonRunnerTool, SystemInfoTool, TerminalTool, WebSearchTool,
+    PythonRunnerTool, SkillViewTool, SkillsListTool, SystemInfoTool, TerminalTool, WebSearchTool,
 )
 
 __version__ = "0.1.0"
 
 
-def create_default_registry(workspace: str | None = None) -> ToolRegistry:  # noqa: ARG001
+def create_default_registry(
+    workspace: str | None = None,  # noqa: ARG001
+    *,
+    skill_provider: object | None = None,
+) -> ToolRegistry:
+    """Build the builtin tool registry.
+
+    ``skill_provider`` (usually a ``SkillsRegistry`` or the app container's
+    skills registry) is injected into the read-only ``skills_list`` and
+    ``skill_view`` tools. The tools are registered even without a provider so
+    they can be attached later via ``ToolRegistry.set_skill_provider``.
+    """
     reg = ToolRegistry()
     for cls in (FileManagerTool, TerminalTool, PythonRunnerTool, GitTool,
                 SystemInfoTool, WebSearchTool, HttpRequestTool, BrowserTool):
         reg.register(cls())
+    reg.register(SkillsListTool(skill_provider))
+    reg.register(SkillViewTool(skill_provider))
     return reg
 
 
 __all__ = ["ToolRegistry", "create_default_registry"] + [c.__name__ for c in (
-    FileManagerTool, TerminalTool, PythonRunnerTool, GitTool, SystemInfoTool, WebSearchTool, HttpRequestTool, BrowserTool)]
+    FileManagerTool, TerminalTool, PythonRunnerTool, GitTool, SystemInfoTool, WebSearchTool,
+    HttpRequestTool, BrowserTool, SkillsListTool, SkillViewTool)]

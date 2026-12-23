@@ -20,8 +20,21 @@ from .errors import (
     ToolNotFound,
 )
 from .permissions import ApprovalRequest, PermissionDecision, PermissionEngine
-from .prompt import KAI_IDENTITY, build_system_prompt
+from .prompt import (
+    KAI_IDENTITY,
+    SKILL_INSTRUCTIONS_CHAR_BUDGET,
+    SKILLS_INDEX_TOKEN_BUDGET,
+    build_system_prompt,
+)
 from .router import ModelRouter
+from .skill_router import (
+    RouteDecision,
+    SkillCandidate,
+    SkillRouter,
+    normalize_arabic,
+    route_skills,
+    tokenize,
+)
 from .tools import Tool, ToolContext
 from .types import (
     Message,
@@ -42,6 +55,8 @@ __all__ = [
     "RunCancelled", "ToolDenied", "ToolError", "ToolNotFound",
     "LocalProcessingError", "classify_exception", "is_local_exception", "is_retryable_provider_error",
     "ApprovalRequest", "PermissionDecision", "PermissionEngine",
-    "KAI_IDENTITY", "build_system_prompt", "ModelRouter", "Tool", "ToolContext",
+    "KAI_IDENTITY", "SKILLS_INDEX_TOKEN_BUDGET", "SKILL_INSTRUCTIONS_CHAR_BUDGET",
+    "build_system_prompt", "ModelRouter", "Tool", "ToolContext",
+    "RouteDecision", "SkillCandidate", "SkillRouter", "normalize_arabic", "route_skills", "tokenize",
     "Message", "ModelInfo", "ModelResponse", "ResponseDone", "TextDelta", "ToolCall", "ToolResult", "Usage",
 ]

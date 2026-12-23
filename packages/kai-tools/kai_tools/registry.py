@@ -21,6 +21,13 @@ class ToolRegistry:
     def unregister(self, name: str) -> None:
         self._tools.pop(name, None)
 
+    def set_skill_provider(self, provider: Any) -> None:
+        """Inject/update the skills registry used by skills_list and skill_view."""
+        for name in ("skills_list", "skill_view"):
+            tool = self._tools.get(name)
+            if tool is not None and hasattr(tool, "skill_provider"):
+                tool.skill_provider = provider
+
     def without(self, names: set[str] | frozenset[str]) -> "ToolRegistry":
         """Return a registry view sharing the same tool objects, minus `names`.
 

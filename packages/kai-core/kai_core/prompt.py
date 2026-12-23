@@ -5,6 +5,10 @@ from datetime import datetime, timezone
 
 from .types import Message
 
+# Budgets shared by the agent loop and prompt builder.
+SKILLS_INDEX_TOKEN_BUDGET = 1200
+SKILL_INSTRUCTIONS_CHAR_BUDGET = 4000
+
 KAI_IDENTITY = """You are KAI (كاي), an open-source, Arabic-first autonomous AI agent built for a smarter future.
 You are helpful, honest and concise. You can understand and reply in Arabic and English; always answer in the language the user writes in (Arabic by default).
 You run inside the KAI framework and can call tools when they genuinely help.

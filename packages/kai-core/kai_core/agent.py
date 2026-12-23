@@ -15,7 +15,14 @@ from .budget import RunBudget
 from .context import ContextManager
 from .error_policy import classify_exception
 from .errors import KaiError
-from .prompt import build_system_prompt, format_tool_result_for_model, messages_for_model
+from .prompt import (
+    SKILL_INSTRUCTIONS_CHAR_BUDGET,
+    SKILLS_INDEX_TOKEN_BUDGET,
+    build_system_prompt,
+    format_tool_result_for_model,
+    messages_for_model,
+)
+from .skill_router import RouteDecision, SkillRouter, route_skills
 from .permissions import PermissionEngine
 from .router import ModelRouter
 from .types import Message, ModelResponse, ResponseDone, TextDelta, ToolCall, ToolResult, Usage
@@ -42,6 +49,9 @@ class AgentLoop:
         temperature: float = 0.7,
         max_output_tokens: int = 2048,
         skill_provider: Any | None = None,
+        skills_auto_route: bool = True,
+        skill_router: Any | None = None,
+        auto_route: bool | None = None,
         memory_top_k: int = 5,
         max_provider_retries: int = 2,
         retry_backoff: float = 0.25,
@@ -60,6 +70,8 @@ class AgentLoop:
         self.temperature = temperature
         self.max_output_tokens = max_output_tokens
         self.skill_provider = skill_provider
+        self.skills_auto_route = bool(skills_auto_route if auto_route is None else auto_route)
+        self.skill_router = skill_router
         self.memory_top_k = memory_top_k
         self.max_provider_retries = max(0, int(max_provider_retries))
         self.retry_backoff = max(0.0, float(retry_backoff))
@@ -90,12 +102,21 @@ class AgentLoop:
         lines = [f"- {m['content']}" for m in found if m.get("content")]
         return "\n".join(lines)[:4000]
 
-    def _skills_block(self, skill_names: list[str] | None) -> tuple[str, list[str], list[dict[str, Any]]]:
+    def _skills_block(
+        self,
+        skill_names: list[str] | None,
+        *,
+        reason: str = "explicit",
+        score: float | None = None,
+        matched_triggers: list[str] | None = None,
+        matched_by: str = "explicit",
+    ) -> tuple[str, list[str], list[dict[str, Any]]]:
         if not self.skill_provider or not skill_names:
             return "", [], []
         names: list[str] = []
         blocks: list[str] = []
         loaded: list[dict[str, Any]] = []
+        limit = SKILL_INSTRUCTIONS_CHAR_BUDGET
         for n in skill_names:
             try:
                 skill = self.skill_provider.get(n)
@@ -105,14 +126,28 @@ class AgentLoop:
                 continue
             names.append(skill.name)
             instructions = str(getattr(skill, "instructions", "") or "")
-            blocks.append(f"## Skill: {skill.name} (v{skill.version})\n{instructions[:4000]}")
+            truncated = len(instructions) > limit
+            if truncated:
+                marker = f"\n...[truncated: {len(instructions)} chars total; full text is in SKILL.md]"
+                if len(marker) < limit:
+                    body = instructions[: limit - len(marker)].rstrip() + marker
+                else:
+                    body = marker[:limit]
+            else:
+                body = instructions[:limit]
+            blocks.append(f"## Skill: {skill.name} (v{skill.version})\n{body}")
             loaded.append({
                 "name": skill.name,
                 "version": getattr(skill, "version", ""),
                 "category": getattr(skill, "category", ""),
                 "source": getattr(skill, "source", ""),
                 "chars": len(instructions),
-                "truncated": len(instructions) > 4000,
+                "included_chars": len(body),
+                "truncated": truncated,
+                "reason": reason,
+                "score": score,
+                "matched_triggers": list(matched_triggers or []),
+                "matched_by": matched_by,
             })
         return "\n\n".join(blocks), names, loaded
 
@@ -130,6 +165,9 @@ class AgentLoop:
                     text = value
             except Exception:
                 text = ""
+        if text and len(text) // 3 + 1 > SKILLS_INDEX_TOKEN_BUDGET:
+            max_chars = SKILLS_INDEX_TOKEN_BUDGET * 3 - 3
+            text = text[:max_chars].rstrip()
         names_fn = getattr(self.skill_provider, "names", None)
         if callable(names_fn):
             try:
@@ -137,6 +175,26 @@ class AgentLoop:
             except Exception:
                 names = []
         return text, names
+
+    def _route_skill(self, user_text: str) -> RouteDecision | None:
+        """Run the deterministic router when automatic routing is enabled."""
+        if not self.skill_provider or not self.skills_auto_route:
+            return None
+        try:
+            router = self.skill_router
+            if router is None:
+                router = SkillRouter(self.skill_provider)
+            if hasattr(router, "route"):
+                decision = router.route(user_text)
+            elif callable(router):
+                decision = router(user_text)
+            else:
+                decision = route_skills(user_text, self.skill_provider)
+            if isinstance(decision, RouteDecision):
+                return decision
+        except Exception:
+            return None
+        return None
 
     async def _wait_before_retry(self, delay: float, cancel_event: asyncio.Event | None) -> bool:
         """Sleep up to `delay`; return False when cancelled during the wait."""
@@ -206,7 +264,48 @@ class AgentLoop:
                 "count": len(indexed_names),
                 "tokens": len(skills_index_text) // 3 + 1,
             }
-        skills_text, active_skills, loaded_skills = self._skills_block(skill_names)
+
+        # Explicit skill selection always wins. With no explicit selection the
+        # deterministic router may auto-load one skill on a confident match, or
+        # emit skill_candidates on ambiguity without loading anything.
+        route_decision: RouteDecision | None = None
+        load_reason = "explicit"
+        load_score: float | None = None
+        load_matched: list[str] = []
+        load_by = "explicit"
+        selected_skills: list[str] = []
+        if skill_names:
+            selected_skills = [str(n) for n in skill_names]
+        elif self.skills_auto_route:
+            route_decision = self._route_skill(user_text)
+            if route_decision is not None and route_decision.action == "load_one" and route_decision.skill:
+                top_candidate = route_decision.candidates[0] if route_decision.candidates else None
+                selected_skills = [route_decision.skill]
+                load_reason = "auto_route"
+                load_score = round(float(route_decision.score), 4)
+                load_by = top_candidate.matched_by if top_candidate else "auto_route"
+                load_matched = list(top_candidate.matched_triggers) if top_candidate else []
+
+        if route_decision is not None and route_decision.action == "suggest":
+            candidates_payload = [
+                c.to_dict() for c in route_decision.candidates[:3]
+            ]
+            yield {
+                "type": "skill_candidates",
+                "candidates": candidates_payload,
+                "names": [c.name for c in route_decision.candidates[:3]],
+                "reason": route_decision.reason,
+                "score": round(float(route_decision.score), 4),
+                "margin": round(float(route_decision.margin), 4),
+            }
+
+        skills_text, active_skills, loaded_skills = self._skills_block(
+            selected_skills,
+            reason=load_reason,
+            score=load_score,
+            matched_triggers=load_matched,
+            matched_by=load_by,
+        )
         for loaded_skill in loaded_skills:
             yield {"type": "skill_loaded", **loaded_skill}
         memory_block = self._relevant_memories(user_text)

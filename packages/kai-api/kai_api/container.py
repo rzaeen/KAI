@@ -49,12 +49,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_output_tokens": 2048,
     "max_context_tokens": 24000,
     "revoked_skills_file": "",
+    "skills_auto_route": True,
 }
 
 EDITABLE_SETTINGS = {
     "language", "theme", "auto_approve", "allowed_roots", "max_steps", "max_seconds",
     "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
-    "revoked_skills_file",
+    "revoked_skills_file", "skills_auto_route",
 }
 
 
@@ -124,6 +125,9 @@ class AppContainer:
             lock_path=self.skills_lock_path,
             github_fetcher=github_fetcher,
         )
+        # The skills tools are registered by create_default_registry before the
+        # registry exists; attach the live registry so reloads are reflected.
+        self.tools.set_skill_provider(self.skills)
 
         self._start_channels = bool(start_channels)
         self.channels = None
@@ -202,6 +206,11 @@ class AppContainer:
                 v = v if v in ("ar", "en") else "ar"
             elif k == "revoked_skills_file":
                 v = str(v or "").strip()[:1024]
+            elif k == "skills_auto_route":
+                if isinstance(v, str):
+                    v = v.strip().lower() in ("1", "true", "yes", "on")
+                else:
+                    v = bool(v)
             self.settings[k] = v
         self.save_settings()
         if "revoked_skills_file" in patch and getattr(self, "skills", None) is not None:
@@ -281,7 +290,10 @@ class AppContainer:
 
     def make_loop(self, *, approval_callback: Any = None, max_steps: int | None = None,
                   max_seconds: float | None = None, skills: SkillsRegistry | None = None,
-                  auto_approve: set[str] | None = None) -> AgentLoop:
+                  auto_approve: set[str] | None = None,
+                  skills_auto_route: bool | None = None) -> AgentLoop:
+        if skills_auto_route is None:
+            skills_auto_route = bool(self.settings.get("skills_auto_route", True))
         return AgentLoop(
             router=self.router,
             tools=self.tools,
@@ -297,6 +309,7 @@ class AppContainer:
             temperature=float(self.settings.get("temperature", 0.7)),
             max_output_tokens=int(self.settings.get("max_output_tokens", 2048)),
             skill_provider=skills or self.skills,
+            skills_auto_route=skills_auto_route,
         )
 
     def _model_ref(self, model: str | None) -> str | None:
