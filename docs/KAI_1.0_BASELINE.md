@@ -285,6 +285,8 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | صفحات النظام الـ24 | `IN_PROGRESS` | التفصيل في الجدول التالي | 11 صفحة/قسم مفقود |
 | مبدأ عدم إنشاء صفحة لمجرد وجودها | `IMPLEMENTED` | كل عرض قائم مربوط بخدمة حقيقية؛ البطاقات القادمة معطّلة بلا أزرار | — |
 
+**ملاحظة الدفعة الثالثة (الواجهة):** لم يتغير أي ملف واجهة في `715fad0`؛ لا تعرض `PlansPanel`/`GoalsTab` حالة `interrupted` أو زر استئناف، ولا يعيد `App.loadSessionMessages` بناء شريط/قائمة الأدلة من `GET /api/sessions/{id}` بعد إعادة التحميل. لا اختبارات Vitest/E2E جديدة ولا لقطات جديدة (196 Vitest/21 و9 E2E كما هي).
+
 **جرد صفحات النظام الـ24 مقابل العروض الفعلية:**
 
 | الصفحة المطلوبة | الحالة الفعلية | الدليل/البديل |
@@ -389,16 +391,16 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | `kai skills` | `TESTED` | `list/catalog/show/install/update/enable/disable/uninstall`؛ `test_cli_skills_actions` |
 | `kai memory` | `NOT_STARTED` | لا أمر؛ يوجد `mcp-memory` لتشغيل خادم MCP فقط |
 | `kai tasks` | `NOT_STARTED` | إدارة المهام REST/UI فقط |
-| `kai goals` | `TESTED` | `kai goal start/list/show` (اسم مفرد) + `resume/pause/stop <id>`؛ اختبارات CLI للأهداف والاسترداد | لا أوامر أخرى مثل delete/edit |
+| `kai goals` | `TESTED` | `kai goal start/list/show` (اسم مفرد) + `resume/pause/stop <id>` مع اختبارات CLI للأهداف والاسترداد؛ لا delete/edit |
 | `kai schedule` | `NOT_STARTED` | لا أمر مجدول مستقل |
 | `kai gateway` | `NOT_STARTED` | المقابل `kai serve` |
 | `kai connections` | `NOT_STARTED` | لا أمر؛ `kai telegram bots` لإدارة بوتات تلغرام فقط |
 | `kai plugins` | `NOT_STARTED` | لا نظام إضافات |
 | `kai logs` | `NOT_STARTED` | لا أمر سجلات |
 | `kai config` | `NOT_STARTED` | لا أمر إعدادات |
-| `kai backup` / `kai restore` | `TESTED` | `kai backup <zip>` و`kai restore <zip> --yes` مع `--data-dir`/`--json`؛ `test_backup_restore_cli.py` | CLI فقط؛ غير مشفّر؛ جزئي (راجع قسم §18/§20) |
+| `kai backup` / `kai restore` | `TESTED` | `kai backup <zip>` و`kai restore <zip> --yes` مع `--data-dir`/`--json`؛ `test_backup_restore_cli.py`؛ CLI فقط، غير مشفّر، جزئي (راجع §18/§20) |
 | `kai update` | `NOT_STARTED` | لا أمر تحديث |
-| (إضافي) `kai serve/chat/bots/telegram/route/plan/mcp/mcp-memory/version` | `TESTED`/`IMPLEMENTED` | أوامر قائمة موثقة في README/RUN_GUIDE؛ اختبارات CLI للعديد منها؛ `kai serve` يشغّل البوابة؛ أُضيف `kai plan resume|rerun <id>` و`kai goal resume|pause|stop <id>` و`kai backup`/`kai restore` |
+| (إضافي) `kai serve/chat/bots/telegram/route/plan/mcp/mcp-memory/version` | `TESTED`/`IMPLEMENTED` | أوامر قائمة موثقة في README/RUN_GUIDE؛ اختبارات CLI للعديد منها؛ `kai serve` يشغّل البوابة؛ أُضيف `kai plan resume/rerun <id>` و`kai goal resume/pause/stop <id>` و`kai backup`/`kai restore` |
 
 ملاحظة: التوثيق والأوامر الموجودة متطابقة في README وRUN_GUIDE، لكن «كل الأوامر المقترحة موثقة وتعمل» غير متحقق لأن أغلبها غير موجود.
 
@@ -419,6 +421,7 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | Gateway API (Connections) | `TESTED` | `/api/connections` CRUD/test/allow/delete + `/api/telegram/bots` CRUD/test؛ `test_connections_api.py`، `test_telegram_bots_api.py`، اختبارات الأمان | قنوات أخرى 400/404؛ لا API إرسال موحد عبر كل القنوات |
 | Models API | `TESTED` | `/api/models`، `/api/models/active`، `/api/providers` CRUD/test؛ `test_gateway.py`، `test_models.py` | لا إدارة تحميل/حذف نماذج محلية |
 | Health API | `TESTED` | `/api/health` بلا مصادقة يعيد status/name/version؛ `/api/system` يتضمن `recovery_report` (خطط/أهداف/مهام مجدولة مستردة)؛ `test_gateway.py` | لا فحص عميق للجاهزية/الاعتماديات |
+| Plans/Goals API | `TESTED` | `/api/plans` CRUD/run/stop/resume و`/api/goals` CRUD/start/pause/resume/stop؛ استرداد `interrupted` عبر `/resume`؛ `test_plans_api.py`، `test_goals_api.py`، `test_recovery.py` | استئناف الخطة يعيدها من البداية؛ لا حذف/تعديل لخطة/هدف؛ لا حالة `interrupted` في واجهة الخطط/الأهداف |
 | Audit API | `NOT_STARTED` | لا `/api/audit` ولا سجل تدقيق دائم | — |
 | OpenAPI وتوثيق وتغطية اختبارات لكل واجهة | `IN_PROGRESS` | FastAPI يولّد `/openapi.json` و`/docs` تلقائياً؛ اختبارات تغطي معظم المجالات | لا اختبار عقد/OpenAPI ولا تغطية مؤكدة لكل مسار؛ `/docs` مفتوح عند تفعيل auth |
 
@@ -426,14 +429,14 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 
 | الفئة المطلوبة | الحالة | الدليل/التغطية | الفجوة |
 |---|---|---|---|
-| Unit / Integration / API | `TESTED` | 653 pytest ناجحاً (وحدة + تكامل + أمن)؛ تغطية واسعة للنواة/الذاكرة/المهارات/الوكيل/المجدول/المهارات/الخطط/الأهداف/البوتات/القنوات/MCP | لا تغطية كاملة 100% ولا قياس تغطية منشور |
+| Unit / Integration / API | `TESTED` | 669 pytest ناجحاً + 3 متخطيات (وحدة + تكامل + أمن)؛ تغطية واسعة للنواة/الذاكرة/المهارات/الوكيل/المجدول/المهارات/الخطط/الأهداف/البوتات/القنوات/MCP/الهجرات/الاسترداد/حفظ الأدلة/النسخ الاحتياطي | لا تغطية كاملة 100% ولا قياس تغطية منشور؛ لا اختبارات Vitest/E2E جديدة للدفعة الثالثة |
 | UI / E2E / RTL / LTR | `TESTED` | 196 Vitest/21 ملفاً (RTL/LTR، i18n parity، لوحات)، 9 E2E Chromium | E2E لا يغطي الخطط/الأهداف/القنوات/البحث/الإعدادات الكاملة |
 | Security / Permission Tests | `TESTED` | `tests/security/*` (هروب مساحة، منع صلب، عزل بوتات، SSRF، تلغرام، قنوات، مهارات، CSWSH) | لم يُعد تدقيق اختراق مستقل |
-| Migration Tests | `TESTED` | هجرة ذاكرة v0.1، جدول webhook قديم، جلسات بوتات قديمة، إخفاء subagent | لا اختبار ترقية شاملة لكل قواعد البيانات معاً |
-| Recovery Tests | `IN_PROGRESS` | اختبار claim ذرّي واسترداد مهمة interrupted للمجدول؛ استئناف هدف paused؛ استمرار خطط بعد إعادة الفتح في المتجر | لا اختبار انقطاع/إعادة تشغيل كامل للبوابة مع استئناف تلقائي (غير منفّذ أصلاً) |
+| Migration Tests | `TESTED` | `test_db_migrations.py` (5): idempotency/rollback ورسالة خطأ آمنة، مخازن جديدة 1..3/1..2/1..2، ترقية `kai.db` v0.1 مع البيانات، إعادة بناء CHECK في `plans.db` القديم مع `interrupted`، ترقية `scheduler.db`/`tasks.db` القديم؛ إضافة لاختبارات هجرة الذاكرة/البوتات السابقة | هجرات أمامية فقط؛ لا اختبار ترقية شاملة من كل إصدار وسيط أو على قاعدة إنتاجية كبيرة |
+| Recovery Tests | `TESTED` | `test_recovery.py` (5): إقلاع الحاوية يعلّم running/queued interrupted للخطط/الأهداف مع إبقاء العقد المنجزة والجولات؛ استئناف هدف وإعادة تشغيل خطة عبر API؛ إغلاق لطيف يعلّم interrupted؛ استعادة المجدول `next_run` دون إطلاق مزدوج؛ إيقاف المجدول interrupted؛ إضافة لاختبارات claim/intr السابقة | لا اختبار انقطاع/إعادة تشغيل كامل للبوابة مع استئناف تلقائي (غير منفّذ)؛ لا تغطية لواجهة `interrupted` (غير مدعومة)؛ لا اختبار استعادة أثناء تشغيل البوابة |
 | Provider Failure / Tool Failure | `TESTED` | retries، عدم إعادة محاولة auth/local، أخطاء مزود محولة، استثناء أداة لا يقتل التشغيل؛ `test_review_fixes.py`، `test_models.py` | لا fallback مزود؛ لا اختبار فشل لكل مزود حقيقي |
 | Multi-Agent Tests | `TESTED` | تفويض متوازٍ/مهلة/عزل جلسات، عزل بوتات، TaskGraph متوازٍ؛ `test_agents_scheduler.py`، `test_bots_isolation.py` | لا اختبارات فرق/مراسلة/لوحة مهام مشتركة (غير موجودة) |
-| Long-Running Task Tests | `IN_PROGRESS` | خطط متعددة العقد، أهداف بعدة جولات وميزانيات، pause/resume | لا اختبار زمن طويل حقيقي أو تشغيل ساعات/صمود؛ لا استمرار عبر إعادة تشغيل |
+| Long-Running Task Tests | `IN_PROGRESS` | خطط متعددة العقد، أهداف بعدة جولات وميزانيات، pause/resume، استرداد interrupted عند الإقلاع/الإغلاق | لا اختبار زمن طويل حقيقي أو تشغيل ساعات/صمود؛ لا استئناف تلقائي عبر إعادة تشغيل |
 | Performance Tests | `NOT_STARTED` | لا معايير أداء/حمل/زمن استجابة | — |
 | Offline Tests | `IN_PROGRESS` | اختبارات وحدة/تكامل بمزودات وهمية بلا شبكة؛ E2E بمزود سكربت؛ README يصف العمل المحلي | لا اختبار offline صريح مثبت بالكامل مع Ollama حقيقي؛ اختبارا Ollama متخطيان افتراضياً |
 | سيناريو مشروع برمجي كامل (قراءة → خطة → تفويض → إنشاء → اختبار → إصلاح → تقرير) | `IN_PROGRESS` | الأجزاء مغطاة منفصلة: TaskGraph، التفويض، file_manager/terminal/python_runner في E2E للكتابة/القراءة، Evidence | لا سيناريو E2E واحد يجمع الدورة الكاملة مع وكيل نموذجي حقيقي |
@@ -459,7 +462,7 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | جميع الوظائف الأساسية تعمل | `IN_PROGRESS` | النواة/الأدوات/الذاكرة/المهارات/التلغرام تعمل؛ الصوت/الوسائط/الإضافات/المشاريع/العزل مفقودة |
 | جميع الوحدات متصلة بالنواة | `IN_PROGRESS` | 12 حزمة متصلة عبر `AppContainer`؛ لا EventBus/Plugins/مشاريع/صوت |
 | لا صفحات أساسية وهمية | `TESTED` | كل عرض قائم يعمل؛ الصفحات المفقودة غير منشأة (لا صفحات وهمية) |
-| استعادة المهام تعمل بعد إعادة التشغيل | `IN_PROGRESS` | المجدول يستعيد المهام المعلّقة ولا يعيد تشغيل المنقطع؛ لا استرداد للخطط/الأهداف/الأدوار |
+| استعادة المهام تعمل بعد إعادة التشغيل | `IN_PROGRESS` | عند الإقلاع تُعلَّم الخطط/الأهداف `interrupted` وتُستأنف يدوياً؛ المجدول يستعيد `next_run` ولا يعيد تشغيل المقاطع؛ لا استئناف تلقائي ولا خدمة خلفية ولا واجهة `interrupted` |
 | الذاكرة تسترجع المعلومات الصحيحة | `TESTED` (FTS/نطاق) | اختبارات نطاق/تكرار/ميزانية؛ لا استرجاع دلالي |
 | المهارات تنفذ وتُختبر | `IN_PROGRESS` | المهارات إرشادات تُحمَّل وتوجّه وتُفحص وتُثبَّت؛ لا مدير اختبارات/إصدارات للمهارات |
 | الوكلاء الفرعيون يعملون فعلياً | `TESTED` | تفويض متوازٍ وعزل ومهل واختبارات؛ لا فرق/مراسلة |
@@ -467,9 +470,9 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | الأدوات تعمل ضمن صلاحيات صحيحة | `TESTED` | PermissionEngine + أدوات + اختبارات أمن |
 | القنوات المتاحة تستقبل وترسل | `TESTED` (تلغرام) | اختبارات محاكاة API تلغرام؛ لا تحقق حي حالي؛ باقي القنوات غائبة |
 | واجهة العربية سليمة بالكامل | `TESTED` | i18n parity وRTL/LTR Vitest وE2E؛ بعض النصوص قد تحتاج مراجعة لغوية بشرية |
-| الاختبارات الأساسية ناجحة | `TESTED` | 653+3، 196، 9 |
-| التوثيق يطابق الواقع | `IN_PROGRESS` | أغلب التوثيق مُحدَّث وواضح؛ توجد إشارات تاريخية/قديمة وتغييرات جارية غير ملتزمة (راجع §6) |
-| يمكن تثبيت التطبيق وتشغيله واستعادته | `IN_PROGRESS` | مثبت Windows مبني؛ لا Linux/macOS ولا استعادة/نسخ احتياطي ولا تحديث |
+| الاختبارات الأساسية ناجحة | `TESTED` | 669+3، 196، 9 |
+| التوثيق يطابق الواقع | `IN_PROGRESS` | أغلب التوثيق مُحدَّث للدفعة الثالثة؛ توجد إشارات تاريخية/قديمة (مثل 613 في BACKEND_HARDENING وREADME.ar المختصر) وتحديث التوثيق غير ملتزم بعد (راجع §6) |
+| يمكن تثبيت التطبيق وتشغيله واستعادته | `IN_PROGRESS` | مثبت Windows مبني؛ نسخ/استعادة CLI موثقة لقواعد البيانات وملفين إعداد فقط؛ لا Linux/macOS ولا API/واجهة/تشفير للنسخ ولا تحديث |
 
 ## 4. خريطة الاعتماديات المختصرة
 
@@ -514,31 +517,31 @@ flowchart LR
 
 | المرحلة | نطاق المواصفات | حالة خط الأساس | المتطلبات المسبقة | معيار الخروج المقترح | المخاطر الرئيسية |
 |---|---|---|---|---|---|
-| 0 — التدقيق وحماية الموجود | جرد، فجوات، اعتماديات، Baseline | `IN_PROGRESS` (هذا التقرير مخرجه) | لا شيء | اعتماد هذا التقرير وحفظ الحالة دون تعديل عشوائي | التغييرات المتزامنة غير الملتزمة؛ تشتت النطاق |
-| 1 — KAI 0.2 Reliability | Recovery، Persistence، Evidence Persistence، Sandbox، Security Hardening، Permission Management، Retry & Cancellation، Scheduler Reliability، Database Migrations | `IN_PROGRESS` | المرحلة 0 | استرداد/استئناف موحّد وقابل للاختبار، حفظ أدلة وإصدارات مخطط، عزل OS للتنفيذ، سجل تدقيق دائم، نسخ/استعادة أساسي، اختبارات انقطاع/إعادة تشغيل | خطأ في تصميم الاستئناف قد يكرر عمليات (at-most-once مهم)؛ الهجرة فوق بيانات قائمة؛ كلفة عزل Docker |
+| 0 — التدقيق وحماية الموجود | جرد، فجوات، اعتماديات، Baseline | `IN_PROGRESS` (هذا التقرير محدّث عند `715fad0`) | لا شيء | اعتماد هذا التقرير وحفظ الحالة دون تعديل عشوائي | تغييرات متزامنة مستقبلية؛ تشتت النطاق |
+| 1 — KAI 0.2 Reliability | Recovery، Persistence، Evidence Persistence، Sandbox، Security Hardening، Permission Management، Retry & Cancellation، Scheduler Reliability، Database Migrations | `IN_PROGRESS` — أُنجز واختُبر في `715fad0`: حفظ الأدلة، الاسترداد اليدوي للخطط/الأهداف/المجدول، الهجرات المرقّمة، النسخ/الاستعادة CLI؛ **المتبقي:** Sandbox OS، Security Hardening/Permission refinements، Retry/Cancellation أوسع، استئناف تلقائي/خدمة خلفية، واجهة `interrupted`/الأدلة المحفوظة، تشفير/API للنسخ | المرحلة 0 | استرداد/استئناف موثوق، عزل OS للتنفيذ، سجل تدقيق دائم، نسخ/استعادة كاملة مشفّرة قابلة للتحقق، اختبارات انقطاع/إعادة تشغيل وترقية | استئناف مكرر يسبب آثاراً جانبية؛ الهجرة فوق بيانات قائمة؛ كلفة عزل Docker؛ واجهة غير محدّثة |
 | 2 — KAI 0.3 Intelligence | Semantic Memory، Hybrid Search، Memory Learning Loop، Skill Learning، Skill Self-Improvement، Advanced Model Router، Fallback، Context Optimization | `NOT_STARTED`/`IN_PROGRESS` (الأساس الحتمي موجود) | المرحلة 1 (حفظ تجارب/أدلة ومصدر) | استرجاع هجين مُقاس، تعلم مقترحات ذاكرة/مهارة مع مراجعة، fallback مزود، توجيه بإشارات تكلفة/سرعة/قدرات، ضغط سياق | جودة/كلفة embeddings؛ ضجيج التعلّم؛ قبول المستخدم للتغييرات؛ عدم وجود معايير تقييم |
 | 3 — KAI 0.4 Agent Ecosystem | Advanced Subagents، Agent Teams، Agent-to-Agent Communication، Parallel Execution، Shared Task Board، Agent Profiles، Advanced Orchestration | `IN_PROGRESS` (تفويض/بوتات/عزل موجودة) | المرحلة 1 + المرحلة 2 | أنواع وكلاء وبروفايلات وفرق ولوحة مهام ومراسلة موثقة وتنسيق متعدد مع استرداد | تعقيد التزامن والتنسيق؛ تضخم التكلفة؛ حدود الموارد؛ أمان الوكلاء |
 | 4 — KAI 0.5 Tools & Integrations | Tool Expansion، Browser Automation، Docker Backend، SSH Backend، MCP Improvements، Plugin System، Gateway Expansion، Additional Channels | `IN_PROGRESS`/`NOT_STARTED` | المرحلة 1 للعزل + المرحلة 3 للتنسيق | جلسات متصفح معزولة، Docker/SSH، موارد/مطالبات/إعادة اتصال MCP، SDK إضافات مع عزل، قنوات إضافية | أمن المتصفح/الإضافات؛ اختلاف APIs القنوات؛ كلفة صيانة التكاملات |
 | 5 — KAI 0.6 Autonomous Platform | Advanced Scheduler، Goals Engine، Long-Running Tasks، Autonomous Workflows، Persistent Background Workers، Remote Notifications، Recovery Across Restarts | `IN_PROGRESS` (مجدول/أهداف أساسية) | المرحلة 1 + المرحلة 4 للإشعارات/القنوات | عمال خلفيون دائمون، استئناف كامل بعد إعادة التشغيل، جدولة مناطق زمنية/أولويات/موارد، تسليم تقارير للقنوات، تقارير أهداف دورية | التشغيل غير المراقب؛ الموافقات المعلّقة؛ عدم تكرار الآثار الجانبية |
 | 6 — KAI 0.7 Multimodal | Voice، Speech Recognition، Text to Speech، Image/Document/Video Understanding، Media Tools | `NOT_STARTED` | المرحلة 2 (النماذج) + المرحلة 4 (الأدوات) | STT/TTS ومكالمة صوتية وVAD ومقاطعة، تحليل صور/PDF/صوت/فيديو وربط النتائج بالمحادثة | توفر نماذج/مزودات محلية؛ الخصوصية؛ التكلفة؛ اختبارات وسائط حقيقية |
 | 7 — KAI 0.8 Developer Workspace | Projects، Worktrees، Code Workspace، LSP، Preview، Terminal Integration، Advanced Git Tools | `IN_PROGRESS` (أدوات أساسية فقط) | المرحلة 1 (عزل) + المرحلة 4 (متصفح/طرفية) | كيان مشروع وواجهة مستعرض/طرفية/محرر/LSP/test/build/diff/preview/ذاكرة مشروع | تكامل LSP/المحرر؛ إدارة عمليات طويلة؛ تعقيد واجهة سطح المكتب |
-| 8 — KAI 0.9 Platform | Linux، macOS، Portable USB، Advanced Installation، Update System، Backup and Restore، Performance Optimization | `IN_PROGRESS` (Windows NSIS + doctor + سكربتات) | المرحلة 1 للنسخ/الاستعادة والهجرات + المرحلة 7 لاكتمال الواجهة | حزم لكل الأنظمة، وضع محمول/USB، تحديث مع تعطيل/rollback، نسخ/استعادة، أداء مقاس | تعددي أنظمة التشغيل؛ توقيع/توزيع؛ أمان التحديث |
+| 8 — KAI 0.9 Platform | Linux، macOS، Portable USB، Advanced Installation، Update System، Backup and Restore، Performance Optimization | `IN_PROGRESS` — Windows NSIS + doctor + سكربتات + **نسخ/استعادة CLI أُنجز مبكراً في `715fad0`**؛ **المتبقي:** Linux/macOS، portable/USB، تحديث/rollback، API/UI/تشفير/جدولة النسخ، الأداء | المرحلة 1 (النواة/النسخ) + المرحلة 7 (الواجهة) | حزم لكل الأنظمة، وضع محمول/USB، تحديث مع تعطيل/rollback، نسخ/استعادة شامل مشفّر، أداء مقاس | تعددي أنظمة التشغيل؛ توقيع/توزيع؛ أمان التحديث؛ اكتمال نطاق النسخ (skills/workspace/secrets) |
 | 9 — KAI 1.0 Stable | مراجعة أمنية شاملة، اختبارات كاملة، توثيق ar/en، توحيد الواجهة/الوحدات، تثبيت الإصدارات، Release وGitHub، Changelog، Roadmap | `NOT_STARTED` | المراحل 1–8 | اجتياز كل معايير §26، تدقيق أمني، اختبارات كاملة/أداء/قبول موثقة، توثيق مطابق، إصدار منشور قابل للتثبيت والاستعادة | ضغط الوقت؛ ديون تقنية؛ فجوات قبول متبقية |
 
-**ترتيب التنفيذ الموصى به داخل المرحلة 1 (أولوية):** (1) إطار هجرات مُرقّم واختباره على نسخ بيانات قديمة، (2) حفظ أدلة الإنجاز وربطها برسائل الجلسة، (3) تصميم حالات الاسترداد والاستئناف للخطط/الأهداف/المهام ومنع التكرار، (4) سجل تدقيق دائم، (5) تجريد Terminal Backend ثم Backend Local محصّن وحدود موارد، (6) تقوية الصلاحيات/الموافقات الخلفية، (7) اختبارات انقطاع/إعادة تشغيل وترقية، (8) نسخ/استعادة أساسي. لا تبدأ المرحلة 2 قبل استقرار تخزين الأدلة والتجارب لأن حلقة التعلم تعتمد عليهما.
+**حالة ترتيب المرحلة 1 بعد `715fad0`:** أُنجزت الخطوات (1) إطار الهجرات المرقّم، و(2) حفظ أدلة الإنجاز، و(3) حالات `interrupted` والاستئناف اليدوي للخطط/الأهداف/المجدول دون إطلاق مزدوج، و(8) نسخ/استعادة CLI أساسية. **المتبقي بالترتيب:** (4) سجل تدقيق دائم، (5) تجريد Terminal Backend ثم عزل OS (Docker/WSL/SSH) وحدود موارد، (6) تقوية الصلاحيات/الموافقات الخلفية، (7) اختبارات انقطاع/إعادة تشغيل أوسع وترقية إنتاجية، و(8-ب) استكمال النسخ (API/واجهة، نطاق كامل، تشفير، جدولة/استبقاء، تحقق من إيقاف البوابة)، ثم تحديث الواجهة لعرض الأدلة المحفوظة/`interrupted`. لا تبدأ المرحلة 2 قبل استقرار تخزين الأدلة والتجارب لأن حلقة التعلم تعتمد عليهما.
 
 ## 6. التناقضات ومخاطر التوثيق
 
 - **إشارات قديمة مقصودة تاريخياً:** `PROJECT_STATUS.md` و`docs/RELEASE_NOTES_v0.1.0.md` يصفان لقطة v0.1.0 (132 pytest و30 Vitest)؛ ليست أرقام الشجرة الحالية. `docs/BACKEND_HARDENING.md` يذكر 613 اختباراً وهو رقم قديم يحتاج تحديثاً لاحقاً حتى لا يُقرأ كحالي.
 - **`README.ar.md`** ملف قصير جداً (3 أسطر)؛ README العربي الفعلي هو `README.md`.
-- **عنوان مكرر ملتصق في README:** يوجد في `README.md` العنوان `### الأهداف الدائمة (Persistent goals)### الأهداف الدائمة (Persistent goals)` وفي `README.en.md` العنوان `### Persistent goals### Persistent goals` (خلل تنسيقي قديم في HEAD، لا يغيّر المعنى لكنه يحتاج تصحيحاً في جولة توثيق لاحقة).
-- **التغييرات غير الملتزمة أثناء التدقيق:** ظهور `migrations.py` و`backup.py` وتعديلات حفظ الأدلة/الاسترداد في شجرة العمل لا يعني أنها منجزة؛ التوثيق عند HEAD يقول إن الأدلة غير محفوظة، وهذا مطابق لكود HEAD. يجب تحديث التوثيق والبيسلاين فقط بعد دمج تلك الأعمال واختبارها.
+- **عنوان مكرر ملتصق في README:** كان موجوداً في HEAD (`### Persistent goals### Persistent goals` و`### الأهداف الدائمة (Persistent goals)### الأهداف الدائمة (Persistent goals)`) وصُحّح في تحديث توثيق الدفعة الثالثة.
+- **الدفعة الثالثة أصبحت ملتزمة:** التغييرات التي كانت غير ملتزمة أثناء التدقيق الأول (مثل `migrations.py` و`backup.py` وحفظ الأدلة/الاسترداد) دُمجت واختُبرت في `715fad0` وتم تحديث البيسلاين والتوثيق وفقها؛ لم تُمنح أي حالة `VERIFIED`، والواجهة/Frontend وVitest/E2E لم تتغير في هذه الدفعة. أي عمل غير ملتزم لاحق لا يُحتسب حتى يُدمج ويُختبر.
 - **CI:** ملف `.github/workflows/ci.yml` موجود (Python 3.11/3.12 على Ubuntu/Windows، واجهة، E2E)، لكن لا دليل على تشغيله في GitHub من هذا التدقيق (لا `gh`/بعيد موثق)؛ عبارة «GitHub Actions CI» تعني وجود سير العمل لا نجاح تشغيل سحابي.
 - **حقائق توثيقية تحتاج تدقيقاً عند الدمج:** أي وصف لـ«إصدار 1.0» أو «كل الصفحات» أو «استعادة المهام» يجب أن يبقى مشروطاً بما في هذا التقرير؛ لا تُعلن المراحل مكتملة قبل اجتياز معايير الخروج.
 
 ## 7. الفجوات مرتبة حسب الأولوية
 
-1. **حماية البيانات والاسترداد:** حفظ الأدلة، هجرات موحّدة، استئناف/استرداد آمن للخطط والأهداف والمهام، نسخ/استعادة.
+1. **حماية البيانات والاسترداد (تقدّم في `715fad0`):** أُنجز حفظ الأدلة المنقّاة، الهجرات المرقّمة، الاسترداد اليدوي `interrupted` للخطط/الأهداف والمجدول، ونسخ/استعادة CLI موثقة؛ **المتبقي:** استئناف تلقائي/خدمة خلفية، استئناف خطة من نقطة تفتيش بدل إعادة البداية، سجل تدقيق دائم، واجهة للأدلة المحفوظة/`interrupted`، ونسخ شامل مشفّر مع API/جدولة والتحقق من إيقاف البوابة.
 2. **العزل الحقيقي:** Docker/WSL/SSH/Sandbox، حدود موارد وشبكة، إخراج terminal من كونه ثغرة وصول كاملة عند الموافقة.
 3. **الأمان التشغيلي:** سجل تدقيق دائم، خزنة أسرار مشفّرة، إيقاف طوارئ شامل، حدود معدل عامة، مراجعة SSRF/ DNS pinning.
 4. **النماذج والذكاء:** fallback مزود، إشارات توجيه متقدمة، استرجاع دلالي/هجين، ضغط سياق وتلخيص فعلي.
@@ -565,14 +568,20 @@ KAI_TEST_OLLAMA=1 KAI_TEST_MODEL=qwen2.5:3b python -m pytest tests/integration/t
 cd apps/web && npx tsc -b && npm run build
 ```
 
-**النتيجة المرجعية لهذا التدقيق:** 653 passed + 3 skipped (9 deselected)؛ 196 Vitest في 21 ملفاً؛ 9 E2E passed. أي رقم مختلف لاحقاً يجب أن يُحدَّث في `README.md`/`README.en.md`/`ROADMAP.md`/`docs/DEVELOPMENT.md` مع هذا البيسلاين.
+```bash
+# اختبارات الدفعة الثالثة فقط
+python -m pytest tests/unit/test_db_migrations.py tests/unit/test_recovery.py tests/integration/test_evidence_persistence_api.py tests/integration/test_backup_restore_cli.py -o addopts="" -q
+```
+
+**النتيجة المرجعية لهذا التدقيق (بعد `715fad0`):** 669 passed + 3 skipped (9 deselected)؛ 196 Vitest في 21 ملفاً؛ 9 E2E (بدون تغيير واجهة). أي رقم مختلف لاحقاً يجب أن يُحدَّث في `README.md`/`README.en.md`/`ROADMAP.md`/`docs/DEVELOPMENT.md` مع هذا البيسلاين.
 
 ## 9. المخاطر المتبقية
 
-- **تكرار/فقدان الآثار الجانبية عند الاسترداد:** أي استئناف تلقائي مستقبلي يجب أن يحافظ على at-most-once للمهام ويمنع تكرار الكتابة/الإرسال/الدفع.
+- **تكرار/فقدان الآثار الجانبية عند الاسترداد:** الاسترداد الحالي يدوي؛ أي استئناف تلقائي مستقبلي يجب أن يحافظ على at-most-once للمهام ويمنع تكرار الكتابة/الإرسال/الدفع؛ إعادة تشغيل الخطة تعيد كل العقد من البداية وقد تكرر آثاراً جانبية إن أُضيف استئناف جزئي لاحقاً؛ واجهة `interrupted` غير موجودة بعد.
 - **سطح هجوم shell/terminal:** الموافقة على execute لا تكفي كعزل؛ مطلوب Backend معزول بحدود نظام تشغيل.
 - **ضخامة النطاق:** 24 صفحة + 12 نوع وكيل + قنوات متعددة + صوت + LSP + إضافات + توزيع متعدد الأنظمة؛ يلزم تنفيذ مرحلي بمخرجات قابلة للاختبار كما في §5.
 - **الأسرار والخصوصية:** ملفات JSON النصية وصلاحيات 0600 أفضل جهد ليست حماية قوية على أجهزة مشتركة؛ مطلوب خزنة/تشفير.
 - **عدم كفاية اختبارات القبول الحية:** الاختبارات الحالية آليزية/وهمية في معظمها؛ لا `VERIFIED` قبل اختبارات حقيقية على مزودات/قنوات/مثبتات.
 - **تغييرات متزامنة:** أي عمل غير ملتزم يجب أن يُدمج بعد مراجعة واختبار مستقلين، وألا يُخلط مع مخرجات التدقيق.
-- **قابلية الصيانة:** نمو ملفات كبيرة (gateway/container/store/agent) وتعدد قواعد SQLite؛ يحتاج توحيد هجرات واختبارات ترقية قبل إضافة مجالات جديدة.
+- **قابلية الصيانة:** نمو ملفات كبيرة (gateway/container/store/agent) وتعدد قواعد SQLite؛ أُضيف إطار هجرات مرقّم لـ`kai.db`/`plans.db`/`scheduler.db` لكنه أمامي فقط و`kai-bots` ما زال بهجرته الخاصة؛ يلزم اختبار ترقية إنتاجية ونسخ آمن قبل هجرات معقدة.
+- **النسخ الاحتياطي:** الأرشيف غير مشفّر وقد يحتوي بيانات حساسة، جزئي (لا يشمل skills/workspace/uploads/الأسرار)، CLI فقط بلا جدولة/استبقاء، ولا يتحقق من إيقاف البوابة قبل الاستعادة؛ لا تعتمد عليه كنسخة تعافي كاملة.
