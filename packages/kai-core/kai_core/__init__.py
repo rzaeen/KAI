@@ -30,6 +30,7 @@ from .errors import (
     ToolNotFound,
 )
 from .permissions import ApprovalRequest, PermissionDecision, PermissionEngine
+from .pricing import estimate_cost, validate_model_prices
 from .prompt import (
     KAI_IDENTITY,
     SKILL_INSTRUCTIONS_CHAR_BUDGET,
@@ -76,6 +77,7 @@ __all__ = [
     "RunCancelled", "ToolDenied", "ToolError", "ToolNotFound",
     "LocalProcessingError", "classify_exception", "is_local_exception", "is_retryable_provider_error",
     "ApprovalRequest", "PermissionDecision", "PermissionEngine",
+    "estimate_cost", "validate_model_prices",
     "KAI_IDENTITY", "SKILLS_INDEX_TOKEN_BUDGET", "SKILL_INSTRUCTIONS_CHAR_BUDGET",
     "build_system_prompt", "ModelRouter", "Tool", "ToolContext",
     "RouteDecision", "SkillCandidate", "SkillRouter", "normalize_arabic", "route_skills", "tokenize",

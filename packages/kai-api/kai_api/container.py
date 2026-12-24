@@ -83,6 +83,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "routing_chains": default_routing_chains(),
     "memory_recall_tokens": 600,
     "http_allow_private": False,
+    "model_prices": {},
 }
 
 EDITABLE_SETTINGS = {
@@ -90,7 +91,7 @@ EDITABLE_SETTINGS = {
     "auto_approve", "allowed_roots", "max_steps", "max_seconds",
     "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
     "revoked_skills_file", "skills_auto_route", "routing_enabled", "routing_chains",
-    "memory_recall_tokens", "http_allow_private",
+    "memory_recall_tokens", "http_allow_private", "model_prices",
 }
 
 
@@ -281,6 +282,11 @@ class AppContainer:
                             parsed = _parse_bool_setting(v)
                             if parsed is not None:
                                 self.settings[k] = parsed
+                        elif k == "model_prices":
+                            from kai_core.pricing import validate_model_prices
+                            normalized_prices = validate_model_prices(v)
+                            if normalized_prices is not None:
+                                self.settings[k] = normalized_prices
                         else:
                             self.settings[k] = v
             except Exception:
@@ -365,6 +371,12 @@ class AppContainer:
                 if parsed is None:
                     continue  # ignore invalid value safely
                 v = parsed
+            elif k == "model_prices":
+                from kai_core.pricing import validate_model_prices
+                normalized_prices = validate_model_prices(v)
+                if normalized_prices is None:
+                    continue  # ignore invalid value safely, keep current prices
+                v = normalized_prices
             self.settings[k] = v
         self.save_settings()
         if getattr(self, "tools", None) is not None and self.tools.has("http_request"):
@@ -600,6 +612,7 @@ class AppContainer:
             routing_enabled=bool(settings.get("routing_enabled", False)),
             routing_chains=settings.get("routing_chains") if isinstance(settings.get("routing_chains"), dict) else {},
             memory_recall_tokens=int(settings.get("memory_recall_tokens", 600)),
+            model_prices=settings.get("model_prices") if isinstance(settings.get("model_prices"), dict) else {},
         )
         content = ""
         errors: list[str] = []
@@ -645,6 +658,7 @@ class AppContainer:
             routing_enabled=bool(settings.get("routing_enabled", False)),
             routing_chains=settings.get("routing_chains") if isinstance(settings.get("routing_chains"), dict) else {},
             memory_recall_tokens=int(settings.get("memory_recall_tokens", 600)),
+            model_prices=settings.get("model_prices") if isinstance(settings.get("model_prices"), dict) else {},
         )
         started = time.monotonic()
         content = ""
@@ -724,6 +738,7 @@ class AppContainer:
             skill_provider=skill_provider,
             skills_auto_route=False,
             memory_recall_tokens=int(self.settings.get("memory_recall_tokens", 600)),
+            model_prices=self.settings.get("model_prices") if isinstance(self.settings.get("model_prices"), dict) else {},
         )
         content = ""
         async for ev in loop.run(child_session_id, task, model_ref=model_ref, agent_mode=True,

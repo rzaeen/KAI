@@ -143,6 +143,7 @@ class BotDispatcher:
             routing_enabled=bool(routing_enabled),
             routing_chains=routing_chains,
             memory_recall_tokens=int(memory_recall_tokens),
+            model_prices=settings.get("model_prices") if isinstance(settings.get("model_prices"), dict) else {},
         )
         loop._bot_profile = profile  # informational for callers/tests
         loop._bot_tool_names = allowed_names

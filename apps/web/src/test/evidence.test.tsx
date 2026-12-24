@@ -366,4 +366,28 @@ describe("App evidence state lifecycle", () => {
     expect(screen.queryByText("إجابة")).not.toBeInTheDocument();
     expect(screen.getByText("مرحباً، أنا كاي")).toBeInTheDocument();
   });
+  it("keeps top-level done cost fields when the reloaded session message has no usage", async () => {
+    const { ws, input } = await bootChat();
+    fireEvent.change(input, { target: { value: "أنجز المهمة" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(ws.sent).toHaveLength(1));
+
+    act(() => {
+      ws.emit({ type: "token", text: "تم الفحص" });
+      ws.emit({
+        type: "done",
+        session_id: "s-new",
+        content: "تم الفحص",
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        cost_usd: 0.0123,
+        cost_known: true,
+        evidence_status: "verified",
+        evidence: [],
+      });
+    });
+
+    expect(await screen.findByText("التكلفة التقديرية: $0.0123")).toBeInTheDocument();
+    expect(screen.getByText("15 رمز")).toBeInTheDocument();
+  });
+
 });

@@ -34,6 +34,7 @@ interface Props {
   group?: SettingsGroup;
   onGroupChange?: (group: SettingsGroup) => void;
   models?: ModelEntry[];
+  onOpenDesign?: () => void;
 }
 
 type NumKey = "max_steps" | "max_seconds" | "max_tool_calls" | "max_tokens" | "max_output_tokens" | "max_context_tokens" | "temperature";
@@ -70,7 +71,7 @@ interface GroupDef {
 }
 
 export default function SettingsPanel({
-  settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange, models,
+  settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange, models, onOpenDesign,
 }: Props) {
   const { t, setLang } = useI18n();
   const [draft, setDraft] = useState<Settings | null>(settings);
@@ -1084,6 +1085,16 @@ export default function SettingsPanel({
                           <span className="badge mono">v{system?.kai_version || "0.1.0"}</span>
                           <span className="badge">Apache-2.0</span>
                           <span className="badge badge-accent">{t("brandTag")}</span>
+                        </div>
+                        <div className="about-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={onOpenDesign}
+                            disabled={!onOpenDesign}
+                          >
+                            <Palette size={16} aria-hidden="true" /> {t("designOpen")}
+                          </button>
                         </div>
                       </div>
                     </div>

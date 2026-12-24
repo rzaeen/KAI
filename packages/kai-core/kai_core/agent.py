@@ -32,6 +32,7 @@ from .task_router import (
     validate_routing_chains,
 )
 from .permissions import PermissionEngine
+from .pricing import estimate_cost, validate_model_prices
 from .router import ModelRouter
 from .types import Message, ModelResponse, ResponseDone, TextDelta, ToolCall, ToolResult, Usage
 
@@ -66,6 +67,7 @@ class AgentLoop:
         task_router: Any | None = None,
         memory_recall_tokens: int = 600,
         memory_top_k: int = 5,
+        model_prices: dict[str, Any] | None = None,
         max_provider_retries: int = 2,
         retry_backoff: float = 0.25,
     ) -> None:
@@ -96,6 +98,8 @@ class AgentLoop:
             recall_tokens = 600
         self.memory_recall_tokens = max(100, min(4000, recall_tokens))
         self.memory_top_k = memory_top_k
+        normalized_prices = validate_model_prices(model_prices) if model_prices is not None else {}
+        self.model_prices: dict[str, dict[str, float]] = normalized_prices if normalized_prices is not None else {}
         self.max_provider_retries = max(0, int(max_provider_retries))
         self.retry_backoff = max(0.0, float(retry_backoff))
 
@@ -302,6 +306,28 @@ class AgentLoop:
         usage = Usage()
         run_id = uuid.uuid4().hex[:12]
         ledger = EvidenceLedger()
+        provider_name = ""
+        model = ""
+
+        def cost_payload() -> dict[str, Any]:
+            return estimate_cost(
+                self.model_prices, provider_name, model,
+                usage.prompt_tokens, usage.completion_tokens,
+            )
+
+        def record_cost(cost: dict[str, Any]) -> None:
+            record = getattr(self.memory, "record_run_cost", None) if self.memory else None
+            if not callable(record):
+                return
+            try:
+                record(
+                    run_id=run_id, session_id=session_id, provider=provider_name, model=model,
+                    prompt_tokens=usage.prompt_tokens, completion_tokens=usage.completion_tokens,
+                    total_tokens=usage.total_tokens, cost_usd=cost.get("amount_usd"),
+                    cost_known=bool(cost.get("known")),
+                )
+            except Exception:
+                pass
 
         def evidence_event() -> dict[str, Any]:
             return {
@@ -348,8 +374,11 @@ class AgentLoop:
         except KaiError as e:
             yield {"type": "error", "code": e.code, "message": e.message}
             yield evidence_event()
+            early_cost = cost_payload()
+            record_cost(early_cost)
             yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict(),
                    "bot_id": bot_id, "task_class": task_class,
+                   "cost_usd": early_cost["amount_usd"], "cost_known": early_cost["known"],
                    "evidence_status": ledger.compute_status(), "evidence": ledger.to_entries()}
             return
 
@@ -541,7 +570,9 @@ class AgentLoop:
 
             usage.add(response.usage)
             budget.tokens = usage.total_tokens
-            yield {"type": "usage", "usage": usage.to_dict()}
+            usage_cost = cost_payload()
+            yield {"type": "usage", "usage": usage.to_dict(),
+                   "cost_usd": usage_cost["amount_usd"], "cost_known": usage_cost["known"]}
 
             if not response.tool_calls or not agent_mode:
                 final_content = response.content
@@ -601,6 +632,8 @@ class AgentLoop:
             if self.memory:
                 self.memory.add_message(session_id, final_msg)
         yield evidence_event()
+        final_cost = cost_payload()
+        record_cost(final_cost)
         yield {
             "type": "done",
             "content": final_content,
@@ -611,6 +644,8 @@ class AgentLoop:
             "active_skills": active_skills,
             "bot_id": bot_id,
             "task_class": task_class,
+            "cost_usd": final_cost["amount_usd"],
+            "cost_known": final_cost["known"],
             "evidence_status": ledger.compute_status(),
             "evidence": ledger.to_entries(),
         }

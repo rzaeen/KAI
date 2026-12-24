@@ -1,16 +1,19 @@
-"""Local MCP client over stdio, config store and tool manager for KAI.
+"""MCP client over stdio or Streamable HTTP, config store and tool manager for KAI.
 
-Servers are configured in ``<data_dir>/mcp.json``. Environment values are
-secrets: they are passed only to the child process and are never returned by
-the public/API/CLI status nor included in errors or logs (all diagnostics are
-redacted against the server's env values).
+Servers are configured in ``<data_dir>/mcp.json`` with either a local stdio
+``command`` or an HTTP(S) ``url`` (optional ``headers`` and ``transport``
+``stdio``/``http``/``auto``). Environment and header values are secrets: they
+are used only for the child process/request and are never returned by the
+public/API/CLI status nor included in errors or logs (all diagnostics are
+redacted against those values). HTTP transport posts JSON-RPC 2.0 to the URL
+and accepts a direct JSON or text/event-stream (SSE ``data:`` lines) response,
+carrying the ``Mcp-Session-Id`` header when the server assigns one.
 
-The client speaks newline-delimited JSON-RPC 2.0: ``initialize`` (protocol
-version 2024-11-05, clientInfo kai/0.1.0), ``notifications/initialized``,
-``tools/list`` and ``tools/call``. Tools are registered as
-``mcp__<server_id>__<tool>`` with read permission only when the server
-annotation ``readOnlyHint`` is exactly true; everything else requires the
-normal KAI execute approval.
+The client speaks JSON-RPC 2.0: ``initialize`` (protocol version 2024-11-05,
+clientInfo kai/0.1.0), ``notifications/initialized``, ``tools/list`` and
+``tools/call``. Tools are registered as ``mcp__<server_id>__<tool>`` with read
+permission only when the server annotation ``readOnlyHint`` is exactly true;
+everything else requires the normal KAI execute approval.
 """
 from __future__ import annotations
 
@@ -18,12 +21,16 @@ import asyncio
 import copy
 import hashlib
 import json
+import math
 import os
 import re
 import time
+from urllib.parse import urlsplit
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable
+
+import httpx
 
 from kai_core.tools import Tool, ToolContext
 from kai_core.types import ToolResult
@@ -34,6 +41,8 @@ CLIENT_VERSION = "0.1.0"
 MAX_SERVERS = 20
 SERVER_ID_RE = re.compile(r"^[a-z0-9._-]{1,40}$")
 ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]+$")
+TRANSPORTS = ("stdio", "http")
 DEFAULT_TIMEOUT = 30
 MIN_TIMEOUT = 1
 MAX_TIMEOUT = 120
@@ -41,9 +50,15 @@ MAX_ARGS = 50
 MAX_TOOL_NAME = 64
 MAX_RESPONSE_LINE_BYTES = 2 * 1024 * 1024
 MAX_STDERR_TAIL = 4000
+MAX_HEADERS = 64
+MAX_HEADER_KEY = 128
+MAX_HEADER_VALUE = 4096
+MAX_URL_LENGTH = 2048
+MAX_HTTP_RESPONSE_BYTES = MAX_RESPONSE_LINE_BYTES
 DEFAULT_CONNECT_TIMEOUT = 6.0
 EMPTY_SCHEMA = {"type": "object", "properties": {}}
 MCP_CONFIG_FILENAME = "mcp.json"
+_MISSING = object()
 
 
 class McpError(Exception):
@@ -86,6 +101,14 @@ def _sanitize_with_secrets(text: Any, secrets: list[str]) -> str:
 
 def _env_secrets(env: dict[str, Any]) -> list[str]:
     return [str(v) for v in (env or {}).values() if isinstance(v, str) and len(v) >= 3]
+
+
+def _header_secrets(headers: dict[str, Any]) -> list[str]:
+    return [str(v) for v in (headers or {}).values() if isinstance(v, str) and len(v) >= 3]
+
+
+def _cfg_secrets(cfg: dict[str, Any]) -> list[str]:
+    return _env_secrets(cfg.get("env") or {}) + _header_secrets(cfg.get("headers") or {})
 
 
 # ---------------------------------------------------------------- config store
@@ -140,6 +163,58 @@ def _validate_env(env: Any) -> dict[str, str]:
     return out
 
 
+def _validate_transport(transport: Any) -> str:
+    if transport is None or transport == "":
+        return "auto"
+    if not isinstance(transport, str):
+        raise McpConfigError("transport must be stdio, http or auto")
+    value = transport.strip().lower()
+    if value not in ("auto", "stdio", "http"):
+        raise McpConfigError("transport must be stdio, http or auto")
+    return value
+
+
+def _validate_url(url: Any) -> str:
+    if not isinstance(url, str) or not url.strip():
+        raise McpConfigError("url must be a non-empty http(s) URL")
+    value = url.strip()
+    if len(value) > MAX_URL_LENGTH or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise McpConfigError("url is invalid")
+    try:
+        parsed = urlsplit(value)
+    except Exception:
+        raise McpConfigError("url is invalid") from None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        raise McpConfigError("url must be an http(s) URL")
+    if parsed.username or parsed.password:
+        raise McpConfigError("url must not contain credentials; use headers")
+    try:
+        _ = parsed.port
+    except ValueError:
+        raise McpConfigError("url has an invalid port") from None
+    return value
+
+
+def _validate_headers(headers: Any) -> dict[str, str]:
+    if headers is None:
+        return {}
+    if not isinstance(headers, dict):
+        raise McpConfigError("headers must be an object of string values")
+    if len(headers) > MAX_HEADERS:
+        raise McpConfigError(f"headers has too many entries (max {MAX_HEADERS})")
+    out: dict[str, str] = {}
+    for key, value in headers.items():
+        if (not isinstance(key, str) or not key or len(key) > MAX_HEADER_KEY
+                or not HEADER_NAME_RE.fullmatch(key)):
+            raise McpConfigError("headers contains an invalid key")
+        if (not isinstance(value, str) or len(value) > MAX_HEADER_VALUE
+                or any(ch in value for ch in ("\r", "\n", "\x00"))):
+            # Never echo header values in validation errors.
+            raise McpConfigError(f"headers value for key '{key}' must be a single-line string")
+        out[key] = value
+    return out
+
+
 def _validate_timeout(timeout: Any) -> int | float:
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
         raise McpConfigError("timeout must be a number between 1 and 120 seconds")
@@ -156,16 +231,35 @@ def _validate_name(name: Any, fallback: str) -> str:
     return name.strip() or fallback
 
 
+def _client_is_alive(client: Any) -> bool:
+    if client is None:
+        return False
+    alive = getattr(client, "alive", None)
+    if alive is not None:
+        return bool(alive)
+    if not bool(getattr(client, "connected", False)):
+        return False
+    proc = getattr(client, "_proc", None)
+    if proc is not None:
+        return getattr(proc, "returncode", None) is None
+    return getattr(client, "returncode", None) is None
+
+
 def _public_server(cfg: dict[str, Any]) -> dict[str, Any]:
+    transport = cfg.get("transport") or ("http" if cfg.get("url") else "stdio")
     env = cfg.get("env") if isinstance(cfg.get("env"), dict) else {}
+    headers = cfg.get("headers") if isinstance(cfg.get("headers"), dict) else {}
     return {
         "id": cfg["id"],
         "name": cfg.get("name") or cfg["id"],
-        "command": cfg["command"],
-        "args": list(cfg.get("args") or []),
+        "transport": transport,
+        "command": cfg.get("command") if transport == "stdio" else None,
+        "args": list(cfg.get("args") or []) if transport == "stdio" else [],
+        "url": cfg.get("url") if transport == "http" else None,
         "enabled": bool(cfg.get("enabled", True)),
         "timeout": cfg.get("timeout", DEFAULT_TIMEOUT),
-        "env_keys": sorted(str(k) for k in env.keys()),
+        "env_keys": sorted(str(k) for k in env.keys()) if transport == "stdio" else [],
+        "header_keys": sorted(str(k) for k in headers.keys()) if transport == "http" else [],
     }
 
 
@@ -198,17 +292,60 @@ class McpConfigStore:
                 if not isinstance(item, dict):
                     raise McpConfigError("server entry must be an object")
                 sid = _validate_server_id(item.get("id"))
+                if not isinstance(item.get("enabled", True), bool):
+                    raise McpConfigError("enabled must be a boolean")
+                transport_req = _validate_transport(item.get("transport"))
+                raw_command = item.get("command")
+                raw_url = item.get("url")
+                has_command = raw_command not in (None, "")
+                has_url = raw_url not in (None, "")
+                if has_command and has_url:
+                    raise McpConfigError("provide either command or url, not both")
+                if transport_req == "auto":
+                    if has_command:
+                        transport_req = "stdio"
+                    elif has_url:
+                        transport_req = "http"
+                    else:
+                        raise McpConfigError("command or url is required")
+                if transport_req == "stdio":
+                    if has_url:
+                        raise McpConfigError("stdio transport does not accept url")
+                    if not has_command:
+                        raise McpConfigError("command is required for stdio")
+                    if item.get("headers") not in (None, {}):
+                        raise McpConfigError("headers are only supported for http transport")
+                    command = _validate_command(raw_command)
+                    args = _validate_args(item.get("args", []))
+                    env = _validate_env(item.get("env", {}))
+                    url = None
+                    headers: dict[str, str] = {}
+                else:
+                    if has_command:
+                        raise McpConfigError("http transport does not accept command")
+                    if not has_url:
+                        raise McpConfigError("url is required for http")
+                    if item.get("env") not in (None, {}):
+                        raise McpConfigError("env is only supported for stdio transport")
+                    if item.get("args") not in (None, []):
+                        raise McpConfigError("args are only supported for stdio transport")
+                    command = None
+                    args = []
+                    env = {}
+                    url = _validate_url(raw_url)
+                    headers = _validate_headers(item.get("headers", {}))
                 cfg = {
                     "id": sid,
                     "name": _validate_name(item.get("name"), sid),
-                    "command": _validate_command(item.get("command")),
-                    "args": _validate_args(item.get("args", [])),
-                    "env": _validate_env(item.get("env", {})),
+                    "transport": transport_req,
+                    "command": command,
+                    "args": args,
+                    "env": env,
+                    "url": url,
+                    "headers": headers,
                     "enabled": bool(item.get("enabled", True)),
                     "timeout": _validate_timeout(item.get("timeout", DEFAULT_TIMEOUT)),
                 }
-                if not isinstance(item.get("enabled", True), bool):
-                    raise McpConfigError("enabled must be a boolean")
                 self._servers[sid] = cfg
             except McpConfigError:
                 # Do not include raw config content/errors (could contain env values).
@@ -217,14 +354,21 @@ class McpConfigStore:
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"servers": [
-            {
-                "id": c["id"], "name": c["name"], "command": c["command"],
-                "args": list(c["args"]), "env": dict(c["env"]),
+        servers = []
+        for c in self._servers.values():
+            item: dict[str, Any] = {
+                "id": c["id"], "name": c["name"], "transport": c["transport"],
                 "enabled": bool(c["enabled"]), "timeout": c["timeout"],
             }
-            for c in self._servers.values()
-        ]}
+            if c["transport"] == "http":
+                item["url"] = c["url"]
+                item["headers"] = dict(c.get("headers") or {})
+            else:
+                item["command"] = c["command"]
+                item["args"] = list(c.get("args") or [])
+                item["env"] = dict(c.get("env") or {})
+            servers.append(item)
+        payload = {"servers": servers}
         tmp = self.path.with_name(self.path.name + ".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         with suppress(Exception):
@@ -245,38 +389,107 @@ class McpConfigStore:
     def upsert(self, server_id: Any, data: dict[str, Any] | None = None, **fields: Any) -> dict[str, Any]:
         sid = _validate_server_id(server_id)
         patch = dict(data or {})
-        patch.update({k: v for k, v in fields.items() if v is not None or k in ("env",)})
+        patch.update({k: v for k, v in fields.items() if v is not None or k in ("env", "headers")})
         existing = self._servers.get(sid)
         if existing is None and len(self._servers) >= MAX_SERVERS:
             raise McpLimitError(f"maximum of {MAX_SERVERS} MCP servers reached")
-        if "command" not in patch or patch.get("command") is None:
-            raise McpConfigError("command is required")
-        command = _validate_command(patch.get("command"))
+
+        def supplied(key: str) -> Any:
+            return patch.get(key) if key in patch else None
+
+        p_command = supplied("command")
+        p_url = supplied("url")
+        if p_command is not None and p_url is not None:
+            raise McpConfigError("provide either command (stdio) or url (http), not both")
+        if "transport" in patch and patch.get("transport") not in (None, ""):
+            transport = _validate_transport(patch.get("transport"))
+            if transport == "auto":
+                if p_command is not None:
+                    transport = "stdio"
+                elif p_url is not None:
+                    transport = "http"
+                elif existing is not None:
+                    transport = existing["transport"]
+                else:
+                    raise McpConfigError("command or url is required")
+        else:
+            if existing is None:
+                if p_command is not None:
+                    transport = "stdio"
+                elif p_url is not None:
+                    transport = "http"
+                else:
+                    raise McpConfigError("command or url is required")
+            elif p_url is not None and p_command is None and existing["transport"] == "stdio":
+                transport = "http"
+            elif p_command is not None and p_url is None and existing["transport"] == "http":
+                transport = "stdio"
+            else:
+                transport = existing["transport"]
+
         if "name" in patch:
             name = _validate_name(patch.get("name"), sid)
         else:
             name = existing["name"] if existing else sid
-        if "args" in patch and patch.get("args") is not None:
-            args = _validate_args(patch.get("args"))
-        else:
-            args = list(existing["args"]) if existing else []
-        if "env" in patch and patch.get("env") is not None:
-            env = _validate_env(patch.get("env"))
-        else:
-            env = dict(existing["env"]) if existing else {}
+        enabled = bool(existing["enabled"]) if existing else True
         if "enabled" in patch and patch.get("enabled") is not None:
             if not isinstance(patch.get("enabled"), bool):
                 raise McpConfigError("enabled must be a boolean")
             enabled = patch.get("enabled")
-        else:
-            enabled = bool(existing["enabled"]) if existing else True
         if "timeout" in patch and patch.get("timeout") is not None:
             timeout = _validate_timeout(patch.get("timeout"))
         else:
             timeout = existing["timeout"] if existing else DEFAULT_TIMEOUT
+
+        if transport == "stdio":
+            if p_url is not None:
+                raise McpConfigError("stdio transport does not accept url")
+            if "headers" in patch and patch.get("headers") not in (None, {}):
+                raise McpConfigError("headers are only supported for http transport")
+            if "command" in patch:
+                command_raw = patch.get("command")
+            elif existing is not None and existing["transport"] == "stdio":
+                command_raw = existing.get("command")
+            else:
+                command_raw = None
+            command = _validate_command(command_raw)
+            if "args" in patch and patch.get("args") is not None:
+                args = _validate_args(patch.get("args"))
+            else:
+                args = list(existing["args"]) if existing is not None and existing["transport"] == "stdio" else []
+            if "env" in patch and patch.get("env") is not None:
+                env = _validate_env(patch.get("env"))
+            else:
+                env = dict(existing["env"]) if existing is not None and existing["transport"] == "stdio" else {}
+            url = None
+            headers: dict[str, str] = {}
+        else:
+            if p_command is not None:
+                raise McpConfigError("http transport does not accept command")
+            if "env" in patch and patch.get("env") not in (None, {}):
+                raise McpConfigError("env is only supported for stdio transport")
+            if "args" in patch and patch.get("args") not in (None, []):
+                raise McpConfigError("args are only supported for stdio transport")
+            if "url" in patch:
+                url_raw = patch.get("url")
+            elif existing is not None and existing["transport"] == "http":
+                url_raw = existing.get("url")
+            else:
+                url_raw = None
+            url = _validate_url(url_raw)
+            if "headers" in patch and patch.get("headers") is not None:
+                headers = _validate_headers(patch.get("headers"))
+            else:
+                headers = dict(existing["headers"]) if existing is not None and existing["transport"] == "http" else {}
+            command = None
+            args = []
+            env = {}
+
         cfg = {
-            "id": sid, "name": name, "command": command, "args": args,
-            "env": env, "enabled": enabled, "timeout": timeout,
+            "id": sid, "name": name, "transport": transport,
+            "command": command, "args": args, "env": env,
+            "url": url, "headers": headers,
+            "enabled": enabled, "timeout": timeout,
         }
         self._servers[sid] = cfg
         self._save()
@@ -305,28 +518,63 @@ class McpClient:
     def __init__(self, config: dict[str, Any] | None = None, workspace: str = ".", *,
                  server_id: str | None = None, command: str | None = None,
                  args: list[str] | None = None, env: dict[str, str] | None = None,
-                 timeout: int | float | None = None, cwd: str | None = None) -> None:
+                 timeout: int | float | None = None, cwd: str | None = None,
+                 url: str | None = None, headers: dict[str, str] | None = None,
+                 transport: str | None = None) -> None:
         cfg = dict(config or {})
         self.server_id = str(server_id or cfg.get("id") or "")
+        raw_transport = transport if transport is not None else cfg.get("transport", "auto")
+        requested = _validate_transport(raw_transport)
         raw_command = command if command is not None else cfg.get("command")
-        if not isinstance(raw_command, str) or not raw_command.strip():
-            raise McpConfigError("command is required")
-        self.command = raw_command.strip()
-        raw_args = args if args is not None else cfg.get("args", [])
-        self.args = list(raw_args or [])
-        raw_env = env if env is not None else cfg.get("env", {})
-        self.env = {str(k): str(v) for k, v in dict(raw_env or {}).items()}
+        raw_url = url if url is not None else cfg.get("url")
+        has_command = isinstance(raw_command, str) and bool(raw_command.strip())
+        has_url = isinstance(raw_url, str) and bool(raw_url.strip())
+        if has_command and has_url:
+            raise McpConfigError("provide either command (stdio) or url (http), not both")
+        if requested == "auto":
+            if has_command:
+                requested = "stdio"
+            elif has_url:
+                requested = "http"
+            else:
+                raise McpConfigError("command or url is required")
+        self.transport = requested
+        if requested == "stdio":
+            if has_url:
+                raise McpConfigError("stdio transport does not accept url")
+            if not has_command:
+                raise McpConfigError("command is required")
+            self.command = str(raw_command).strip()
+            raw_args = args if args is not None else cfg.get("args", [])
+            self.args = list(raw_args or [])
+            raw_env = env if env is not None else cfg.get("env", {})
+            self.env = {str(k): str(v) for k, v in dict(raw_env or {}).items()}
+            self.url = ""
+            self.headers: dict[str, str] = {}
+        else:
+            if has_command:
+                raise McpConfigError("http transport does not accept command")
+            if not has_url:
+                raise McpConfigError("url is required")
+            self.command = ""
+            self.args = []
+            self.env = {}
+            self.url = _validate_url(raw_url)
+            raw_headers = headers if headers is not None else cfg.get("headers", {})
+            self.headers = _validate_headers(raw_headers or {})
         raw_timeout = timeout if timeout is not None else cfg.get("timeout", DEFAULT_TIMEOUT)
         try:
             self.timeout = max(MIN_TIMEOUT, min(MAX_TIMEOUT, float(raw_timeout)))
         except (TypeError, ValueError):
             self.timeout = float(DEFAULT_TIMEOUT)
         self.workspace = str(cwd or workspace or ".")
-        self._secrets = _env_secrets(self.env)
+        self._secrets = _env_secrets(self.env) + _header_secrets(self.headers)
         self._proc: asyncio.subprocess.Process | None = None
         self._reader_task: asyncio.Task | None = None
         self._stderr_task: asyncio.Task | None = None
         self._pending: dict[int, asyncio.Future[Any]] = {}
+        self._http: httpx.AsyncClient | None = None
+        self._session_id = ""
         self._next_id = 1
         self._write_lock: asyncio.Lock | None = None
         self._stderr_raw = ""
@@ -346,11 +594,23 @@ class McpClient:
 
     @property
     def returncode(self) -> int | None:
+        if self.transport == "http":
+            return None
         return self._proc.returncode if self._proc is not None else self._last_returncode
 
     @property
     def pid(self) -> int | None:
-        return self._proc.pid if self._proc is not None else None
+        if self.transport == "http" or self._proc is None:
+            return None
+        return self._proc.pid
+
+    @property
+    def alive(self) -> bool:
+        if not self.connected:
+            return False
+        if self.transport == "http":
+            return self._http is not None and not self._http.is_closed
+        return self._proc is not None and self._proc.returncode is None
 
     def _error_message(self, exc: BaseException) -> str:
         if isinstance(exc, McpError):
@@ -467,10 +727,15 @@ class McpClient:
         payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
         if params is not None:
             payload["params"] = params
+        if self.transport == "http":
+            await self._http_notify(payload)
+            return
         await self._write_json(payload)
 
     async def request(self, method: str, params: dict[str, Any] | None = None, *,
                       timeout: float | None = None) -> Any:
+        if self.transport == "http":
+            return await self._http_request(method, params, timeout=timeout)
         if self._proc is None or self._proc.returncode is not None:
             raise McpError(f"MCP server '{self.server_id}' is not connected")
         request_id = self._next_id
@@ -506,8 +771,228 @@ class McpClient:
         finally:
             self._pending.pop(request_id, None)
 
+    # -- HTTP (Streamable HTTP) transport helpers
+    def _http_request_headers(self) -> dict[str, str]:
+        headers = dict(self.headers)
+        for key in list(headers):
+            if key.lower() in ("content-type", "accept", "mcp-session-id"):
+                headers.pop(key)
+        headers["Content-Type"] = "application/json"
+        headers["Accept"] = "application/json, text/event-stream"
+        if self._session_id:
+            headers["Mcp-Session-Id"] = self._session_id
+        return headers
+
+    async def _http_post_raw(self, payload: dict[str, Any], timeout: float | None = None) -> tuple[int, str, bytes]:
+        client = self._http
+        if client is None or client.is_closed:
+            raise McpError(self.sanitize(f"MCP server '{self.server_id}' is not connected"))
+        wait_timeout = max(0.001, float(timeout if timeout is not None else self.timeout))
+        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        headers = self._http_request_headers()
+
+        async def _send() -> tuple[int, str, bytes]:
+            chunks: list[bytes] = []
+            total = 0
+            async with client.stream(
+                "POST", self.url, content=raw, headers=headers,
+                timeout=httpx.Timeout(wait_timeout), follow_redirects=False,
+            ) as response:
+                session = response.headers.get("mcp-session-id")
+                if session:
+                    self._session_id = session.strip()
+                status = int(response.status_code)
+                ctype = str(response.headers.get("content-type") or "").lower()
+                async for chunk in response.aiter_bytes():
+                    total += len(chunk)
+                    if total > MAX_HTTP_RESPONSE_BYTES:
+                        raise McpProtocolError("MCP HTTP response exceeds 2 MB limit")
+                    chunks.append(chunk)
+                return status, ctype, b"".join(chunks)
+
+        try:
+            return await asyncio.wait_for(_send(), timeout=wait_timeout)
+        except asyncio.TimeoutError:
+            raise McpTimeoutError(
+                self.sanitize(f"MCP HTTP request timed out after {wait_timeout:g}s")
+            ) from None
+        except httpx.TimeoutException:
+            raise McpTimeoutError(
+                self.sanitize(f"MCP HTTP request timed out after {wait_timeout:g}s")
+            ) from None
+        except McpError:
+            raise
+        except httpx.RequestError as exc:
+            raise McpError(self.sanitize(
+                f"MCP HTTP request failed ({type(exc).__name__}): {exc}"
+            )) from None
+        except asyncio.CancelledError:
+            raise
+
+    def _http_status_error(self, status: int, body: bytes) -> McpError:
+        text = body.decode("utf-8", errors="replace")[:2000]
+        safe = self.sanitize(text)
+        message = f"MCP HTTP error {status}"
+        if safe:
+            message += f": {safe}"
+        return McpError(self.sanitize(message))
+
+    def _resolve_rpc_payload(self, data: Any, request_id: Any) -> Any:
+        missing = _MISSING
+
+        def pick(item: Any) -> Any:
+            if not isinstance(item, dict):
+                return missing
+            if item.get("id") != request_id:
+                return missing
+            if "error" in item and item.get("error") is not None:
+                err = item.get("error")
+                if isinstance(err, dict):
+                    code = err.get("code")
+                    msg = self.sanitize(err.get("message") or "MCP error")
+                    raise McpRpcError(f"MCP error {code}: {msg}" if code is not None else msg)
+                raise McpRpcError(self.sanitize(err))
+            return item.get("result")
+
+        if isinstance(data, list):
+            for entry in data:
+                found = pick(entry)
+                if found is not missing:
+                    return found
+            return missing
+        return pick(data)
+
+    def _decode_http_rpc_body(self, body: bytes, ctype: str, request_id: Any) -> Any:
+        text = body.decode("utf-8", errors="replace")
+        stripped = text.lstrip()
+        is_sse = "text/event-stream" in ctype or stripped.startswith(("data:", "event:", ":"))
+        if not is_sse:
+            if not stripped:
+                raise McpProtocolError("MCP HTTP response is empty")
+            try:
+                data = json.loads(stripped)
+            except Exception:
+                raise McpProtocolError("MCP server returned invalid JSON") from None
+            value = self._resolve_rpc_payload(data, request_id)
+            if value is _MISSING:
+                raise McpProtocolError("MCP HTTP response did not match the request id")
+            return value
+
+        data_lines: list[str] = []
+        payloads: list[str] = []
+
+        def flush() -> None:
+            if data_lines:
+                payloads.append("\n".join(data_lines))
+                data_lines.clear()
+
+        for line in text.splitlines():
+            if line == "":
+                flush()
+                continue
+            if line.startswith(":"):
+                continue
+            field, _, value = line.partition(":")
+            if value.startswith(" "):
+                value = value[1:]
+            if field == "data":
+                data_lines.append(value)
+            elif field in ("event", "id", "retry"):
+                continue
+            else:
+                # Tolerate non-SSE noise only if it is whitespace; otherwise protocol error.
+                if line.strip():
+                    raise McpProtocolError("invalid SSE response from MCP server")
+        flush()
+        for payload in payloads:
+            if not payload.strip() or payload.strip() == "[DONE]":
+                continue
+            try:
+                data = json.loads(payload)
+            except Exception:
+                raise McpProtocolError("MCP server returned invalid JSON in SSE event") from None
+            value = self._resolve_rpc_payload(data, request_id)
+            if value is not _MISSING:
+                return value
+        raise McpProtocolError("MCP SSE response did not include a matching JSON-RPC response")
+
+    async def _http_notify(self, payload: dict[str, Any]) -> None:
+        status, _ctype, body = await self._http_post_raw(payload, None)
+        if status not in (200, 202, 204):
+            error = self._http_status_error(status, body)
+            self.last_error = error.message
+            raise error
+
+    async def _http_request(self, method: str, params: dict[str, Any] | None = None, *,
+                            timeout: float | None = None) -> Any:
+        client = self._http
+        if client is None or client.is_closed:
+            raise McpError(self.sanitize(f"MCP server '{self.server_id}' is not connected"))
+        request_id = self._next_id
+        self._next_id += 1
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        if params is not None:
+            payload["params"] = params
+        wait_timeout = float(timeout if timeout is not None else self.timeout)
+        try:
+            status, ctype, body = await self._http_post_raw(payload, wait_timeout)
+            if status < 200 or status >= 300:
+                raise self._http_status_error(status, body)
+            if status == 204:
+                raise McpProtocolError("MCP HTTP response has no content")
+            return self._decode_http_rpc_body(body, ctype, request_id)
+        except McpTimeoutError as exc:
+            err = McpTimeoutError(self.sanitize(f"MCP request '{method}' timed out after {wait_timeout:g}s"))
+            self.last_error = err.message
+            raise err from None
+        except McpError as exc:
+            self.last_error = self.sanitize(exc.message)
+            raise
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            err = McpProtocolError(self.sanitize(f"MCP HTTP request failed ({type(exc).__name__})"))
+            self.last_error = err.message
+            raise err from None
+
     # -- lifecycle
+    async def _connect_http(self, *, connect_timeout: float = DEFAULT_CONNECT_TIMEOUT) -> dict[str, Any]:
+        if self.connected and self._http is not None and not self._http.is_closed:
+            return {}
+        if self._http is not None:
+            await self.close(silent=True)
+        self._closed = False
+        self._closing = False
+        self.last_error = ""
+        self._next_id = 1
+        self._session_id = ""
+        try:
+            self._http = httpx.AsyncClient(
+                timeout=httpx.Timeout(self.timeout),
+                follow_redirects=False,
+                trust_env=False,
+            )
+            init_timeout = max(0.1, min(float(connect_timeout), float(self.timeout)))
+            result = await self.request("initialize", {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION},
+            }, timeout=init_timeout)
+            if not isinstance(result, dict):
+                raise McpProtocolError("invalid initialize response from MCP server")
+            await self.notify("notifications/initialized")
+            self.connected = True
+            self.last_error = ""
+            return result
+        except Exception as exc:
+            err = self._error_message(exc)
+            self.last_error = self.sanitize(err)
+            await self.close(silent=True)
+            raise McpError(self.last_error) from None
+
     async def connect(self, *, connect_timeout: float = DEFAULT_CONNECT_TIMEOUT) -> dict[str, Any]:
+        if self.transport == "http":
+            return await self._connect_http(connect_timeout=connect_timeout)
         if self.connected and self._proc is not None and self._proc.returncode is None:
             return {}
         if self._proc is not None and self._proc.returncode is None:
@@ -597,6 +1082,18 @@ class McpClient:
         raise McpProtocolError("invalid tools/call response from MCP server")
 
     async def close(self, *, silent: bool = False) -> None:
+        if self.transport == "http":
+            self._closing = True
+            self.connected = False
+            client = self._http
+            self._http = None
+            self._session_id = ""
+            if client is not None:
+                with suppress(Exception):
+                    await client.aclose()
+            self._closed = True
+            self._closing = False
+            return
         self._closing = True
         self.connected = False
         self._fail_all_pending(f"MCP server '{self.server_id}' closed")
@@ -655,7 +1152,7 @@ class McpTool(Tool):
 
     @property
     def connected(self) -> bool:
-        return bool(self.client.connected and self.client._proc is not None and self.client._proc.returncode is None)
+        return _client_is_alive(self.client)
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:  # noqa: ARG002
         meta = {"server": self.server_id, "tool": self.tool_name, "is_error": True}
@@ -744,7 +1241,7 @@ class McpManager:
     # -- redaction
     def _sanitize_for(self, server_id: str, text: Any) -> str:
         cfg = self.store.get(server_id) or {}
-        return _sanitize_with_secrets(text, _env_secrets(cfg.get("env") or {}))
+        return _sanitize_with_secrets(text, _cfg_secrets(cfg))
 
     # -- public status
     def status(self, server_id: str) -> dict[str, Any] | None:
@@ -752,7 +1249,7 @@ class McpManager:
         if cfg is None:
             return None
         client = self._clients.get(server_id)
-        connected = bool(client is not None and client.connected and client.returncode is None)
+        connected = _client_is_alive(client)
         tools_names = sorted(
             str(t.get("name")) for t in self._raw_tools.get(server_id, [])
             if isinstance(t, dict) and isinstance(t.get("name"), str)
@@ -924,6 +1421,8 @@ class McpManager:
         patch.update(fields)
         if "env" in patch and patch.get("env") is None:
             patch.pop("env", None)
+        if "headers" in patch and patch.get("headers") is None:
+            patch.pop("headers", None)
         # Validate/persist first so an invalid update never disrupts an existing connection.
         cfg = self.store.upsert(server_id, patch)
         if server_id in self._clients or server_id in self._registered_names:
@@ -995,4 +1494,5 @@ __all__ = [
     "McpError", "McpConfigError", "McpLimitError", "McpNotFound",
     "McpTimeoutError", "McpProtocolError", "McpRpcError",
     "McpConfigStore", "McpClient", "McpTool", "McpManager", "_public_server",
+    "TRANSPORTS", "MAX_HEADERS",
 ]

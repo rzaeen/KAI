@@ -7,7 +7,7 @@ import { useI18n } from "../i18n";
 import type { SessionInfo } from "../types";
 import { KaiMark } from "./Brand";
 
-export type View = "chat" | "history" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "models" | "tools" | "settings";
+export type View = "chat" | "history" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "models" | "tools" | "settings" | "design";
 
 interface Props {
   open: boolean;

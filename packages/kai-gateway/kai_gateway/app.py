@@ -199,9 +199,12 @@ class GoalCreateBody(BaseModel):
 
 class McpServerBody(BaseModel):
     name: Any = None
+    transport: Any = None
     command: Any = None
     args: Any = None
     env: Any = None
+    url: Any = None
+    headers: Any = None
     enabled: Any = None
     timeout: Any = None
 
@@ -236,6 +239,7 @@ class SettingsBody(BaseModel):
     routing_chains: dict[str, list[str]] | None = None
     memory_recall_tokens: int | None = None
     http_allow_private: bool | None = None
+    model_prices: Any = None
 
 
 def _default_web_dist() -> Path:
@@ -595,6 +599,10 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         except ValueError as exc:
             raise _memory_error(exc)
 
+    @app.get("/api/memories/summary", dependencies=auth)
+    def memory_summary() -> dict[str, Any]:
+        return container.memory.memory_summary()
+
     @app.get("/api/memories/reviews", dependencies=auth)
     def list_memory_reviews(decision: str | None = None, scope: str | None = None) -> dict[str, Any]:
         try:
@@ -680,6 +688,15 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     @app.delete("/api/memories/{memory_id}", dependencies=auth)
     def delete_memory(memory_id: int) -> dict[str, Any]:
         return {"deleted": container.memory.delete_memory(memory_id)}
+
+    # ---------------- priced cost telemetry ----------------
+    @app.get("/api/cost/summary", dependencies=auth)
+    def cost_summary(session_id: str | None = None) -> dict[str, Any]:
+        return container.memory.cost_summary(session_id=session_id)
+
+    @app.get("/api/usage/cost", dependencies=auth)
+    def usage_cost(session_id: str | None = None) -> dict[str, Any]:
+        return container.memory.cost_summary(session_id=session_id)
 
     # ---------------- skills ----------------
     def _skill_error(exc: Exception) -> HTTPException:

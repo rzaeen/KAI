@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, History, Keyboard, Languages, Link2, Menu,
-  MessageSquarePlus, MessagesSquare, Moon, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
+  MessageSquarePlus, MessagesSquare, Moon, Palette, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
   Settings as SettingsIcon, Sparkles, Sun, Upload, Workflow, Wrench, X,
 } from "lucide-react";
 import { api, wsUrl } from "./api";
@@ -34,6 +34,7 @@ import MemoryPanel from "./panels/MemoryPanel";
 import ModelsPanel from "./panels/ModelsPanel";
 import ToolsPanel from "./panels/ToolsPanel";
 import SettingsPanel, { type SettingsGroup } from "./panels/SettingsPanel";
+import DesignSystemPanel from "./panels/DesignSystemPanel";
 
 const EMPTY_LIVE: LiveState = { sessionId: null, content: "", tools: [], error: "", status: "idle", usage: null };
 const MOBILE_QUERY = "(max-width: 860px)";
@@ -371,14 +372,35 @@ export default function App() {
           const sid = String(ev.session_id || sessionRef.current || "");
           const snapshot = liveRef.current;
           const finalContent = String(ev.content || snapshot.content || "");
-          const finishedUsage = (ev.usage as LiveState["usage"]) || snapshot.usage;
+          let finishedUsage = (ev.usage as LiveState["usage"]) || snapshot.usage;
+          if (finishedUsage && finishedUsage.cost_known === undefined && finishedUsage.cost_usd === undefined) {
+            const hasDoneCost = Object.prototype.hasOwnProperty.call(ev, "cost_known")
+              || Object.prototype.hasOwnProperty.call(ev, "cost_usd");
+            if (hasDoneCost) {
+              finishedUsage = {
+                ...finishedUsage,
+                ...(Object.prototype.hasOwnProperty.call(ev, "cost_usd") ? { cost_usd: ev.cost_usd as number | null } : {}),
+                ...(Object.prototype.hasOwnProperty.call(ev, "cost_known") ? { cost_known: Boolean(ev.cost_known) } : {}),
+              };
+            }
+          }
           const finishedEvidence = parseEvidenceState(ev.evidence_status, ev.evidence);
           if (finishedEvidence) setEvidence(finishedEvidence);
           setRunning(false);
           setApprovals([]);
           if (sid) {
             api.getSession(sid).then((data) => {
-              if (sessionRef.current === sid) setMessages(toUIMessages(data.messages));
+              if (sessionRef.current !== sid) return;
+              const converted = toUIMessages(data.messages);
+              if (finishedUsage) {
+                for (let index = converted.length - 1; index >= 0; index -= 1) {
+                  if (converted[index].role === "assistant") {
+                    converted[index] = { ...converted[index], usage: converted[index].usage ?? finishedUsage };
+                    break;
+                  }
+                }
+              }
+              setMessages(converted);
             }).catch(() => {
               // engine unreachable: keep what we streamed
               if (finalContent) {
@@ -850,6 +872,12 @@ export default function App() {
       onRun: () => openSettings("general"),
     },
     {
+      id: "view-design", group: t("commandGroupPanels"), icon: Palette,
+      label: `${t("cmdOpen")} ${t("design")}`,
+      keywords: "design system tokens نظام التصميم تصميم ألوان",
+      onRun: () => navigateToPanel("design"),
+    },
+    {
       id: "open-shortcuts", group: t("commandGroupPreferences"), icon: Keyboard,
       label: t("shortcutsTitle"), description: t("cmdShortcutsDesc"),
       keywords: "shortcuts keyboard اختصارات مفاتيح لوحة المفاتيح",
@@ -1160,6 +1188,9 @@ export default function App() {
         {view === "memory" && <MemoryPanel notify={notify} />}
         {view === "models" && <ModelsPanel notify={notify} onChanged={() => { refreshModels(); refreshSystem(); }} />}
         {view === "tools" && <ToolsPanel notify={notify} />}
+        {view === "design" && (
+          <DesignSystemPanel theme={resolvedTheme} accent={settings?.accent || "cyan"} />
+        )}
         {view === "settings" && (
           <div className="settings-overlay">
             <section className="settings-frame" aria-label={t("settings")}>
@@ -1176,6 +1207,7 @@ export default function App() {
                 settings={settings} system={system} workspace={workspace} dataDir={dataDir} notify={notify}
                 models={modelsData?.models} group={settingsGroup} onGroupChange={setSettingsGroup}
                 onSaved={(s) => { applySettings(s); refreshSystem(); refreshModels(); }}
+                onOpenDesign={() => { setView("design"); }}
               />
             </section>
           </div>

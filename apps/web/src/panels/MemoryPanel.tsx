@@ -6,13 +6,13 @@ import {
 import { api } from "../api";
 import { useI18n, type Key } from "../i18n";
 import type {
-  MemoryItem, MemoryReview, RecallPreviewResponse,
+  MemoryItem, MemoryReview, MemorySummaryResponse, RecallPreviewResponse,
 } from "../types";
 import { ErrorState, Modal, SkeletonCards, Spinner } from "../components/ui";
 import IconTile from "../components/IconTile";
 
 type Notify = (msg: string, isError?: boolean) => void;
-type MemoryTab = "active" | "review" | "rejected";
+type MemoryTab = "active" | "summary" | "review" | "rejected";
 type HistoryFilter = "all" | "refused" | "admitted";
 type DecisionAction = "admit" | "refuse";
 
@@ -100,6 +100,264 @@ function ScopeBadge({ scope }: { scope?: string | null }) {
     <span className={`badge memory-scope memory-scope-${known}`} data-scope={known}>
       <Icon size={16} aria-hidden="true" /> {t(meta.labelKey)}
     </span>
+  );
+}
+
+function scopeLabel(scope: unknown, t: (key: Key) => string): string {
+  const raw = typeof scope === "string" ? scope.trim() : "";
+  const meta = SCOPE_META[raw.toLowerCase()];
+  return meta ? t(meta.labelKey) : (raw || "—");
+}
+
+function finiteCount(value: unknown): number {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) && numeric >= 0 ? numeric : 0;
+}
+
+function SummaryDistribution({
+  titleKey, entries, labelFor, id,
+}: {
+  titleKey: Key;
+  entries: { key: string; count: number }[];
+  labelFor: (key: string) => string;
+  id: string;
+}) {
+  const { t } = useI18n();
+  const max = entries.reduce((top, entry) => Math.max(top, entry.count), 0);
+  return (
+    <section className="memory-summary-block" aria-labelledby={id}>
+      <h3 id={id} className="memory-summary-heading">{t(titleKey)}</h3>
+      {entries.length === 0 ? (
+        <p className="memory-summary-empty">{t("memorySummaryDistributionEmpty")}</p>
+      ) : (
+        <ul className="memory-summary-bars">
+          {entries.map((entry) => {
+            const label = labelFor(entry.key);
+            const percent = max > 0 ? Math.min(100, Math.round((entry.count / max) * 100)) : 0;
+            return (
+              <li key={entry.key} className="memory-summary-bar-row">
+                <div className="memory-summary-bar-head">
+                  <span dir="auto">{label}</span>
+                  <bdi className="mono" dir="ltr">{entry.count}</bdi>
+                </div>
+                <div
+                  className="memory-summary-bar-track"
+                  role="img"
+                  aria-label={`${label}: ${entry.count}`}
+                >
+                  <span style={{ width: `${percent}%` }} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function MemorySummaryPanel() {
+  const { t, lang } = useI18n();
+  const uid = useId();
+  const tRef = useRef(t);
+  tRef.current = t;
+  const requestRef = useRef(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [summary, setSummary] = useState<MemorySummaryResponse | null>(null);
+
+  const load = useCallback(async () => {
+    const requestId = ++requestRef.current;
+    setLoading(true);
+    setError("");
+    try {
+      if (typeof api.memorySummary !== "function") throw new Error(tRef.current("errorOccurred"));
+      const data = await api.memorySummary();
+      if (requestId !== requestRef.current) return;
+      setSummary(data);
+    } catch (e) {
+      if (requestId !== requestRef.current) return;
+      setError((e as Error).message || tRef.current("errorOccurred"));
+    } finally {
+      if (requestId === requestRef.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    return () => { requestRef.current += 1; };
+  }, [load]);
+
+  const byKind = summary && summary.by_kind && typeof summary.by_kind === "object"
+    ? Object.entries(summary.by_kind).map(([key, value]) => ({ key, count: finiteCount(value) }))
+      .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
+    : [];
+  const byScope = summary && summary.by_scope && typeof summary.by_scope === "object"
+    ? Object.entries(summary.by_scope).map(([key, value]) => ({ key, count: finiteCount(value) }))
+      .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
+    : [];
+  const mostUsed = Array.isArray(summary?.most_used) ? summary!.most_used : [];
+  const recentlyUsed = Array.isArray(summary?.recently_used) ? summary!.recently_used : [];
+  const totalActive = finiteCount(summary?.total_active);
+  const pending = finiteCount(summary?.pending_reviews);
+  const refused = finiteCount(summary?.refused_reviews);
+  const unused = finiteCount(summary?.unused_count);
+  const kindCount = byKind.reduce((total, entry) => total + entry.count, 0);
+  const scopeCount = byScope.reduce((total, entry) => total + entry.count, 0);
+  const empty = Boolean(summary)
+    && totalActive === 0 && pending === 0 && refused === 0 && unused === 0
+    && mostUsed.length === 0 && recentlyUsed.length === 0
+    && kindCount === 0 && scopeCount === 0;
+
+  return (
+    <section className="memory-summary" aria-labelledby={`${uid}-summary-title`}>
+      <div className="memory-summary-head">
+        <div>
+          <h2 id={`${uid}-summary-title`} className="memory-summary-title">{t("memoryTabSummary")}</h2>
+          <p className="memory-summary-sub">{t("memorySummarySubtitle")}</p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => { void load(); }}
+          disabled={loading}
+          aria-label={t("refresh")}
+          title={t("refresh")}
+        >
+          {loading ? <Spinner /> : <RotateCcw size={16} aria-hidden="true" />} {t("refresh")}
+        </button>
+      </div>
+
+      {loading && !summary ? (
+        <>
+          <div className="memory-summary-loading" role="status" aria-live="polite">
+            <Spinner /> {t("memorySummaryLoading")}
+          </div>
+          <SkeletonCards count={2} lines={2} />
+        </>
+      ) : error && !summary ? (
+        <ErrorState message={error} onRetry={() => { void load(); }} />
+      ) : summary ? (
+        <>
+          {error && (
+            <div style={{ marginBottom: "0.9rem" }}>
+              <ErrorState message={error} onRetry={() => { void load(); }} />
+            </div>
+          )}
+          {empty ? (
+            <div className="empty-state">
+              <IconTile icon={Brain} size={18} />
+              <strong>{t("memorySummaryEmptyTitle")}</strong>
+              <span>{t("memorySummaryEmptyHint")}</span>
+            </div>
+          ) : (
+            <>
+              <div className="memory-summary-stats">
+                <div className="memory-summary-stat">
+                  <span className="memory-summary-stat-icon"><Brain size={18} aria-hidden="true" /></span>
+                  <div>
+                    <div className="memory-summary-stat-label">{t("memorySummaryTotalActive")}</div>
+                    <div className="memory-summary-stat-value mono" dir="ltr">{totalActive}</div>
+                  </div>
+                </div>
+                <div className="memory-summary-stat">
+                  <span className="memory-summary-stat-icon"><Inbox size={18} aria-hidden="true" /></span>
+                  <div>
+                    <div className="memory-summary-stat-label">{t("memorySummaryPending")}</div>
+                    <div className="memory-summary-stat-value mono" dir="ltr">{pending}</div>
+                  </div>
+                </div>
+                <div className="memory-summary-stat">
+                  <span className="memory-summary-stat-icon"><XCircle size={18} aria-hidden="true" /></span>
+                  <div>
+                    <div className="memory-summary-stat-label">{t("memorySummaryRefused")}</div>
+                    <div className="memory-summary-stat-value mono" dir="ltr">{refused}</div>
+                  </div>
+                </div>
+                <div className="memory-summary-stat">
+                  <span className="memory-summary-stat-icon"><Activity size={18} aria-hidden="true" /></span>
+                  <div>
+                    <div className="memory-summary-stat-label">{t("memorySummaryUnused")}</div>
+                    <div className="memory-summary-stat-value mono" dir="ltr">{unused}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="memory-summary-columns">
+                <SummaryDistribution
+                  titleKey="memorySummaryByKind"
+                  entries={byKind}
+                  labelFor={(key) => kindLabel(key, t)}
+                  id={`${uid}-by-kind`}
+                />
+                <SummaryDistribution
+                  titleKey="memorySummaryByScope"
+                  entries={byScope}
+                  labelFor={(key) => scopeLabel(key, t)}
+                  id={`${uid}-by-scope`}
+                />
+              </div>
+
+              <div className="memory-summary-columns">
+                <section className="memory-summary-block" aria-labelledby={`${uid}-most-used`}>
+                  <h3 id={`${uid}-most-used`} className="memory-summary-heading">
+                    {t("memorySummaryMostUsed")} <span className="badge">{mostUsed.length}</span>
+                  </h3>
+                  {mostUsed.length === 0 ? (
+                    <p className="memory-summary-empty">{t("memorySummaryMostUsedEmpty")}</p>
+                  ) : (
+                    <ul className="memory-summary-list">
+                      {mostUsed.map((item) => (
+                        <li key={`most-${item.id}`} className="memory-card memory-summary-item">
+                          <div className="memory-card-head">
+                            <span className="badge badge-accent">{kindLabel(item.kind, t)}</span>
+                            <ScopeBadge scope={item.scope} />
+                            <span className="badge">
+                              <Activity size={16} aria-hidden="true" />
+                              {t("memorySummaryUseCount")}: <bdi className="mono" dir="ltr">{finiteCount(item.use_count)}</bdi>
+                            </span>
+                          </div>
+                          <p className="memory-content" dir="auto">{item.content}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <section className="memory-summary-block" aria-labelledby={`${uid}-recently-used`}>
+                  <h3 id={`${uid}-recently-used`} className="memory-summary-heading">
+                    {t("memorySummaryRecentlyUsed")} <span className="badge">{recentlyUsed.length}</span>
+                  </h3>
+                  {recentlyUsed.length === 0 ? (
+                    <p className="memory-summary-empty">{t("memorySummaryRecentEmpty")}</p>
+                  ) : (
+                    <ul className="memory-summary-list">
+                      {recentlyUsed.map((item) => {
+                        const usedAt = formatMemoryTime(item.last_used_at, lang);
+                        return (
+                          <li key={`recent-${item.id}`} className="memory-card memory-summary-item">
+                            <div className="memory-card-head">
+                              <span className="badge badge-accent">{kindLabel(item.kind, t)}</span>
+                              <ScopeBadge scope={item.scope} />
+                              <span className="badge">
+                                <Clock size={16} aria-hidden="true" />
+                                {t("memorySummaryLastUsed")}:{" "}
+                                <bdi className="mono" dir="ltr">{usedAt || "—"}</bdi>
+                              </span>
+                            </div>
+                            <p className="memory-content" dir="auto">{item.content}</p>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              </div>
+            </>
+          )}
+        </>
+      ) : null}
+    </section>
   );
 }
 
@@ -693,6 +951,7 @@ export default function MemoryPanel({ notify }: { notify: Notify }) {
 
   const tabs: { id: MemoryTab; label: string }[] = [
     { id: "active", label: t("memoryTabActive") },
+    { id: "summary", label: t("memoryTabSummary") },
     { id: "review", label: t("memoryTabReview") },
     { id: "rejected", label: t("memoryTabRejected") },
   ];
@@ -1090,6 +1349,8 @@ export default function MemoryPanel({ notify }: { notify: Notify }) {
               <RecallSection notify={notify} />
             </>
           )}
+
+          {activeTab === "summary" && <MemorySummaryPanel />}
 
           {activeTab === "review" && (
             <div className="memory-review-queue">

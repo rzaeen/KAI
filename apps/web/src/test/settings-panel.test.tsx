@@ -359,4 +359,13 @@ describe("SettingsPanel shortcuts", () => {
     expect(screen.getByText("Command palette")).toBeInTheDocument();
     expect(screen.getByLabelText("Ctrl/Cmd+K")).toHaveAttribute("dir", "ltr");
   });
+  it("opens the design system from the About tab via a small button", () => {
+    const onOpenDesign = vi.fn();
+    renderPanel({ group: "about", onOpenDesign });
+    const button = screen.getByRole("button", { name: /فتح نظام التصميم/ });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(onOpenDesign).toHaveBeenCalledTimes(1);
+  });
+
 });

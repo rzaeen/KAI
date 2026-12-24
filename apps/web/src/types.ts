@@ -214,6 +214,33 @@ export interface RecallPreviewResponse {
   discarded: RecallDiscardedItem[];
 }
 
+export interface MemorySummaryMostUsed {
+  id: number | string;
+  content: string;
+  kind: string;
+  scope: MemoryScope | string;
+  use_count: number;
+}
+
+export interface MemorySummaryRecentlyUsed {
+  id: number | string;
+  content: string;
+  kind: string;
+  scope: MemoryScope | string;
+  last_used_at?: number | string | null;
+}
+
+export interface MemorySummaryResponse {
+  total_active: number;
+  pending_reviews: number;
+  refused_reviews: number;
+  by_kind: Record<string, number>;
+  by_scope: Record<string, number>;
+  most_used: MemorySummaryMostUsed[];
+  recently_used: MemorySummaryRecentlyUsed[];
+  unused_count: number;
+}
+
 export interface MemoryProposalPayload {
   content: string;
   kind?: string;
@@ -726,6 +753,14 @@ export interface LiveTool {
   error?: string;
 }
 
+export interface UsageInfo {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd?: number | null;
+  cost_known?: boolean;
+}
+
 export interface UIMessage {
   id: string;
   role: "user" | "assistant";
@@ -735,5 +770,5 @@ export interface UIMessage {
   error?: string;
   toolCalls?: ToolCall[];
   toolResults?: { id: string; name: string; ok: boolean; output?: string; error?: string }[];
-  usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+  usage?: UsageInfo;
 }

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { I18nProvider } from "../i18n";
 import MemoryPanel from "../panels/MemoryPanel";
 import { api } from "../api";
-import type { MemoryItem, MemoryReview, RecallPreviewResponse, Settings } from "../types";
+import type { MemoryItem, MemoryReview, MemorySummaryResponse, RecallPreviewResponse, Settings } from "../types";
 
 vi.mock("../api", () => ({
   api: {
@@ -12,6 +12,7 @@ vi.mock("../api", () => ({
     addMemory: vi.fn(),
     updateMemory: vi.fn(),
     deleteMemory: vi.fn(),
+    memorySummary: vi.fn(),
     memoryReviews: vi.fn(),
     proposeMemory: vi.fn(),
     admitMemoryReview: vi.fn(),
@@ -111,6 +112,23 @@ function cardFor(text: string): HTMLElement {
   return card as HTMLElement;
 }
 
+const summarySeed: MemorySummaryResponse = {
+  total_active: 7,
+  pending_reviews: 2,
+  refused_reviews: 1,
+  by_kind: { fact: 4, preference: 2, summary: 1 },
+  by_scope: { global: 4, project: 2, session: 1 },
+  most_used: [
+    { id: 1, content: "يفضل المستخدم الردود المختصرة", kind: "preference", scope: "global", use_count: 5 },
+    { id: 2, content: "اسم المشروع KAI", kind: "fact", scope: "project", use_count: 2 },
+  ],
+  recently_used: [
+    { id: 1, content: "يفضل المستخدم الردود المختصرة", kind: "preference", scope: "global", last_used_at: 1700000000 },
+    { id: 3, content: "هدف الجلسة الحالية", kind: "summary", scope: "session", last_used_at: null },
+  ],
+  unused_count: 3,
+};
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -123,7 +141,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   const mocks = [
     api.memories, api.searchMemories, api.addMemory, api.updateMemory, api.deleteMemory,
-    api.memoryReviews, api.proposeMemory, api.admitMemoryReview, api.refuseMemoryReview,
+    api.memorySummary, api.memoryReviews, api.proposeMemory, api.admitMemoryReview, api.refuseMemoryReview,
     api.recallPreview, api.settings, api.updateSettings,
   ];
   for (const fn of mocks) vi.mocked(fn).mockReset();
@@ -134,6 +152,7 @@ beforeEach(() => {
   vi.mocked(api.memoryReviews).mockImplementation(async (decision?: string) => ({
     reviews: allReviews.filter((review) => !decision || review.decision === decision),
   }));
+  vi.mocked(api.memorySummary).mockResolvedValue(summarySeed);
   vi.mocked(api.searchMemories).mockResolvedValue({ results: [memoriesSeed[0]] });
   vi.mocked(api.addMemory).mockResolvedValue({ memory: { ...memoriesSeed[1], id: 99, content: "ذكرى جديدة" } });
   vi.mocked(api.updateMemory).mockResolvedValue({ memory: { ...memoriesSeed[0], content: "يفضل المستخدم الردود المختصرة" } });
@@ -164,12 +183,13 @@ describe("MemoryPanel tabs, scopes and existing functions", () => {
     expect(await screen.findByText("يفضل المستخدم الردود المختصرة")).toBeInTheDocument();
     expect(screen.getByRole("tablist", { name: "أقسام الذاكرة" })).toBeInTheDocument();
     const tabs = screen.getAllByRole("tab");
-    expect(tabs).toHaveLength(3);
+    expect(tabs).toHaveLength(4);
     expect(tabs[0]).toHaveTextContent("الفعّالة");
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-    expect(tabs[1]).toHaveTextContent("قائمة المراجعة");
-    expect(within(tabs[1]).getByText("2")).toBeInTheDocument();
-    expect(tabs[2]).toHaveTextContent("المرفوضة");
+    expect(tabs[1]).toHaveTextContent("الملخص");
+    expect(tabs[2]).toHaveTextContent("قائمة المراجعة");
+    expect(within(tabs[2]).getByText("2")).toBeInTheDocument();
+    expect(tabs[3]).toHaveTextContent("المرفوضة");
 
     const globalCard = cardFor("يفضل المستخدم الردود المختصرة");
     expect(within(globalCard).getByText("عام")).toBeInTheDocument();
@@ -446,4 +466,79 @@ describe("MemoryPanel recall explanation and token budget", () => {
     expect(screen.getByText("لم تُستبعد أي ذكرى.")).toBeInTheDocument();
     expect(api.recallPreview).toHaveBeenCalledTimes(2);
   });
+
+describe("MemoryPanel summary tab", () => {
+  it("loads server summary with loading state, counts, distributions, most/recently used and unused count", async () => {
+    const pending = deferred<MemorySummaryResponse>();
+    vi.mocked(api.memorySummary).mockReturnValueOnce(pending.promise);
+    renderPanel();
+    await screen.findByText("يفضل المستخدم الردود المختصرة");
+    fireEvent.click(screen.getByRole("tab", { name: "الملخص" }));
+
+    expect(screen.getByText("جارٍ تحميل ملخص الذاكرة…")).toBeInTheDocument();
+    expect(document.querySelector(".memory-summary .skeleton-card")).not.toBeNull();
+    pending.resolve(summarySeed);
+    await waitFor(() => expect(document.querySelector(".memory-summary-stats")).not.toBeNull());
+    const summary = document.querySelector(".memory-summary") as HTMLElement;
+
+    const stat = (label: string) => within(summary).getByText(label).closest(".memory-summary-stat") as HTMLElement;
+    expect(within(stat("الذكريات النشطة")).getByText("7")).toBeInTheDocument();
+    expect(within(stat("مراجعات معلّقة")).getByText("2")).toBeInTheDocument();
+    expect(within(stat("مراجعات مرفوضة")).getByText("1")).toBeInTheDocument();
+    expect(within(stat("غير مستخدمة")).getByText("3")).toBeInTheDocument();
+
+    expect(within(summary).getByRole("heading", { name: "حسب النوع" })).toBeInTheDocument();
+    expect(within(summary).getByRole("img", { name: "حقيقة: 4" })).toBeInTheDocument();
+    expect(within(summary).getByRole("img", { name: "تفضيل: 2" })).toBeInTheDocument();
+    expect(within(summary).getByRole("img", { name: "ملخص: 1" })).toBeInTheDocument();
+    expect(within(summary).getByRole("heading", { name: "حسب النطاق" })).toBeInTheDocument();
+    expect(within(summary).getByRole("img", { name: "عام: 4" })).toBeInTheDocument();
+    expect(within(summary).getByRole("img", { name: "مشروع: 2" })).toBeInTheDocument();
+    expect(within(summary).getByRole("img", { name: "جلسة: 1" })).toBeInTheDocument();
+
+    expect(within(summary).getByText("الأكثر استخداماً")).toBeInTheDocument();
+    expect(within(summary).getAllByText("يفضل المستخدم الردود المختصرة").length).toBeGreaterThanOrEqual(2);
+    expect(within(summary).getByText((_, element) => (
+      element?.tagName === "SPAN"
+      && element.classList.contains("badge")
+      && (element.textContent || "").includes("مرات الاستخدام: 5")
+    ))).toBeInTheDocument();
+    expect(within(summary).getByText("آخر استخدام")).toBeInTheDocument();
+    expect(within(summary).getByText("هدف الجلسة الحالية")).toBeInTheDocument();
+    expect(api.memorySummary).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(summary).getByRole("button", { name: "تحديث" }));
+    await waitFor(() => expect(api.memorySummary).toHaveBeenCalledTimes(2));
+  });
+
+  it("shows the real empty summary state when every server count is zero", async () => {
+    vi.mocked(api.memorySummary).mockResolvedValue({
+      total_active: 0, pending_reviews: 0, refused_reviews: 0,
+      by_kind: {}, by_scope: { global: 0, project: 0, session: 0 }, most_used: [], recently_used: [], unused_count: 0,
+    });
+    renderPanel();
+    await screen.findByText("يفضل المستخدم الردود المختصرة");
+    fireEvent.click(screen.getByRole("tab", { name: "الملخص" }));
+    expect(await screen.findByText("لا توجد بيانات ملخصة بعد")).toBeInTheDocument();
+    expect(screen.getByText("أضف ذكرى أو راجعها ليظهر الملخص.")).toBeInTheDocument();
+    expect(document.querySelector(".memory-summary-stats")).toBeNull();
+  });
+
+  it("shows a real summary error with retry and recovers with server data", async () => {
+    vi.mocked(api.memorySummary)
+      .mockRejectedValueOnce(new Error("summary endpoint unavailable"))
+      .mockResolvedValueOnce(summarySeed);
+    renderPanel();
+    await screen.findByText("يفضل المستخدم الردود المختصرة");
+    fireEvent.click(screen.getByRole("tab", { name: "الملخص" }));
+
+    expect(await screen.findByText("summary endpoint unavailable")).toBeInTheDocument();
+    const alert = screen.getByRole("alert");
+    fireEvent.click(within(alert).getByRole("button", { name: "إعادة المحاولة" }));
+    await waitFor(() => expect(document.querySelector(".memory-summary-stats")).not.toBeNull());
+    expect(within(document.querySelector(".memory-summary") as HTMLElement).getByText("الذكريات النشطة")).toBeInTheDocument();
+    expect(api.memorySummary).toHaveBeenCalledTimes(2);
+  });
+});
+
 });

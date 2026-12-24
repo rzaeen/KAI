@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { I18nProvider } from "../i18n";
 import ChatView, { type LiveState } from "../components/ChatView";
@@ -7,12 +7,18 @@ import type { ApprovalRequest, UIMessage } from "../types";
 
 const live: LiveState = { sessionId: null, content: "", tools: [], error: "", status: "idle", usage: null };
 
-function renderChat(props: Partial<React.ComponentProps<typeof ChatView>> = {}) {
+afterEach(() => {
+  localStorage.clear();
+  document.documentElement.dir = "rtl";
+  document.documentElement.lang = "ar";
+});
+
+function renderChat(props: Partial<React.ComponentProps<typeof ChatView>> = {}, initialLang: "ar" | "en" = "ar") {
   const defaults: React.ComponentProps<typeof ChatView> = {
     messages: [], live, connected: true, running: false, approvals: [], agentMode: true, statusText: "ready",
     onSend: vi.fn(), onStop: vi.fn(), onRetry: vi.fn(), onApproval: vi.fn(), onAttach: vi.fn(async () => ""), onSuggestion: vi.fn(), onToggleAgent: vi.fn(),
   };
-  const view = render(<I18nProvider><ChatView {...defaults} {...props} /></I18nProvider>);
+  const view = render(<I18nProvider initialLang={initialLang}><ChatView {...defaults} {...props} /></I18nProvider>);
   return { onSend: defaults.onSend as ReturnType<typeof vi.fn>, onSuggestion: defaults.onSuggestion as ReturnType<typeof vi.fn>, ...view };
 }
 
@@ -64,6 +70,54 @@ describe("ChatView", () => {
     renderChat({ running: true, live: { ...live, tools: [{ id: "1", name: "file_manager", arguments: { action: "list" }, status: "running" }] } });
     expect(screen.getByText("file_manager")).toBeInTheDocument();
     expect(screen.getAllByText("قيد التنفيذ").length).toBeGreaterThan(0);
+  });
+
+  it("shows cost only when cost fields arrive, marks unknown costs honestly and hides nothing for legacy usage", () => {
+    const base = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
+    const messages: UIMessage[] = [
+      { id: "a1", role: "assistant", content: "تكلفة معروفة", usage: { ...base, cost_usd: 0.01234, cost_known: true } },
+      { id: "a2", role: "assistant", content: "تكلفة صفرية", usage: { ...base, cost_usd: 0, cost_known: true } },
+      { id: "a3", role: "assistant", content: "تكلفة مجهولة", usage: { ...base, cost_usd: null, cost_known: false } },
+      { id: "a4", role: "assistant", content: "تكلفة ناقصة", usage: { ...base, cost_usd: null, cost_known: true } },
+      { id: "a5", role: "assistant", content: "استخدام قديم", usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } },
+      { id: "a6", role: "assistant", content: "بلا استخدام" },
+    ];
+    renderChat({ messages });
+    expect(screen.getByText("التكلفة التقديرية: $0.0123")).toBeInTheDocument();
+    expect(screen.getByText("التكلفة التقديرية: $0.0000")).toBeInTheDocument();
+    expect(screen.getAllByText("التكلفة غير معروفة")).toHaveLength(2);
+    expect(screen.queryByText("التكلفة التقديرية: $0.0000 غير معروفة")).not.toBeInTheDocument();
+    const costs = Array.from(document.querySelectorAll(".msg-cost")).map((node) => node.textContent);
+    expect(costs).toEqual([
+      "التكلفة التقديرية: $0.0123",
+      "التكلفة التقديرية: $0.0000",
+      "التكلفة غير معروفة",
+      "التكلفة غير معروفة",
+    ]);
+    expect(document.querySelectorAll(".msg-cost")).toHaveLength(4);
+  });
+
+  it("shows live cost when usage arrives during streaming and renders English cost labels", () => {
+    localStorage.clear();
+    const liveWithCost: LiveState = {
+      ...live, sessionId: "s1", status: "done", content: "تم",
+      usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6, cost_usd: 0.02, cost_known: true },
+    };
+    renderChat({ live: liveWithCost, connected: true }, "en");
+    expect(screen.getByText("Estimated cost: $0.0200")).toBeInTheDocument();
+    localStorage.clear();
+    const view = render(
+      <I18nProvider initialLang="en">
+        <ChatView
+          messages={[{ id: "a1", role: "assistant", content: "Old", usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, cost_usd: null, cost_known: false } }]}
+          live={live} connected running={false} approvals={[]} agentMode statusText="Ready"
+          onSend={vi.fn()} onStop={vi.fn()} onRetry={vi.fn()} onApproval={vi.fn()} onAttach={vi.fn(async () => "")}
+          onToggleAgent={vi.fn()} onSuggestion={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByText("Cost unknown")).toBeInTheDocument();
+    view.unmount();
   });
 });
 

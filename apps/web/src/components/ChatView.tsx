@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type {
-  ApprovalRequest, EvidenceState, LiveTool, RouteChangedNotice, SessionExportFormat, UIMessage,
+  ApprovalRequest, EvidenceState, LiveTool, RouteChangedNotice, SessionExportFormat, UIMessage, UsageInfo,
 } from "../types";
 import { routeClassLabel } from "../lib/routing";
 import {
@@ -23,7 +23,7 @@ export interface LiveState {
   tools: LiveTool[];
   error: string;
   status: "idle" | "thinking" | "tool" | "done" | "error";
-  usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | null;
+  usage: UsageInfo | null;
 }
 
 interface Props {
@@ -62,6 +62,18 @@ interface Props {
   sessionId?: string | null;
   /** صف أدوات الإدخال العلوي: البوت/النموذج/وضع الوكيل (يوفّره App). */
   composerTop?: ReactNode;
+}
+
+/** نص التكلفة عند وصول حقول التكلفة فقط؛ لا يخترع صفراً ولا يعرض شيئاً للرسائل القديمة. */
+function costText(usage: UsageInfo | null | undefined, t: (key: "costEstimated" | "costUnknown") => string): string | null {
+  if (!usage) return null;
+  const hasCostFields = Object.prototype.hasOwnProperty.call(usage, "cost_known")
+    || Object.prototype.hasOwnProperty.call(usage, "cost_usd");
+  if (!hasCostFields) return null;
+  if (usage.cost_known === true && typeof usage.cost_usd === "number" && Number.isFinite(usage.cost_usd)) {
+    return `${t("costEstimated")}: $${usage.cost_usd.toFixed(4)}`;
+  }
+  return t("costUnknown");
 }
 
 function ToolChip({ name, args, status, output, error }: {
@@ -550,16 +562,26 @@ export default function ChatView(props: Props) {
                         </div>
                       )}
                       {m.content && <Markdown content={m.content} />}
-                      {m.content && (
-                        <div className="msg-meta">
-                          <div className="msg-actions">
-                            <CopyButton text={m.content} />
+                      {m.content && (() => {
+                        const cost = costText(m.usage, t);
+                        return (
+                          <div className="msg-meta">
+                            <div className="msg-actions">
+                              <CopyButton text={m.content} />
+                            </div>
+                            {m.usage && (m.usage.total_tokens > 0 || cost) && (
+                              <span className="msg-usage">
+                                {m.usage.total_tokens > 0 && (
+                                  <span style={{ fontSize: "0.72rem", color: "var(--text-faint)" }}>
+                                    {m.usage.total_tokens} {t("tokens")}
+                                  </span>
+                                )}
+                                {cost && <span className="msg-cost">{cost}</span>}
+                              </span>
+                            )}
                           </div>
-                          {m.usage && m.usage.total_tokens > 0 && (
-                            <span style={{ fontSize: "0.72rem", color: "var(--text-faint)" }}>{m.usage.total_tokens} {t("tokens")}</span>
-                          )}
-                        </div>
-                      )}
+                        );
+                      })()}
                       {m.id === lastAssistantId && !showLive && props.evidence && (
                         <EvidenceBlock evidence={props.evidence} />
                       )}
@@ -586,6 +608,23 @@ export default function ChatView(props: Props) {
                       <span className="status-dot busy" aria-hidden="true" /> {t("thinking")}
                     </div>
                   )}
+                  {(() => {
+                    const cost = costText(live.usage, t);
+                    const tokens = live.usage && live.usage.total_tokens > 0 ? live.usage.total_tokens : null;
+                    if (!cost && !tokens) return null;
+                    return (
+                      <div className="msg-meta live-meta" role="status" aria-live="polite">
+                        <span className="msg-usage">
+                          {tokens !== null && (
+                            <span style={{ fontSize: "0.72rem", color: "var(--text-faint)" }}>
+                              {tokens} {t("tokens")}
+                            </span>
+                          )}
+                          {cost && <span className="msg-cost">{cost}</span>}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   {live.error && (
                     <div className="msg-failed-action fade-in" role="alert">
                       <AlertCircle size={17} color="var(--danger)" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />

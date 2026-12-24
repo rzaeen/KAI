@@ -187,6 +187,20 @@ class MemoryStore:
                 content TEXT NOT NULL,
                 created_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS run_costs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL DEFAULT '',
+                session_id TEXT NOT NULL DEFAULT '',
+                provider TEXT NOT NULL DEFAULT '',
+                model TEXT NOT NULL DEFAULT '',
+                prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                completion_tokens INTEGER NOT NULL DEFAULT 0,
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                cost_usd REAL,
+                cost_known INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_run_costs_session ON run_costs(session_id, id);
             CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, session_id UNINDEXED, role UNINDEXED, tokenize='unicode61');
             CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content, kind UNINDEXED, tags UNINDEXED, tokenize='unicode61');
             CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
@@ -422,6 +436,62 @@ class MemoryStore:
             ).fetchall()
             return [dict(r) for r in rows]
 
+    def memory_summary(self) -> dict[str, Any]:
+        """Read-only aggregate of active memories, review states and usage."""
+        with self._lock:
+            total_active = int(self._conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0])
+            pending_reviews = int(self._conn.execute(
+                "SELECT COUNT(*) FROM memory_reviews WHERE decision='deferred'"
+            ).fetchone()[0])
+            refused_reviews = int(self._conn.execute(
+                "SELECT COUNT(*) FROM memory_reviews WHERE decision='refused'"
+            ).fetchone()[0])
+            kind_rows = self._conn.execute(
+                "SELECT kind, COUNT(*) AS n FROM memories GROUP BY kind"
+            ).fetchall()
+            scope_rows = self._conn.execute(
+                "SELECT scope, COUNT(*) AS n FROM memories GROUP BY scope"
+            ).fetchall()
+            most_used = self._conn.execute(
+                """SELECT id, content, kind, scope, use_count FROM memories
+                   WHERE COALESCE(use_count, 0) > 0
+                   ORDER BY use_count DESC, COALESCE(last_used_at, 0) DESC, id DESC LIMIT 5"""
+            ).fetchall()
+            recently_used = self._conn.execute(
+                """SELECT id, content, kind, scope, last_used_at FROM memories
+                   WHERE last_used_at IS NOT NULL
+                   ORDER BY last_used_at DESC, id DESC LIMIT 5"""
+            ).fetchall()
+            unused_count = int(self._conn.execute(
+                "SELECT COUNT(*) FROM memories WHERE COALESCE(use_count, 0) = 0"
+            ).fetchone()[0])
+        by_kind: dict[str, int] = {}
+        for row in kind_rows:
+            kind = str(row["kind"] or "fact")
+            by_kind[kind] = by_kind.get(kind, 0) + int(row["n"])
+        by_scope: dict[str, int] = {"global": 0, "project": 0, "session": 0}
+        for row in scope_rows:
+            scope = str(row["scope"] or "global")
+            by_scope[scope] = by_scope.get(scope, 0) + int(row["n"])
+        return {
+            "total_active": total_active,
+            "pending_reviews": pending_reviews,
+            "refused_reviews": refused_reviews,
+            "by_kind": by_kind,
+            "by_scope": by_scope,
+            "most_used": [
+                {"id": int(r["id"]), "content": r["content"], "kind": r["kind"],
+                 "scope": r["scope"], "use_count": int(r["use_count"] or 0)}
+                for r in most_used
+            ],
+            "recently_used": [
+                {"id": int(r["id"]), "content": r["content"], "kind": r["kind"],
+                 "scope": r["scope"], "last_used_at": r["last_used_at"]}
+                for r in recently_used
+            ],
+            "unused_count": unused_count,
+        }
+
     def get_memory(self, memory_id: int) -> dict[str, Any] | None:
         with self._lock:
             row = self._conn.execute("SELECT * FROM memories WHERE id=?", (memory_id,)).fetchone()
@@ -502,6 +572,74 @@ class MemoryStore:
             )
             self._conn.commit()
             return int(cur.rowcount)
+
+    # -- priced cost telemetry ----------------------------------------------
+    def record_run_cost(self, *, run_id: str = "", session_id: str = "", provider: str = "",
+                        model: str = "", prompt_tokens: Any = 0, completion_tokens: Any = 0,
+                        total_tokens: Any = 0, cost_usd: Any = None,
+                        cost_known: bool = False) -> int:
+        def to_int(value: Any) -> int:
+            if isinstance(value, bool):
+                return 0
+            try:
+                return max(0, int(value))
+            except (TypeError, ValueError, OverflowError):
+                return 0
+
+        known = bool(cost_known)
+        amount: float | None = None
+        if known and not isinstance(cost_usd, bool) and isinstance(cost_usd, (int, float)):
+            candidate = float(cost_usd)
+            import math
+            if math.isfinite(candidate) and candidate >= 0:
+                amount = candidate
+            else:
+                known = False
+        elif known:
+            known = False
+        with self._lock:
+            cur = self._conn.execute(
+                """INSERT INTO run_costs(run_id, session_id, provider, model, prompt_tokens,
+                                         completion_tokens, total_tokens, cost_usd, cost_known, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (str(run_id or "")[:128], str(session_id or "")[:200], str(provider or "")[:200],
+                 str(model or "")[:200], to_int(prompt_tokens), to_int(completion_tokens),
+                 to_int(total_tokens), amount, 1 if known else 0, time.time()),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def cost_summary(self, session_id: str | None = None) -> dict[str, Any]:
+        """Aggregate recorded run costs; read-only and never invents prices."""
+        where = ""
+        params: list[Any] = []
+        if session_id is not None and str(session_id).strip():
+            where = " WHERE session_id=?"
+            params.append(str(session_id).strip())
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT cost_usd, cost_known FROM run_costs{where}", params
+            ).fetchall()
+        import math
+        total = 0.0
+        known_runs = 0
+        unknown_runs = 0
+        for row in rows:
+            known = bool(row["cost_known"])
+            value = row["cost_usd"]
+            if known and isinstance(value, (int, float)) and not isinstance(value, bool):
+                amount = float(value)
+                if math.isfinite(amount) and amount >= 0:
+                    known_runs += 1
+                    total += amount
+                    continue
+            unknown_runs += 1
+        return {
+            "total_known_usd": round(total, 10),
+            "known_runs": known_runs,
+            "unknown_runs": unknown_runs,
+            "currency": "USD",
+        }
 
     # -- memory proposals & reviews -----------------------------------------
     @staticmethod

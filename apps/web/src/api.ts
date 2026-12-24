@@ -5,6 +5,7 @@ import type {
   McpDeleteResponse, McpServerPayload, McpServerResponse, McpServersResponse, McpTestResult,
   GoalCreatePayload, GoalResponse, GoalsResponse,
   MemoryItem, MemoryProposalPayload, MemoryProposalResponse, MemoryReviewAdmitResponse, MemoryReviewsResponse,
+  MemorySummaryResponse,
   PlanCreatePayload, PlanResponse, PlansResponse,
   MemoryReviewRefuseResponse, MemoryScope, ModelsResponse, RecallPreviewResponse, RoutePreviewResponse, RunInfo,
   SessionInfo, Settings, SkillFilesResponse, SkillFull,
@@ -146,6 +147,7 @@ export const api = {
     }),
   updateMemory: (id: number, patch: { content?: string; kind?: string; tags?: string }) => request<{ memory: MemoryItem }>(`/api/memories/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
   deleteMemory: (id: number) => request<{ deleted: boolean }>(`/api/memories/${id}`, { method: "DELETE" }),
+  memorySummary: () => request<MemorySummaryResponse>("/api/memories/summary"),
   memoryReviews: (decision?: string, scope?: MemoryScope | string) => {
     const params = new URLSearchParams();
     if (decision) params.set("decision", decision);

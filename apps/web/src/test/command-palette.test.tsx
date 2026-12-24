@@ -230,10 +230,10 @@ describe("App command palette integration", () => {
     expect(input).toHaveFocus();
 
     const options = within(dialog).getAllByRole("option");
-    expect(options.length).toBe(15);
+    expect(options.length).toBe(16);
     for (const name of [
       /محادثة جديدة/, /فتح سجل المحادثات/, /فتح المهام/, /فتح الخطط/, /فتح المهارات/, /فتح البوتات/,
-      /فتح الربط/, /فتح الذاكرة/, /فتح النماذج/, /فتح الأدوات/, /فتح الإعدادات/,
+      /فتح الربط/, /فتح الذاكرة/, /فتح النماذج/, /فتح الأدوات/, /فتح الإعدادات/, /فتح نظام التصميم/,
       /اختصارات لوحة المفاتيح/, /تبديل اللغة/, /تبديل الوضع الداكن\/الفاتح/, /استيراد محادثة/,
     ]) {
       expect(within(dialog).getByRole("option", { name })).toBeInTheDocument();
@@ -282,6 +282,28 @@ describe("App command palette integration", () => {
     fireEvent.click(within(frame).getByRole("button", { name: "إغلاق" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "الإعدادات" })).not.toBeInTheDocument());
     expect(screen.getByText("مرحباً، أنا كاي")).toBeInTheDocument();
+  });
+
+  it("opens the Design System from the command palette and from Settings About", async () => {
+    await renderApp();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    let dialog = await screen.findByRole("dialog", { name: "لوحة الأوامر" });
+    let input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "نظام التصميم" } });
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByRole("heading", { level: 1, name: "نظام التصميم" })).toBeInTheDocument();
+    expect(screen.getAllByText("--kai-color-bg").length).toBeGreaterThanOrEqual(2);
+
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    const frame = await screen.findByRole("region", { name: "الإعدادات" });
+    fireEvent.click(within(frame).getByRole("tab", { name: /حول/ }));
+    fireEvent.click(within(frame).getByRole("button", { name: /فتح نظام التصميم/ }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "الإعدادات" })).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { level: 1, name: "نظام التصميم" })).toBeInTheDocument();
+    dialog = screen.queryByRole("dialog", { name: "لوحة الأوامر" }) as HTMLElement;
+    void dialog; void input;
   });
 
 });

@@ -695,13 +695,31 @@ def cmd_mcp(args: argparse.Namespace) -> int:
                         print("mcp add: --env key is empty", file=sys.stderr)
                         return 1
                     env[key] = value
-                fields: dict[str, Any] = {"command": args.command}
+                headers: dict[str, str] = {}
+                for item in getattr(args, "mcp_headers", None) or []:
+                    if "=" not in str(item):
+                        print("mcp add: --header must be KEY=VALUE", file=sys.stderr)
+                        return 1
+                    key, value = str(item).split("=", 1)
+                    if not key:
+                        print("mcp add: --header key is empty", file=sys.stderr)
+                        return 1
+                    headers[key] = value
+                fields: dict[str, Any] = {}
+                if getattr(args, "command", None) is not None:
+                    fields["command"] = args.command
+                if getattr(args, "mcp_url", None) is not None:
+                    fields["url"] = args.mcp_url
+                if getattr(args, "mcp_transport", None) is not None:
+                    fields["transport"] = args.mcp_transport
                 if getattr(args, "name", None) is not None:
                     fields["name"] = args.name
                 if getattr(args, "mcp_args", None) is not None:
                     fields["args"] = list(args.mcp_args)
                 if getattr(args, "mcp_env", None) is not None:
                     fields["env"] = env
+                if getattr(args, "mcp_headers", None) is not None:
+                    fields["headers"] = headers
                 if getattr(args, "mcp_timeout", None) is not None:
                     fields["timeout"] = args.mcp_timeout
                 server = await container.mcp.save_server(args.id, fields)
@@ -1007,16 +1025,19 @@ def build_parser() -> argparse.ArgumentParser:
     pl_show.add_argument("--json", action="store_true", dest="plan_json", default=argparse.SUPPRESS)
     pl.set_defaults(func=cmd_plan)
 
-    mp = sub.add_parser("mcp", help="manage local MCP stdio servers")
+    mp = sub.add_parser("mcp", help="manage local MCP servers (stdio or http)")
     mp.add_argument("--json", action="store_true", dest="mcp_json", default=False)
     mpa = mp.add_subparsers(dest="mcp_action")
     ml = mpa.add_parser("list", help="list configured MCP servers and connection states")
     ml.add_argument("--json", action="store_true", dest="mcp_json", default=argparse.SUPPRESS)
-    ma = mpa.add_parser("add", help="add or update an MCP server")
+    ma = mpa.add_parser("add", help="add or update an MCP server (stdio command or http url)")
     ma.add_argument("id")
-    ma.add_argument("--command", required=True)
+    ma.add_argument("--command", default=None)
     ma.add_argument("--arg", action="append", default=None, dest="mcp_args")
     ma.add_argument("--env", action="append", default=None, dest="mcp_env")
+    ma.add_argument("--url", default=None, dest="mcp_url")
+    ma.add_argument("--header", action="append", default=None, dest="mcp_headers")
+    ma.add_argument("--transport", default=None, dest="mcp_transport", choices=("auto", "stdio", "http"))
     ma.add_argument("--name", default=None)
     ma.add_argument("--timeout", type=float, default=None, dest="mcp_timeout")
     ma.add_argument("--json", action="store_true", dest="mcp_json", default=argparse.SUPPRESS)
