@@ -19,6 +19,13 @@ vi.mock("../api", () => ({
     skills: vi.fn(),
     createSession: vi.fn(),
     updateSettings: vi.fn(),
+    importSources: vi.fn(),
+    importPreview: vi.fn(),
+    importApply: vi.fn(),
+    insights: vi.fn(),
+    plugins: vi.fn(),
+    enablePlugin: vi.fn(),
+    disablePlugin: vi.fn(),
   },
   wsUrl: (path: string) => `ws://test${path}`,
 }));
@@ -114,6 +121,15 @@ beforeEach(() => {
   vi.mocked(api.updateSettings).mockImplementation(async (patch) => ({
     settings: { ...baseSettings, ...patch } as Settings,
   }));
+  vi.mocked(api.insights).mockResolvedValue({
+    days: 7,
+    totals: { runs: 0, tokens: 0, prompt_tokens: 0, completion_tokens: 0, known_cost_usd: 0, unknown_cost_runs: 0 },
+    by_day: [], by_model: [], by_tool: [],
+  });
+  vi.mocked(api.plugins).mockResolvedValue({ plugins: [] });
+  vi.mocked(api.importSources).mockResolvedValue({ sources: [] });
+  vi.mocked(api.importPreview).mockResolvedValue({ source: "openclaw", items: {}, warnings: [] });
+  vi.mocked(api.importApply).mockResolvedValue({ imported: {}, skipped: [], warnings: [] });
   applyAppearance(baseSettings);
   vi.stubGlobal("WebSocket", FakeWebSocket);
 });
@@ -230,11 +246,11 @@ describe("App command palette integration", () => {
     expect(input).toHaveFocus();
 
     const options = within(dialog).getAllByRole("option");
-    expect(options.length).toBe(16);
+    expect(options.length).toBe(19);
     for (const name of [
-      /محادثة جديدة/, /فتح سجل المحادثات/, /فتح المهام/, /فتح الخطط/, /فتح المهارات/, /فتح البوتات/,
-      /فتح الربط/, /فتح الذاكرة/, /فتح النماذج/, /فتح الأدوات/, /فتح الإعدادات/, /فتح نظام التصميم/,
-      /اختصارات لوحة المفاتيح/, /تبديل اللغة/, /تبديل الوضع الداكن\/الفاتح/, /استيراد محادثة/,
+      /محادثة جديدة/, /فتح سجل المحادثات/, /فتح التحليلات/, /فتح المهام/, /فتح الخطط/, /فتح المهارات/, /فتح البوتات/,
+      /فتح الربط/, /فتح الذاكرة/, /فتح النماذج/, /فتح الأدوات/, /فتح الإضافات/, /فتح الإعدادات/, /فتح نظام التصميم/,
+      /اختصارات لوحة المفاتيح/, /تبديل اللغة/, /تبديل الوضع الداكن\/الفاتح/, /معالج الاستيراد/, /استيراد محادثة/,
     ]) {
       expect(within(dialog).getByRole("option", { name })).toBeInTheDocument();
     }
@@ -304,6 +320,50 @@ describe("App command palette integration", () => {
     expect(screen.getByRole("heading", { level: 1, name: "نظام التصميم" })).toBeInTheDocument();
     dialog = screen.queryByRole("dialog", { name: "لوحة الأوامر" }) as HTMLElement;
     void dialog; void input;
+  });
+
+  it("opens Insights, Plugins and the Import wizard from the palette, Sidebar and Settings Data", async () => {
+    await renderApp();
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    let dialog = await screen.findByRole("dialog", { name: "لوحة الأوامر" });
+    let input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "التحليلات" } });
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByRole("heading", { level: 1, name: "التحليلات" })).toBeInTheDocument();
+    expect(api.insights).toHaveBeenCalledWith(7);
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    dialog = await screen.findByRole("dialog", { name: "لوحة الأوامر" });
+    input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "الإضافات" } });
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByRole("heading", { level: 1, name: "الإضافات" })).toBeInTheDocument();
+    expect(api.plugins).toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    dialog = await screen.findByRole("dialog", { name: "لوحة الأوامر" });
+    input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "معالج الاستيراد" } });
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    const wizard = await screen.findByRole("dialog", { name: "معالج الاستيراد" });
+    expect(wizard).toBeInTheDocument();
+    await waitFor(() => expect(api.importSources).toHaveBeenCalled());
+    fireEvent.click(within(wizard).getByRole("button", { name: "إغلاق" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "معالج الاستيراد" })).not.toBeInTheDocument());
+
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    const frame = await screen.findByRole("region", { name: "الإعدادات" });
+    fireEvent.click(within(frame).getByRole("tab", { name: /البيانات/ }));
+    const openImport = within(frame).getByRole("button", { name: /فتح معالج الاستيراد/ });
+    expect(openImport).toBeEnabled();
+    fireEvent.click(openImport);
+    expect(await screen.findByRole("dialog", { name: "معالج الاستيراد" })).toBeInTheDocument();
   });
 
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  Activity, AlertTriangle, AlignJustify, Check, Cpu, Database, Eye, GitBranch, HardDrive, Info, Keyboard,
+  Activity, AlertTriangle, AlignJustify, Check, Cpu, Database, Eye, FolderInput, GitBranch, HardDrive, Info, Keyboard,
   Languages, List, MessageSquarePlus, Monitor, Moon, Palette, PanelLeftClose, RotateCcw, Save,
   Search, Settings as SettingsIcon, Shield, SlidersHorizontal, Sparkles, Sun, X, type LucideIcon,
 } from "lucide-react";
@@ -35,6 +35,7 @@ interface Props {
   onGroupChange?: (group: SettingsGroup) => void;
   models?: ModelEntry[];
   onOpenDesign?: () => void;
+  onOpenImport?: () => void;
 }
 
 type NumKey = "max_steps" | "max_seconds" | "max_tool_calls" | "max_tokens" | "max_output_tokens" | "max_context_tokens" | "temperature";
@@ -71,7 +72,7 @@ interface GroupDef {
 }
 
 export default function SettingsPanel({
-  settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange, models, onOpenDesign,
+  settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange, models, onOpenDesign, onOpenImport,
 }: Props) {
   const { t, setLang } = useI18n();
   const [draft, setDraft] = useState<Settings | null>(settings);
@@ -122,7 +123,7 @@ export default function SettingsPanel({
     },
     {
       id: "data", label: t("settingsGroupData"), icon: Database,
-      keywords: "data بيانات workspace مساحة عمل data dir مجلد python locations موقع",
+      keywords: "data بيانات workspace مساحة عمل data dir مجلد python locations موقع import استيراد openclaw claude codex cursor معالج",
     },
     {
       id: "shortcuts", label: t("settingsGroupShortcuts"), icon: Keyboard,
@@ -1023,26 +1024,41 @@ export default function SettingsPanel({
                 )}
 
                 {activeGroup === "data" && (
-                  <section className="card settings-card" aria-labelledby={`${uid}-data-title`}>
-                    {sectionHead(Database, t("dataLocation"), t("settingsDataSub"), `${uid}-data-title`)}
-                    <div style={{ display: "grid", gap: "0.55rem", fontSize: "0.84rem" }}>
-                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-                        <HardDrive size={16} color="var(--text-muted)" aria-hidden="true" />
-                        <span style={{ color: "var(--text-muted)" }}>{t("workspace")}:</span>
-                        <span className="mono">{workspace || "—"}</span>
+                  <>
+                    <section className="card settings-card" aria-labelledby={`${uid}-data-title`}>
+                      {sectionHead(Database, t("dataLocation"), t("settingsDataSub"), `${uid}-data-title`)}
+                      <div style={{ display: "grid", gap: "0.55rem", fontSize: "0.84rem" }}>
+                        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                          <HardDrive size={16} color="var(--text-muted)" aria-hidden="true" />
+                          <span style={{ color: "var(--text-muted)" }}>{t("workspace")}:</span>
+                          <span className="mono">{workspace || "—"}</span>
+                        </div>
+                        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                          <Database size={16} color="var(--text-muted)" aria-hidden="true" />
+                          <span style={{ color: "var(--text-muted)" }}>{t("dataDir")}:</span>
+                          <span className="mono">{dataDir || "—"}</span>
+                        </div>
+                        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+                          <Cpu size={16} color="var(--text-muted)" aria-hidden="true" />
+                          <span style={{ color: "var(--text-muted)" }}>{t("python")}:</span>
+                          <span className="mono">{system?.python || "—"}</span>
+                        </div>
                       </div>
-                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-                        <Database size={16} color="var(--text-muted)" aria-hidden="true" />
-                        <span style={{ color: "var(--text-muted)" }}>{t("dataDir")}:</span>
-                        <span className="mono">{dataDir || "—"}</span>
+                    </section>
+                    <section className="card settings-card" aria-labelledby={`${uid}-import-title`}>
+                      {sectionHead(FolderInput, t("importWizardTitle"), t("settingsImportSub"), `${uid}-import-title`)}
+                      <div className="settings-import-block">
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={() => onOpenImport?.()}
+                          disabled={!onOpenImport}
+                        >
+                          <FolderInput size={16} aria-hidden="true" /> {t("importWizardStart")}
+                        </button>
                       </div>
-                      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-                        <Cpu size={16} color="var(--text-muted)" aria-hidden="true" />
-                        <span style={{ color: "var(--text-muted)" }}>{t("python")}:</span>
-                        <span className="mono">{system?.python || "—"}</span>
-                      </div>
-                    </div>
-                  </section>
+                    </section>
+                  </>
                 )}
 
                 {activeGroup === "shortcuts" && (

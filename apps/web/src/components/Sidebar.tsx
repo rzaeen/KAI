@@ -1,13 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  Brain, BookOpen, Bot, CalendarClock, Cpu, History, Languages, Link2, MessageSquare, MessageSquarePlus,
+  BarChart3, Blocks, Brain, BookOpen, Bot, CalendarClock, Cpu, History, Languages, Link2, MessageSquare, MessageSquarePlus,
   Moon, Pin, Search, Settings as SettingsIcon, Sparkles, Sun, Trash2, Workflow, Wrench, X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { SessionInfo } from "../types";
 import { KaiMark } from "./Brand";
 
-export type View = "chat" | "history" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "models" | "tools" | "settings" | "design";
+export type View = "chat" | "history" | "insights" | "plugins" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "models" | "tools" | "settings" | "design";
 
 interface Props {
   open: boolean;
@@ -55,6 +55,7 @@ export default function Sidebar(props: Props) {
   const navItems: { id: View; icon: ReactNode; label: string }[] = [
     { id: "chat", icon: <MessageSquare size={19} aria-hidden="true" />, label: t("navChat") },
     { id: "history", icon: <History size={19} aria-hidden="true" />, label: t("navHistory") },
+    { id: "insights", icon: <BarChart3 size={19} aria-hidden="true" />, label: t("insights") },
     { id: "plans", icon: <Workflow size={19} aria-hidden="true" />, label: t("plans") },
     { id: "tasks", icon: <CalendarClock size={19} aria-hidden="true" />, label: t("tasks") },
     { id: "skills", icon: <BookOpen size={19} aria-hidden="true" />, label: t("skills") },
@@ -63,6 +64,7 @@ export default function Sidebar(props: Props) {
     { id: "memory", icon: <Brain size={19} aria-hidden="true" />, label: t("memory") },
     { id: "models", icon: <Cpu size={19} aria-hidden="true" />, label: t("models") },
     { id: "tools", icon: <Wrench size={19} aria-hidden="true" />, label: t("tools") },
+    { id: "plugins", icon: <Blocks size={19} aria-hidden="true" />, label: t("plugins") },
   ];
 
   const railButton = (item: { id: View; icon: ReactNode; label: string }, options?: { withText?: boolean }) => {

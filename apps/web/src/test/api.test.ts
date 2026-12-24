@@ -156,3 +156,49 @@ describe("skill path targeting API", () => {
     }
   });
 });
+
+describe("Hermes parity API contracts", () => {
+  it("calls import, insights and plugin endpoints with the expected methods, bodies and encoding", async () => {
+    localStorage.clear();
+    const calls: { url: string; init: RequestInit }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init || {} });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      await api.importSources();
+      await api.importPreview("openclaw");
+      await api.importApply("cursor");
+      await api.insights(30);
+      await api.plugins();
+      await api.enablePlugin("plugin/one");
+      await api.disablePlugin("plugin two");
+
+      expect(calls[0].url).toBe("/api/import/sources");
+      expect(calls[0].init.method).toBeUndefined();
+      expect(calls[1].url).toBe("/api/import/preview");
+      expect(calls[1].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[1].init.body))).toEqual({ source: "openclaw" });
+      expect(calls[2].url).toBe("/api/import/apply");
+      expect(calls[2].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[2].init.body))).toEqual({ source: "cursor", confirm: true });
+      expect(calls[3].url).toBe("/api/insights?days=30");
+      expect(calls[4].url).toBe("/api/plugins");
+      expect(calls[5].url).toBe("/api/plugins/plugin%2Fone/enable");
+      expect(calls[5].init.method).toBe("POST");
+      expect(calls[6].url).toBe("/api/plugins/plugin%20two/disable");
+      expect(calls[6].init.method).toBe("POST");
+      for (const call of calls) {
+        expect((call.init.headers as Record<string, string>)["Content-Type"]).toBe(
+          call.init.body ? "application/json" : undefined as unknown as string,
+        );
+      }
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+});

@@ -782,3 +782,123 @@ export interface UIMessage {
   toolResults?: { id: string; name: string; ok: boolean; output?: string; error?: string }[];
   usage?: UsageInfo;
 }
+
+export type ImportSourceId = "openclaw" | "claude" | "codex" | "cursor" | string;
+
+export interface ImportSourceSummary {
+  memories?: number;
+  skills?: number;
+  settings?: number;
+  instructions?: boolean;
+}
+
+export interface ImportSource {
+  id: ImportSourceId;
+  name: string;
+  available: boolean;
+  path: string | null;
+  description?: string;
+  root?: string | null;
+  summary?: ImportSourceSummary;
+}
+
+export interface ImportSourcesResponse {
+  sources: ImportSource[];
+}
+
+export interface ImportPreviewItems {
+  memories?: unknown;
+  skills?: unknown;
+  settings?: unknown;
+  instructions?: unknown;
+}
+
+export interface ImportPreviewCounts {
+  memories?: number;
+  skills?: number;
+  settings?: number;
+  instructions?: boolean | number;
+  skipped?: number;
+}
+
+export interface ImportPreviewResponse {
+  source: ImportSourceId;
+  items?: ImportPreviewItems;
+  warnings?: string[];
+  available?: boolean;
+  root?: string;
+  memories?: unknown[] | number;
+  skills?: unknown[] | number;
+  settings?: unknown;
+  instructions?: unknown;
+  counts?: ImportPreviewCounts;
+  skipped?: number;
+}
+
+export interface ImportApplyResponse {
+  imported?: Record<string, unknown> | unknown[] | number;
+  skipped?: unknown[] | number;
+  warnings?: string[];
+}
+
+export interface InsightsTotals {
+  runs: number;
+  tokens: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  known_cost_usd: number;
+  unknown_cost_runs: number;
+}
+
+export interface InsightsDay {
+  date: string;
+  runs: number;
+  tokens: number;
+  cost_usd?: number | null;
+}
+
+export interface InsightsModel {
+  model: string;
+  runs: number;
+  tokens: number;
+  cost_usd?: number | null;
+}
+
+export interface InsightsTool {
+  tool: string;
+  calls: number;
+}
+
+export interface InsightsResponse {
+  days: number;
+  totals: InsightsTotals;
+  by_day: InsightsDay[];
+  by_model: InsightsModel[];
+  by_tool: InsightsTool[];
+}
+
+export interface PluginInfo {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  enabled: boolean;
+  last_error: string | null;
+  valid?: boolean;
+  errors?: string[];
+}
+
+export interface PluginsResponse {
+  plugins: PluginInfo[];
+}
+
+export interface PluginMutationResponse {
+  ok?: boolean;
+  plugin?: PluginInfo;
+  plugins?: PluginInfo[];
+  id?: string;
+  enabled?: boolean;
+  last_error?: string | null;
+  valid?: boolean;
+  errors?: string[];
+}

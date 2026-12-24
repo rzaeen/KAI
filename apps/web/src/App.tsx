@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, History, Keyboard, Languages, Link2, Menu,
+  AlertTriangle, BarChart3, Blocks, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, FolderInput, History, Keyboard, Languages, Link2, Menu,
   MessageSquarePlus, MessagesSquare, Moon, Palette, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
   Settings as SettingsIcon, Sparkles, Sun, Upload, Workflow, Wrench, X,
 } from "lucide-react";
@@ -35,6 +35,9 @@ import ModelsPanel from "./panels/ModelsPanel";
 import ToolsPanel from "./panels/ToolsPanel";
 import SettingsPanel, { type SettingsGroup } from "./panels/SettingsPanel";
 import DesignSystemPanel from "./panels/DesignSystemPanel";
+import InsightsPanel from "./panels/InsightsPanel";
+import PluginsPanel from "./panels/PluginsPanel";
+import ImportWizard from "./panels/ImportWizard";
 
 const EMPTY_LIVE: LiveState = { sessionId: null, content: "", tools: [], error: "", status: "idle", usage: null };
 const MOBILE_QUERY = "(max-width: 860px)";
@@ -76,6 +79,7 @@ export default function App() {
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("general");
   const [settingsReturnView, setSettingsReturnView] = useState<View>("chat");
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [importWizardOpen, setImportWizardOpen] = useState(false);
   const [routeNotice, setRouteNotice] = useState<RouteChangedNotice | null>(null);
   const [evidence, setEvidence] = useState<EvidenceState | null>(null);
   const [importing, setImporting] = useState(false);
@@ -681,6 +685,13 @@ export default function App() {
     }
   }, [notify, resolvedTheme, settings]);
 
+  const openImportWizard = useCallback(() => {
+    if (runningRef.current) { notify(t("running"), true); return false; }
+    setImportWizardOpen(true);
+    if (isMobile) setSidebarOpen(false);
+    return true;
+  }, [isMobile, notify, t]);
+
   const openSettings = useCallback((group: SettingsGroup = "general") => {
     if (runningRef.current) { notify(t("running"), true); return false; }
     if (view !== "settings") setSettingsReturnView(view);
@@ -818,6 +829,12 @@ export default function App() {
       onRun: () => navigateToPanel("history"),
     },
     {
+      id: "view-insights", group: t("commandGroupPanels"), icon: BarChart3,
+      label: `${t("cmdOpen")} ${t("insights")}`,
+      keywords: "insights analytics usage cost التحليلات تحليلات إحصاءات تكلفة",
+      onRun: () => navigateToPanel("insights"),
+    },
+    {
       id: "view-tasks", group: t("commandGroupPanels"), icon: CalendarClock,
       label: `${t("cmdOpen")} ${t("tasks")}`,
       keywords: "tasks scheduler المهام مهام",
@@ -866,6 +883,12 @@ export default function App() {
       onRun: () => navigateToPanel("tools"),
     },
     {
+      id: "view-plugins", group: t("commandGroupPanels"), icon: Blocks,
+      label: `${t("cmdOpen")} ${t("plugins")}`,
+      keywords: "plugins extensions الإضافات إضافات ملحقات",
+      onRun: () => navigateToPanel("plugins"),
+    },
+    {
       id: "view-settings", group: t("commandGroupPanels"), icon: SettingsIcon,
       label: `${t("cmdOpen")} ${t("settings")}`,
       keywords: "settings preferences الإعدادات إعدادات",
@@ -912,6 +935,12 @@ export default function App() {
         onRun: () => { exportCurrentConversation("json"); return true; },
       },
     ] : []),
+    {
+      id: "import-wizard", group: t("commandGroupActions"), icon: FolderInput,
+      label: t("importWizardOpen"), description: t("cmdImportWizardDesc"),
+      keywords: "import wizard openclaw claude codex cursor استيراد معالج",
+      onRun: openImportWizard,
+    },
     {
       id: "import-conversation", group: t("commandGroupActions"), icon: Upload,
       label: t("importConversation"),
@@ -1096,6 +1125,16 @@ export default function App() {
                   <button
                     type="button"
                     className="btn"
+                    onClick={() => { openImportWizard(); }}
+                    aria-label={t("importWizardOpen")}
+                    title={t("importWizardOpen")}
+                  >
+                    <FolderInput size={16} aria-hidden="true" />
+                    {t("importWizardOpen")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
                     onClick={() => importFileInputRef.current?.click()}
                     disabled={importing}
                     aria-busy={importing}
@@ -1184,6 +1223,8 @@ export default function App() {
             onBotsChanged={syncBots}
           />
         )}
+        {view === "insights" && <InsightsPanel />}
+        {view === "plugins" && <PluginsPanel notify={notify} />}
         {view === "connections" && <ConnectionsPanel notify={notify} />}
         {view === "memory" && <MemoryPanel notify={notify} />}
         {view === "models" && <ModelsPanel notify={notify} onChanged={() => { refreshModels(); refreshSystem(); }} />}
@@ -1208,6 +1249,7 @@ export default function App() {
                 models={modelsData?.models} group={settingsGroup} onGroupChange={setSettingsGroup}
                 onSaved={(s) => { applySettings(s); refreshSystem(); refreshModels(); }}
                 onOpenDesign={() => { setView("design"); }}
+                onOpenImport={() => { openImportWizard(); }}
               />
             </section>
           </div>
@@ -1262,6 +1304,13 @@ export default function App() {
           setPendingImportFile(file);
           void importConversation(file);
         }}
+      />
+
+      <ImportWizard
+        open={importWizardOpen}
+        onClose={() => setImportWizardOpen(false)}
+        notify={notify}
+        onApplied={() => { refreshSystem(); refreshSessions(); refreshModels(); }}
       />
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={commandActions} />
