@@ -6,6 +6,8 @@ Emits plain dict events; consumers (CLI, WebSocket gateway) translate them.
 from __future__ import annotations
 
 import asyncio
+import inspect
+import json
 import time
 import uuid
 from contextlib import suppress
@@ -92,6 +94,7 @@ class AgentLoop:
         session_summaries: bool = False,
         user_profile_provider: dict[str, Any] | None = None,
         steer_queue: Any | None = None,
+        prompt_cache: bool = True,
     ) -> None:
         self.router = router
         self.tools = tools
@@ -144,6 +147,9 @@ class AgentLoop:
         self.user_profile = UserProfileClient(user_profile_provider if user_profile_provider is not None else {"enabled": False})
         self._steer_queue = steer_queue
         self._steer_pending: list[str] = []
+        pc = parse_bool(prompt_cache)
+        self.prompt_cache = True if pc is None else pc
+        self._run_fence: Any | None = None
 
     # -- helpers -----------------------------------------------------------
     def _ensure_session(self, session_id: str, user_text: str, source: str = "chat") -> None:
@@ -391,7 +397,7 @@ class AgentLoop:
         return False
 
     def _fence_lookup(self, call_id: str, name: str) -> dict[str, Any] | None:
-        fence = self.effect_fence
+        fence = getattr(self, "_run_fence", None) or self.effect_fence
         if fence is None:
             return None
         getter = getattr(fence, "get", None)
@@ -409,7 +415,7 @@ class AgentLoop:
         return value if isinstance(value, dict) else None
 
     def _fence_record(self, call_id: str, name: str, result: ToolResult) -> None:
-        fence = self.effect_fence
+        fence = getattr(self, "_run_fence", None) or self.effect_fence
         if fence is None:
             return
         recorder = getattr(fence, "record_result", None)
@@ -434,6 +440,8 @@ class AgentLoop:
         session_source: str = "chat",
         bot_id: str | None = None,
         persist_user_message: bool = True,
+        submission_id: str | None = None,
+        retry: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         loop = asyncio.get_running_loop()
         budget = budget or RunBudget(
@@ -450,6 +458,76 @@ class AgentLoop:
         model = ""
         model_attempts: list[dict[str, Any]] = []
         run_errors: list[str] = []
+        error_messages: list[str] = []
+        receipt = None
+        receipt_tools: list[dict[str, Any]] = []
+        receipt_submission = str(submission_id or "").strip()
+        receipt_attempt = 1
+        persist_user = bool(persist_user_message)
+        prev_receipt: dict[str, Any] | None = None
+        mem_receipts = bool(self.memory is not None and hasattr(self.memory, "create_turn_receipt"))
+        if mem_receipts:
+            try:
+                self._ensure_session(session_id, user_text, source=session_source)
+                if retry:
+                    prev_receipt = self.memory.latest_turn_receipt(session_id) if hasattr(self.memory, "latest_turn_receipt") else None
+                    if prev_receipt:
+                        receipt_submission = str(prev_receipt.get("submission_id") or receipt_submission)
+                        receipt_attempt = int(self.memory.next_turn_attempt(receipt_submission))
+                        try:
+                            prior_msgs = list(self.memory.get_messages(session_id) or [])
+                            prev_user = str(prev_receipt.get("user_text") or "").strip()
+                            if prev_user and prev_user == str(user_text).strip() and any(
+                                str(getattr(m, "role", "")) == "user" and str(getattr(m, "content", "") or "").strip() == str(user_text).strip()
+                                for m in prior_msgs[-8:]
+                            ):
+                                persist_user = False
+                        except Exception:
+                            pass
+                if not receipt_submission:
+                    receipt_submission = uuid.uuid4().hex[:16]
+                    receipt_attempt = 1
+                elif not retry:
+                    receipt_attempt = int(self.memory.next_turn_attempt(receipt_submission))
+                receipt = self.memory.create_turn_receipt(
+                    receipt_submission, session_id, receipt_attempt,
+                    user_text=user_text, run_id=run_id, status="running",
+                )
+            except Exception:
+                receipt = None
+
+        def save_receipt_fence(fence_obj: Any) -> None:
+            if receipt is None or self.memory is None:
+                return
+            try:
+                self.memory.update_turn_receipt(
+                    receipt_submission, receipt_attempt,
+                    effect_fence=fence_obj.to_json(), tools=receipt_tools,
+                )
+            except Exception:
+                pass
+
+        base_fence: Any | None = None
+        if prev_receipt is not None:
+            base_fence = EffectFence(prev_receipt.get("effect_fence") or prev_receipt.get("effect_fence_json") or {},
+                                     on_change=save_receipt_fence)
+        elif self.effect_fence is not None:
+            base_fence = self.effect_fence
+        elif receipt is not None:
+            base_fence = EffectFence(on_change=save_receipt_fence)
+        self._run_fence = base_fence
+
+        def finish_receipt(status: str, error: str = "") -> None:
+            if receipt is None or self.memory is None:
+                return
+            try:
+                fence_json = base_fence.to_json() if base_fence is not None else None
+                self.memory.update_turn_receipt(
+                    receipt_submission, receipt_attempt, status=status,
+                    error=(error or ""), effect_fence=fence_json, tools=receipt_tools, finished=True,
+                )
+            except Exception:
+                pass
 
         def cost_payload() -> dict[str, Any]:
             return estimate_cost(
@@ -496,7 +574,8 @@ class AgentLoop:
             except Exception:
                 pass
 
-        yield {"type": "start", "session_id": session_id, "run_id": run_id, "bot_id": bot_id}
+        yield {"type": "start", "session_id": session_id, "run_id": run_id, "bot_id": bot_id,
+               "submission_id": receipt_submission or None, "attempt": receipt_attempt if receipt is not None else None}
 
         def cancelled() -> bool:
             return bool(cancel_event and cancel_event.is_set())
@@ -551,20 +630,25 @@ class AgentLoop:
                        "to_provider": provider_name, "to_model": model, "error_code": e.code}
             else:
                 yield {"type": "error", "code": e.code, "message": e.message}
+                error_messages.append(str(e.message or e.code))
+                run_errors.append(str(e.code or "provider_error"))
                 yield evidence_event()
                 early_cost = cost_payload()
                 record_cost(early_cost)
                 persist_evidence(None)
+                finish_receipt("failed", str(e.message or e.code))
                 yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict(),
                        "bot_id": bot_id, "task_class": task_class,
                        "cost_usd": early_cost["amount_usd"], "cost_known": early_cost["known"],
                        "evidence_status": ledger.compute_status(), "evidence": ledger.to_entries(),
-                       "model_attempts": model_attempts}
+                       "model_attempts": model_attempts,
+                       "submission_id": receipt_submission or None,
+                       "attempt": receipt_attempt if receipt is not None else None}
                 return
 
         self._ensure_session(session_id, user_text, source=session_source)
         user_msg = Message(role="user", content=user_text)
-        if self.memory and persist_user_message:
+        if self.memory and persist_user:
             self.memory.add_message(session_id, user_msg)
 
         history: list[Message] = []
@@ -763,16 +847,31 @@ class AgentLoop:
                 produced = False
                 try:
                     active_provider = self.router.provider(cand_provider)
+                    model_messages = messages_for_model(system, messages)
+                    from .prompt_cache import build_cache_plan
+                    cache_plan = build_cache_plan(
+                        system=system, tools=tool_specs, messages=model_messages,
+                        enabled=bool(self.prompt_cache), provider=cand_provider, model=cand_model,
+                        kind=type(active_provider).__name__,
+                        supports_anthropic_cache=bool(getattr(active_provider, "supports_cache_plan", False)),
+                        supports_openai_key=bool(getattr(active_provider, "supports_prompt_cache_key", False)
+                                                 and getattr(active_provider, "prompt_cache_key_enabled", False)),
+                    )
+                    yield {"type": "cache_plan", **cache_plan, "step": budget.steps}
+                    stream_kwargs: dict[str, Any] = {
+                        "model": cand_model, "tools": tool_specs or None, "system": system,
+                        "temperature": self.temperature, "max_tokens": self.max_output_tokens,
+                        "cancel_event": cancel_event,
+                    }
+                    try:
+                        sig = inspect.signature(active_provider.stream)
+                        accepts_cache = "cache_plan" in sig.parameters
+                    except (TypeError, ValueError):
+                        accepts_cache = False
+                    if accepts_cache:
+                        stream_kwargs["cache_plan"] = cache_plan
                     async with asyncio.timeout(remaining):
-                        async for ev in active_provider.stream(
-                            messages_for_model(system, messages),
-                            model=cand_model,
-                            tools=tool_specs or None,
-                            system=system,
-                            temperature=self.temperature,
-                            max_tokens=self.max_output_tokens,
-                            cancel_event=cancel_event,
-                        ):
+                        async for ev in active_provider.stream(model_messages, **stream_kwargs):
                             if cancelled():
                                 break
                             if isinstance(ev, TextDelta):
@@ -852,6 +951,7 @@ class AgentLoop:
                         continue
                     msg = getattr(e, "message", None) or str(e)
                     run_errors.append(code)
+                    error_messages.append(str(msg))
                     yield {"type": "error", "code": code, "message": msg}
                     aborted = True
                     break
@@ -923,6 +1023,25 @@ class AgentLoop:
                         self.memory.record_tool_call(session_id, tc.name, result.ok)
                     except Exception:
                         pass
+                if receipt is not None:
+                    level_val = ""
+                    try:
+                        tool_obj = self.tools.get(tc.name) if self.tools else None
+                        if tool_obj is not None:
+                            level_val = str(self.permissions.level_for(tool_obj, tc.arguments if isinstance(tc.arguments, dict) else {}) or "")
+                    except Exception:
+                        level_val = ""
+                    receipt_tools.append({"call_id": tc.id, "name": tc.name, "ok": bool(result.ok),
+                                          "level": level_val, "fenced": bool(fenced is not None)})
+                    if self.memory is not None:
+                        try:
+                            self.memory.update_turn_receipt(
+                                receipt_submission, receipt_attempt,
+                                effect_fence=(base_fence.to_json() if base_fence is not None else None),
+                                tools=receipt_tools,
+                            )
+                        except Exception:
+                            pass
                 ledger.record_tool_result(tc.name, result)
                 yield {
                     "type": "tool_result",
@@ -1073,6 +1192,13 @@ class AgentLoop:
         yield evidence_event()
         final_cost = cost_payload()
         record_cost(final_cost)
+        if cancelled():
+            final_receipt_status = "cancelled"
+        elif run_errors:
+            final_receipt_status = "failed"
+        else:
+            final_receipt_status = "succeeded"
+        finish_receipt(final_receipt_status, "; ".join(error_messages or run_errors)[:900])
         yield {
             "type": "done",
             "content": final_content,
@@ -1088,6 +1214,8 @@ class AgentLoop:
             "evidence_status": evidence_status_final,
             "evidence": ledger.to_entries(),
             "model_attempts": model_attempts,
+            "submission_id": receipt_submission or None,
+            "attempt": receipt_attempt if receipt is not None else None,
         }
 
     async def _execute_tool(

@@ -22,6 +22,18 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 KAI_VERSION = "0.1.0"
+
+
+def _public_preview(p: dict[str, Any]) -> dict[str, Any]:
+    import re as _re
+    filename = str(p.get("filename") or "")
+    if not _re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$", filename) or ".." in filename:
+        filename = ""
+    return {
+        "id": p.get("id"), "url": str(p.get("url") or ""), "title": str(p.get("title") or ""),
+        "kind": "screenshot", "created_at": float(p.get("created_at") or 0.0),
+        "filename": filename,
+    }
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 
@@ -41,6 +53,8 @@ class ChatBody(BaseModel):
     model: str | None = None
     skill_names: list[str] | None = None
     bot_id: str | None = None
+    retry: bool = False
+    submission_id: str | None = None
 
 
 class BotCreateBody(BaseModel):
@@ -308,6 +322,8 @@ class SettingsBody(BaseModel):
     http_allow_private: bool | None = None
     model_prices: Any = None
     context_compression: bool | None = None
+    prompt_cache: bool | None = None
+    browser_screenshots: bool | None = None
     context_compression_ratio: float | None = None
     context_keep_recent: int | None = None
     model_fallback: Any = None
@@ -574,13 +590,59 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         session_view = dict(session)
         session_view["evidence_status"] = latest.get("status") if latest else None
         session_view["evidence"] = list(latest.get("entries") or []) if latest else []
+        receipts = container.memory.list_turn_receipts(session_id, limit=50) if hasattr(container.memory, "list_turn_receipts") else []
+        previews = container.memory.list_session_previews(session_id, limit=100) if hasattr(container.memory, "list_session_previews") else []
         return {
             "session": session_view,
             "messages": messages,
             "evidence_status": latest.get("status") if latest else None,
             "evidence": list(latest.get("entries") or []) if latest else [],
             "evidence_runs": evidence_runs,
+            "receipts": receipts,
+            "previews": [_public_preview(p) for p in previews],
         }
+
+    @app.get("/api/sessions/{session_id}/receipts", dependencies=auth)
+    def session_receipts(session_id: str, limit: int = 50) -> dict[str, Any]:
+        if not container.memory.get_session(session_id):
+            raise HTTPException(status_code=404, detail="session not found")
+        rows = container.memory.list_turn_receipts(session_id, limit=max(1, min(limit, 200)))
+        return {"receipts": rows}
+
+    @app.get("/api/sessions/{session_id}/previews", dependencies=auth)
+    def session_previews(session_id: str) -> dict[str, Any]:
+        if not container.memory.get_session(session_id):
+            raise HTTPException(status_code=404, detail="session not found")
+        rows = container.memory.list_session_previews(session_id, limit=100)
+        return {"previews": [_public_preview(p) for p in rows]}
+
+    @app.post("/api/sessions/{session_id}/retry", dependencies=auth)
+    async def retry_session(session_id: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not container.memory.get_session(session_id):
+            raise HTTPException(status_code=404, detail="session not found")
+        text = ""
+        if isinstance(body, dict) and isinstance(body.get("text"), str) and body["text"].strip():
+            text = body["text"].strip()
+        if not text:
+            latest = container.memory.latest_turn_receipt(session_id) if hasattr(container.memory, "latest_turn_receipt") else None
+            if latest and str(latest.get("user_text") or "").strip():
+                text = str(latest["user_text"]).strip()
+        if not text:
+            try:
+                msgs = list(container.memory.get_messages(session_id) or [])
+                for msg in reversed(msgs):
+                    if str(getattr(msg, "role", "")) == "user" and str(getattr(msg, "content", "") or "").strip():
+                        text = str(getattr(msg, "content")).strip()
+                        break
+            except Exception:
+                pass
+        if not text:
+            raise HTTPException(status_code=400, detail="no previous user message to retry")
+        try:
+            return await container.chat_once(session_id, text, retry=True,
+                                             model=(body.get("model") if isinstance(body, dict) else None))
+        except Exception as exc:
+            raise _bot_error(exc)
 
     @app.patch("/api/sessions/{session_id}", dependencies=auth)
     def rename_session(session_id: str, body: RenameBody) -> dict[str, Any]:
@@ -667,6 +729,7 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             result = await container.chat_once(
                 sid, body.text, model=body.model, agent_mode=body.agent_mode,
                 skill_names=body.skill_names, bot_id=body.bot_id,
+                retry=body.retry, submission_id=body.submission_id,
             )
         except Exception as exc:
             raise _bot_error(exc)
@@ -2319,6 +2382,32 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
                                   "size": path.stat().st_size, "modified_at": path.stat().st_mtime,
                                   "mime": __import__("mimetypes").guess_type(path.name)[0] or "application/octet-stream"})
         return {"files": files}
+
+    @app.get("/api/media/files/{name}", dependencies=auth)
+    def media_file_get(name: str) -> Any:
+        import mimetypes as _mt
+        safe_re = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+        if not isinstance(name, str) or not safe_re.match(name) or ".." in name or "/" in name or "\\" in name:
+            raise HTTPException(status_code=400, detail="invalid media file name")
+        allowed_ext = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg"}
+        ext = Path(name).suffix.lower()
+        if ext not in allowed_ext:
+            raise HTTPException(status_code=400, detail="unsupported media file type")
+        base = (container.data_dir / "media").resolve()
+        target = container.data_dir / "media" / name
+        if target.is_symlink():
+            raise HTTPException(status_code=404, detail="media file not found")
+        try:
+            resolved = target.resolve(strict=True)
+            resolved.relative_to(base)
+        except Exception:
+            raise HTTPException(status_code=404, detail="media file not found")
+        if not resolved.is_file():
+            raise HTTPException(status_code=404, detail="media file not found")
+        media_type = _mt.guess_type(resolved.name)[0] or "application/octet-stream"
+        return Response(content=resolved.read_bytes(), media_type=media_type,
+                        headers={"Content-Disposition": f'inline; filename="{name}"',
+                                 "X-Content-Type-Options": "nosniff"})
 
     def _run_media_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         from kai_core.tools import ToolContext

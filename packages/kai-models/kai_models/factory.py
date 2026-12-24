@@ -37,6 +37,7 @@ def build_provider(cfg: Any) -> Any:
             name=cfg.id, base_url=base, api_key=cfg.api_key, default_models=list(cfg.models or []),
             require_key=not local, extra_headers=headers,
             api_keys=cfg.key_list() if hasattr(cfg, "key_list") else None,
+            prompt_cache_key_enabled=bool((cfg.extra or {}).get("supports_prompt_cache_key") or (cfg.extra or {}).get("prompt_cache_key_enabled")),
         )
     raise ValueError(f"unknown provider kind '{kind}'")
 

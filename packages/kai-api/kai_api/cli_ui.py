@@ -61,7 +61,7 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "tui", "help", "version", "status", "setup", "doctor", "models", "config", "completion", "insights", "rpc",
     )),
     ("الوكيل · Agent", (
-        "chat", "tools", "memory", "skills", "plugins", "bots", "route",
+        "chat", "retry", "tools", "memory", "skills", "plugins", "bots", "route",
     )),
     ("الأتمتة · Automation", (
         "plan", "goal", "tasks", "schedule",
@@ -84,6 +84,7 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "status": "لوحة حالة النظام والبيانات · System and data status dashboard",
     "insights": "تحليلات الاستخدام والتكلفة والأدوات · Usage, cost and tool analytics",
     "rpc": "دور RPC مستقل بلا سياق محادثة · Standalone zero-context RPC turn",
+    "retry": "إعادة آخر دور مع منع تكرار الأدوات ذات الأثر · Retry last turn using effect-fence receipts",
     "setup": "معالج إعداد النموذج وOllama · Setup wizard (Ollama/model)",
     "doctor": "فحص التثبيت وقواعد البيانات · Installation and database checks",
     "models": "قائمة النماذج أو تعيين النشط أو فحصه · List, set or test models",

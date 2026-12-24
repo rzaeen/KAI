@@ -98,6 +98,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "http_allow_private": False,
     "model_prices": {},
     "context_compression": True,
+    "prompt_cache": True,
+    "browser_screenshots": True,
     "context_compression_ratio": 0.5,
     "context_keep_recent": 6,
     "model_fallback": [],
@@ -215,6 +217,7 @@ EDITABLE_SETTINGS = {
     "revoked_skills_file", "skills_auto_route", "routing_enabled", "routing_chains",
     "memory_recall_tokens", "http_allow_private", "model_prices",
     "context_compression", "context_compression_ratio", "context_keep_recent",
+    "prompt_cache", "browser_screenshots",
     "model_fallback", "subagent_profiles", "subagent_auto_resume",
     "learning_loop_enabled", "memory_nudges", "memory_nudge_interval",
     "session_summaries", "user_profile_provider", "terminal_backend", "terminal_backends", "media_providers",
@@ -222,7 +225,7 @@ EDITABLE_SETTINGS = {
 }
 
 FEATURE_SETTING_KEYS = {
-    "context_compression", "context_compression_ratio", "context_keep_recent",
+    "context_compression", "context_compression_ratio", "context_keep_recent", "prompt_cache",
     "model_fallback", "subagent_profiles", "subagent_auto_resume",
     "learning_loop_enabled", "memory_nudges", "memory_nudge_interval",
     "session_summaries", "user_profile_provider", "media_providers",
@@ -560,6 +563,10 @@ class AppContainer:
                             normalized_backends = validate_terminal_backends(v)
                             if normalized_backends is not None:
                                 self.settings[k] = normalized_backends
+                        elif k == "browser_screenshots":
+                            parsed_bs = _parse_bool_setting(v)
+                            if parsed_bs is not None:
+                                self.settings[k] = parsed_bs
                         elif k == "computer_use":
                             normalized_cu = validate_computer_use(v)
                             if normalized_cu is not None:
@@ -616,6 +623,12 @@ class AppContainer:
     def update_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
         validated_features = validate_learning_settings(patch)
         patch = dict(patch)
+        if "browser_screenshots" in patch:
+            parsed_bs = _parse_bool_setting(patch["browser_screenshots"])
+            if parsed_bs is not None:
+                patch["browser_screenshots"] = parsed_bs
+            else:
+                patch.pop("browser_screenshots", None)
         for k in list(patch):
             if k == "computer_use":
                 normalized_cu = validate_computer_use(patch[k])
@@ -994,6 +1007,8 @@ class AppContainer:
         skill_names: list[str] | None = None, auto_approve: set[str] | None = None,
         bot_id: str | None = None,
         tool_allowlist: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
+        retry: bool = False,
+        submission_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         token = self._approval_cb_var.set(approval_callback)
         auto_token = self._auto_approve_var.set(auto_approve)
@@ -1002,7 +1017,7 @@ class AppContainer:
                 bot_id=bot_id, session_key=session_id, text=text,
                 approval_callback=approval_callback, model=model, agent_mode=agent_mode,
                 cancel_event=cancel_event, skill_names=skill_names, auto_approve=auto_approve,
-                tool_allowlist=tool_allowlist,
+                tool_allowlist=tool_allowlist, retry=retry, submission_id=submission_id,
             ):
                 yield ev
         finally:
@@ -1018,21 +1033,25 @@ class AppContainer:
     async def chat_once(self, session_id: str, text: str, *, model: str | None = None, agent_mode: bool = True,
                         skill_names: list[str] | None = None,
                         bot_id: str | None = None,
-                        tool_allowlist: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None) -> dict[str, Any]:
+                        tool_allowlist: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
+                        retry: bool = False, submission_id: str | None = None) -> dict[str, Any]:
         content, events, resolved_bot_id = "", [], bot_id
+        final_ev: dict[str, Any] = {}
         async for ev in self.run_chat(session_id, text, approval_callback=None, model=model,
                                       agent_mode=agent_mode, skill_names=skill_names, bot_id=bot_id,
-                                      tool_allowlist=tool_allowlist):
+                                      tool_allowlist=tool_allowlist, retry=retry, submission_id=submission_id):
             if ev["type"] == "token":
                 content += ev["text"]
             elif ev["type"] == "done":
                 content = ev.get("content") or content
                 resolved_bot_id = ev.get("bot_id", resolved_bot_id)
+                final_ev = ev
             if ev.get("bot_id"):
                 resolved_bot_id = ev.get("bot_id")
             if ev["type"] in ("tool_call", "tool_result", "error"):
                 events.append(ev)
-        return {"content": content, "events": events, "session_id": session_id, "bot_id": resolved_bot_id}
+        return {"content": content, "events": events, "session_id": session_id, "bot_id": resolved_bot_id,
+                "submission_id": final_ev.get("submission_id"), "attempt": final_ev.get("attempt")}
 
     async def _run_plan_node(self, prompt: str, child_session_id: str) -> dict[str, Any]:
         """Headless child agent for one TaskGraph node.

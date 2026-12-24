@@ -14,10 +14,13 @@ from kai_core.types import Message, ModelInfo, ModelResponse, ResponseDone, Stre
 
 
 class OpenAICompatProvider:
+    supports_prompt_cache_key = True
+
     def __init__(self, name: str, base_url: str, api_key: str = "", *, timeout: float = 300.0,
                  default_models: list[str] | None = None, require_key: bool = True,
                  extra_headers: dict[str, str] | None = None, client: httpx.AsyncClient | None = None,
-                 send_stream_options: bool = True, api_keys: list[str] | None = None) -> None:
+                 send_stream_options: bool = True, api_keys: list[str] | None = None,
+                 prompt_cache_key_enabled: bool = False) -> None:
         self.name = name
         self.base_url = base_url.rstrip("/")
         keys: list[str] = []
@@ -33,6 +36,7 @@ class OpenAICompatProvider:
         self.extra_headers = extra_headers or {}
         self._client = client
         self.send_stream_options = send_stream_options
+        self.prompt_cache_key_enabled = bool(prompt_cache_key_enabled)
 
     def _rotate_key(self) -> bool:
         if len(self.api_keys) <= 1:
@@ -82,7 +86,7 @@ class OpenAICompatProvider:
     async def stream(
         self, messages: list[Message], *, model: str, tools: list[dict[str, Any]] | None = None,
         system: str | None = None, temperature: float = 0.7, max_tokens: int = 2048,
-        cancel_event: Any | None = None,
+        cancel_event: Any | None = None, cache_plan: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamEvent]:
         self._check_key()
         payload: dict[str, Any] = {
@@ -96,6 +100,9 @@ class OpenAICompatProvider:
             payload["tools"] = tools
         if self.send_stream_options:
             payload["stream_options"] = {"include_usage": True}
+        if (self.prompt_cache_key_enabled and cache_plan and cache_plan.get("enabled")
+                and cache_plan.get("cache_key")):
+            payload["prompt_cache_key"] = str(cache_plan["cache_key"])
         content = ""
         calls: dict[int, dict[str, Any]] = {}
         usage = Usage()
@@ -125,6 +132,10 @@ class OpenAICompatProvider:
                         # such as stream_options; retry once without it before failing.
                         if attempt == 0 and "stream_options" in payload and "stream_options" in body.lower():
                             payload.pop("stream_options", None)
+                            attempt += 1
+                            continue
+                        if attempt == 0 and "prompt_cache_key" in payload and "prompt_cache_key" in body.lower():
+                            payload.pop("prompt_cache_key", None)
                             attempt += 1
                             continue
                         code = "provider_auth_error" if status in (401, 403) else "provider_http_error"

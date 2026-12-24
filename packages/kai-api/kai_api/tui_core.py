@@ -1211,8 +1211,13 @@ class TuiController:
                     except (TypeError, ValueError):
                         sig_params = {}
                 accepts_var = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
+                retry_flag = bool(getattr(self, "_retry_next", False))
+                if retry_flag:
+                    self._retry_next = False
                 if runner is not None and accepts_var:
                     kwargs["tool_allowlist"] = set(self.enabled_tool_names)
+                    if retry_flag:
+                        kwargs["retry"] = True
                     if self.bot_id:
                         kwargs["bot_id"] = self.bot_id
                     if current_skill:
@@ -2245,6 +2250,7 @@ class TuiController:
                     pass
         if not prompt:
             return "لا توجد رسالة سابقة لإعادتها · No previous user message to retry."
+        self._retry_next = True
         self.start_run(prompt, display_text=prompt)
         return "إعادة إرسال آخر رسالة · Retrying the last message"
 

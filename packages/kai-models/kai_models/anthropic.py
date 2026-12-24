@@ -16,6 +16,8 @@ ANTHROPIC_VERSION = "2023-06-01"
 
 
 class AnthropicProvider:
+    supports_cache_plan = True
+
     def __init__(self, name: str = "anthropic", base_url: str = "https://api.anthropic.com",
                  api_key: str = "", timeout: float = 300.0, client: httpx.AsyncClient | None = None,
                  api_keys: list[str] | None = None) -> None:
@@ -100,7 +102,7 @@ class AnthropicProvider:
     async def stream(
         self, messages: list[Message], *, model: str, tools: list[dict[str, Any]] | None = None,
         system: str | None = None, temperature: float = 0.7, max_tokens: int = 2048,
-        cancel_event: Any | None = None,
+        cancel_event: Any | None = None, cache_plan: dict[str, Any] | None = None,
     ) -> AsyncIterator[StreamEvent]:
         self._check_key()
         system_text, converted = self._to_anthropic(messages)
@@ -112,14 +114,22 @@ class AnthropicProvider:
             "model": model, "messages": converted, "max_tokens": max_tokens,
             "temperature": temperature, "stream": True,
         }
+        cache_on = bool(cache_plan and cache_plan.get("enabled") and cache_plan.get("anthropic_cache"))
         if system_text:
-            payload["system"] = system_text
+            if cache_on:
+                payload["system"] = [{"type": "text", "text": system_text,
+                                      "cache_control": {"type": "ephemeral"}}]
+            else:
+                payload["system"] = system_text
         if tools:
-            payload["tools"] = [
+            tool_payload = [
                 {"name": t["function"]["name"], "description": t["function"].get("description", ""),
                  "input_schema": t["function"].get("parameters") or {"type": "object", "properties": {}}}
                 for t in tools
             ]
+            if cache_on and tool_payload:
+                tool_payload[-1] = {**tool_payload[-1], "cache_control": {"type": "ephemeral"}}
+            payload["tools"] = tool_payload
         timeout_val = None if self.timeout is None else httpx.Timeout(self.timeout, connect=10.0)
         client = self._client if self._client is not None else httpx.AsyncClient(timeout=timeout_val)
         content = ""

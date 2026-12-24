@@ -404,3 +404,53 @@ async def transcribe_audio_bytes(settings: Any, raw: bytes, filename: str = "voi
     if not text:
         return {"ok": False, "error": "stt provider returned empty transcript", "text": ""}
     return {"ok": True, "text": text, "error": None}
+
+
+_PREVIEW_EXT_BY_MIME = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}
+
+
+def save_preview_bytes(ctx: Any, data_dir: str | Path, raw: bytes, *, prefix: str = "browser",
+                       url: str = "", title: str = "", kind: str = "screenshot",
+                       max_bytes: int = 10 * 1024 * 1024) -> dict[str, Any]:
+    """Save a screenshot safely under data_dir/media and register it for ctx.session_id."""
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        raise ValueError("empty screenshot")
+    data = bytes(raw)
+    if len(data) > max_bytes:
+        raise ValueError("screenshot is too large (max 10 MB)")
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        mime, ext = "image/png", ".png"
+    elif data.startswith(b"\xff\xd8\xff"):
+        mime, ext = "image/jpeg", ".jpg"
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        mime, ext = "image/webp", ".webp"
+    elif data[:6] in (b"GIF87a", b"GIF89a"):
+        mime, ext = "image/gif", ".gif"
+    else:
+        raise ValueError("unsupported screenshot format")
+    base = Path(data_dir) / "media"
+    base.mkdir(parents=True, exist_ok=True)
+    filename = f"{prefix}-{int(time.time())}-{uuid.uuid4().hex[:8]}{ext}"
+    target = base / filename
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, target)
+    record: dict[str, Any] = {"path": str(target), "name": filename, "relative_path": f"media/{filename}",
+                              "mime": mime, "bytes": len(data)}
+    memory = getattr(ctx, "memory", None)
+    session_id = str(getattr(ctx, "session_id", "") or "")
+    if memory is not None and session_id and hasattr(memory, "add_session_preview"):
+        try:
+            info = memory.add_session_preview(session_id, filename, url=url, title=title, kind=kind)
+            record["preview_id"] = info.get("id")
+            for pruned in info.get("pruned") or []:
+                if re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$", str(pruned)) and ".." not in str(pruned):
+                    pth = base / str(pruned)
+                    try:
+                        if pth.is_file() and not pth.is_symlink():
+                            pth.unlink()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    return record

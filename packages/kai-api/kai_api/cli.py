@@ -14,6 +14,7 @@ from .tui_app import cmd_tui
 from .cli_commands import (
     cmd_completion,
     cmd_config,
+    cmd_retry,
     cmd_rpc,
     cmd_connections,
     cmd_gateway,
@@ -1391,6 +1392,15 @@ def build_parser() -> argparse.ArgumentParser:
     for _tp in (tb_list, tb_add, tb_show, tb_upd, tb_del, tb_test):
         _tp.set_defaults(func=cmd_telegram_bots)
     t_bots.set_defaults(func=cmd_telegram_bots)
+
+    rt = sub.add_parser("retry", help="retry the last failed turn with effect-fence receipts")
+    rt.add_argument("session_id_pos", nargs="?", default=None, help="session id (or use --session)")
+    rt.add_argument("--session", default=None, help="session id")
+    rt.add_argument("--text", default=None, help="optional user text override")
+    rt.add_argument("--model", default=None)
+    rt.add_argument("--json", action="store_true", dest="retry_json", default=False, help="print clean JSON")
+    _add_ui_flags(rt)
+    rt.set_defaults(func=cmd_retry)
 
     rp = sub.add_parser("rpc", help="run a standalone zero-context Python RPC turn")
     rp.add_argument("script", help="script path (or file name inside data_dir/rpc_scripts)")

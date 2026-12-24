@@ -291,7 +291,7 @@ def validate_media_providers(value: Any) -> dict[str, Any] | None:
 def validate_learning_settings(patch: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key in ("learning_loop_enabled", "memory_nudges", "session_summaries",
-                "context_compression", "subagent_auto_resume"):
+                "context_compression", "subagent_auto_resume", "prompt_cache"):
         if key in patch:
             parsed = parse_bool(patch[key])
             if parsed is not None:
@@ -340,6 +340,7 @@ def agent_feature_kwargs(settings: Any) -> dict[str, Any]:
     summaries = parse_bool(settings.get("session_summaries", False))
     profile = validate_user_profile_provider(settings.get("user_profile_provider") or {"enabled": False})
     return {
+        "prompt_cache": True if parse_bool(settings.get("prompt_cache", True)) is None else bool(parse_bool(settings.get("prompt_cache", True))),
         "context_compression": True if compression is None else compression,
         "context_compression_ratio": 0.5 if ratio is None else ratio,
         "context_keep_recent": 6 if keep is None else keep,

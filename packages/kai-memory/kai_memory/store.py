@@ -362,6 +362,39 @@ class MemoryStore:
             except Exception:
                 pass
 
+        def receipt_preview_tables(conn: sqlite3.Connection) -> None:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS turn_receipts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    submission_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL DEFAULT '',
+                    attempt INTEGER NOT NULL DEFAULT 1,
+                    status TEXT NOT NULL DEFAULT 'running',
+                    user_text TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT '',
+                    effect_fence_json TEXT NOT NULL DEFAULT '{}',
+                    tools_json TEXT NOT NULL DEFAULT '[]',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    finished_at REAL,
+                    UNIQUE(submission_id, attempt)
+                );
+                CREATE INDEX IF NOT EXISTS idx_turn_receipts_session ON turn_receipts(session_id, id);
+                CREATE TABLE IF NOT EXISTS session_previews (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    url TEXT NOT NULL DEFAULT '',
+                    title TEXT NOT NULL DEFAULT '',
+                    kind TEXT NOT NULL DEFAULT 'screenshot',
+                    filename TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_session_previews_session ON session_previews(session_id, id);
+                """
+            )
+
         apply_migrations(
             self._conn,
             [
@@ -369,6 +402,7 @@ class MemoryStore:
                 Migration(2, "legacy_columns", legacy_columns),
                 Migration(3, "session_evidence", evidence_table),
                 Migration(4, "reliability_learning_tables", feature_tables),
+                Migration(5, "turn_receipts_previews", receipt_preview_tables),
             ],
         )
 
@@ -421,6 +455,8 @@ class MemoryStore:
             self._conn.execute("DELETE FROM session_evidence WHERE session_id=?", (session_id,))
             self._conn.execute("DELETE FROM context_checkpoints WHERE session_id=?", (session_id,))
             self._conn.execute("DELETE FROM summaries WHERE session_id=?", (session_id,))
+            self._conn.execute("DELETE FROM turn_receipts WHERE session_id=?", (session_id,))
+            self._conn.execute("DELETE FROM session_previews WHERE session_id=?", (session_id,))
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -1252,6 +1288,255 @@ class MemoryStore:
             return [{"tool": k, "calls": v} for k, v in sorted(counts.items(), key=lambda x: (-x[1], x[0]))]
         except Exception:
             return []
+
+
+
+    # -- turn receipts (retry receipts + effect fence) ------------------------
+    _RECEIPT_SECRET_KEY = re.compile(r"(?i)(api[_-]?key|token|secret|password|passwd|cookie|credential|authorization)")
+
+    @classmethod
+    def _clean_receipt_value(cls, value: Any, depth: int = 0) -> Any:
+        if depth > 4:
+            return "[truncated]"
+        if isinstance(value, str):
+            return redact_secrets(value)[:4000]
+        if isinstance(value, (int, float, bool)) or value is None:
+            return value
+        if isinstance(value, dict):
+            out: dict[str, Any] = {}
+            for k, v in list(value.items())[:80]:
+                key = str(k)[:100]
+                if cls._RECEIPT_SECRET_KEY.search(key):
+                    out[key] = "[REDACTED]"
+                else:
+                    out[key] = cls._clean_receipt_value(v, depth + 1)
+            return out
+        if isinstance(value, (list, tuple)):
+            return [cls._clean_receipt_value(v, depth + 1) for v in list(value)[:80]]
+        return redact_secrets(str(value))[:1000]
+
+    @classmethod
+    def _sanitize_receipt_fence(cls, raw: Any) -> str:
+        data = raw
+        if isinstance(raw, str):
+            try:
+                data = json.loads(raw or "{}")
+            except Exception:
+                data = {}
+        out: dict[str, Any] = {}
+        if isinstance(data, dict):
+            items = list(data.items())[:200]
+        elif isinstance(data, list):
+            items = [(str((x or {}).get("call_id") or i), x) for i, x in enumerate(data[:200]) if isinstance(x, dict)]
+        else:
+            items = []
+        for key, value in items:
+            if not isinstance(value, dict):
+                continue
+            out[str(key)[:160]] = {
+                "name": str(value.get("name") or "")[:120],
+                "ok": bool(value.get("ok", False)),
+                "output": redact_secrets(str(value.get("output") or ""))[:4000],
+                "error": redact_secrets(str(value.get("error") or ""))[:1000],
+                "metadata": cls._clean_receipt_value(value.get("metadata") or {}),
+            }
+        return json.dumps(out, ensure_ascii=False)
+
+    @classmethod
+    def _sanitize_receipt_tools(cls, raw: Any) -> str:
+        data = raw
+        if isinstance(raw, str):
+            try:
+                data = json.loads(raw or "[]")
+            except Exception:
+                data = []
+        out = []
+        for item in (data if isinstance(data, list) else [])[:200]:
+            if not isinstance(item, dict):
+                continue
+            out.append({
+                "call_id": str(item.get("call_id") or "")[:160],
+                "name": str(item.get("name") or "")[:120],
+                "ok": bool(item.get("ok", False)),
+                "level": str(item.get("level") or "")[:20],
+                "fenced": bool(item.get("fenced", False)),
+            })
+        return json.dumps(out, ensure_ascii=False)
+
+    def _receipt_row(self, row: sqlite3.Row | None) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        item = dict(row)
+        try:
+            item["effect_fence"] = json.loads(item.pop("effect_fence_json", "{}") or "{}")
+        except Exception:
+            item["effect_fence"] = {}
+        try:
+            item["tools"] = json.loads(item.pop("tools_json", "[]") or "[]")
+        except Exception:
+            item["tools"] = []
+        return item
+
+    def get_turn_receipt(self, submission_id: str, attempt: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM turn_receipts WHERE submission_id=? AND attempt=?",
+                (str(submission_id), int(attempt)),
+            ).fetchone()
+            return self._receipt_row(row)
+
+    def create_turn_receipt(self, submission_id: str, session_id: str, attempt: int,
+                            user_text: str = "", run_id: str = "", status: str = "running") -> dict[str, Any]:
+        now = time.time()
+        safe_user = redact_secrets(str(user_text or ""))[:4000]
+        with self._lock:
+            self.ensure_session(session_id)
+            self._conn.execute(
+                """INSERT INTO turn_receipts(submission_id, session_id, run_id, attempt, status,
+                                             user_text, error, effect_fence_json, tools_json,
+                                             created_at, updated_at, finished_at)
+                   VALUES (?,?,?,?,?,?,?,'{}','[]',?,?,NULL)
+                   ON CONFLICT(submission_id, attempt) DO UPDATE SET
+                       run_id=excluded.run_id, status=excluded.status, updated_at=excluded.updated_at""",
+                (str(submission_id), str(session_id), str(run_id or ""), max(1, int(attempt)),
+                 str(status or "running"), safe_user, "", now, now),
+            )
+            self._conn.commit()
+        return self.get_turn_receipt(submission_id, attempt) or {}
+
+    def update_turn_receipt(self, submission_id: str, attempt: int, *,
+                            status: str | None = None, error: str | None = None,
+                            effect_fence: Any = None, tools: Any = None,
+                            finished: bool | None = None, run_id: str | None = None) -> dict[str, Any] | None:
+        sets: list[str] = ["updated_at=?"]
+        params: list[Any] = [time.time()]
+        if status is not None:
+            val = str(status).strip().lower()
+            if val not in ("running", "succeeded", "failed", "cancelled", "interrupted"):
+                val = "failed"
+            sets.append("status=?")
+            params.append(val)
+            if finished is None:
+                finished = val != "running"
+        if error is not None:
+            sets.append("error=?")
+            params.append(redact_secrets(str(error or ""))[:1000])
+        if effect_fence is not None:
+            sets.append("effect_fence_json=?")
+            params.append(self._sanitize_receipt_fence(effect_fence))
+        if tools is not None:
+            sets.append("tools_json=?")
+            params.append(self._sanitize_receipt_tools(tools))
+        if run_id is not None:
+            sets.append("run_id=?")
+            params.append(str(run_id or "")[:120])
+        if finished:
+            sets.append("finished_at=?")
+            params.append(time.time())
+        params.extend([str(submission_id), int(attempt)])
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE turn_receipts SET {', '.join(sets)} WHERE submission_id=? AND attempt=?",
+                params,
+            )
+            self._conn.commit()
+        return self.get_turn_receipt(submission_id, attempt)
+
+    def list_turn_receipts(self, session_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM turn_receipts WHERE session_id=? ORDER BY id DESC LIMIT ?",
+                (str(session_id), max(1, min(200, int(limit or 50)))),
+            ).fetchall()
+            return [self._receipt_row(r) for r in rows if r is not None]  # type: ignore[misc]
+
+    def latest_turn_receipt(self, session_id: str, *, status: str | None = None) -> dict[str, Any] | None:
+        with self._lock:
+            if status:
+                row = self._conn.execute(
+                    "SELECT * FROM turn_receipts WHERE session_id=? AND status=? ORDER BY id DESC LIMIT 1",
+                    (str(session_id), str(status)),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM turn_receipts WHERE session_id=? ORDER BY id DESC LIMIT 1",
+                    (str(session_id),),
+                ).fetchone()
+            return self._receipt_row(row)
+
+    def next_turn_attempt(self, submission_id: str) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT MAX(attempt) AS m FROM turn_receipts WHERE submission_id=?",
+                (str(submission_id),),
+            ).fetchone()
+            return int((row["m"] if row and row["m"] is not None else 0) or 0) + 1
+
+    # -- session previews (browser/computer screenshots) ----------------------
+    _PREVIEW_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+
+    @staticmethod
+    def _sanitize_preview_url(url: Any) -> str:
+        from urllib.parse import urlsplit, urlunsplit
+        raw = str(url or "").strip()
+        if not raw:
+            return ""
+        try:
+            parts = urlsplit(raw)
+            if parts.scheme not in ("http", "https"):
+                return ""
+            host = parts.hostname or ""
+            if not host:
+                return ""
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            netloc = host + (f":{parts.port}" if parts.port else "")
+            return urlunsplit((parts.scheme, netloc, parts.path or "/", "", ""))[:1000]
+        except Exception:
+            return ""
+
+    def add_session_preview(self, session_id: str, filename: str, *, url: str = "", title: str = "",
+                            kind: str = "screenshot", limit: int = 50) -> dict[str, Any]:
+        name = str(filename or "").strip()
+        if not self._PREVIEW_FILENAME_RE.match(name) or ".." in name:
+            raise MemoryValidationError("invalid preview filename")
+        kind_val = str(kind or "screenshot").strip().lower()
+        if kind_val not in ("screenshot", "browser", "computer"):
+            kind_val = "screenshot"
+        safe_title = redact_secrets(str(title or ""))[:200]
+        safe_url = self._sanitize_preview_url(url)
+        now = time.time()
+        cap = max(1, min(100, int(limit or 50)))
+        with self._lock:
+            self.ensure_session(session_id)
+            cur = self._conn.execute(
+                "INSERT INTO session_previews(session_id, url, title, kind, filename, created_at) VALUES (?,?,?,?,?,?)",
+                (str(session_id), safe_url, safe_title, "screenshot", name, now),
+            )
+            pid = int(cur.lastrowid)
+            old = self._conn.execute(
+                "SELECT id, filename FROM session_previews WHERE session_id=? ORDER BY id DESC LIMIT -1 OFFSET ?",
+                (str(session_id), cap),
+            ).fetchall()
+            pruned = [str(r["filename"]) for r in old]
+            if old:
+                self._conn.executemany("DELETE FROM session_previews WHERE id=?", [(int(r["id"]),) for r in old])
+            self._conn.commit()
+        return {"id": pid, "session_id": str(session_id), "url": safe_url, "title": safe_title,
+                "kind": "screenshot", "filename": name, "created_at": now, "pruned": pruned}
+
+    def list_session_previews(self, session_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT id, url, title, kind, filename, created_at FROM session_previews
+                   WHERE session_id=? ORDER BY id DESC LIMIT ?""",
+                (str(session_id), max(1, min(200, int(limit or 100)))),
+            ).fetchall()
+            return [{
+                "id": int(r["id"]), "url": str(r["url"] or ""), "title": str(r["title"] or ""),
+                "kind": "screenshot", "created_at": float(r["created_at"] or 0.0),
+                "filename": str(r["filename"] or ""),
+            } for r in rows]
 
     def stats(self) -> dict[str, int]:
         with self._lock:

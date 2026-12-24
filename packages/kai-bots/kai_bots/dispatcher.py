@@ -185,6 +185,8 @@ class BotDispatcher:
         session_source: str = "chat",
         skills_auto_route: bool | None = None,
         tool_allowlist: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
+        retry: bool = False,
+        submission_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         profile = self._resolve_profile(
             bot_id if bot_id is not None else self.service.resolve_bot(
@@ -228,6 +230,7 @@ class BotDispatcher:
                 sid, text, model_ref=model_ref, agent_mode=agent_mode,
                 cancel_event=cancel_event, skill_names=skill_names,
                 session_source=session_source, bot_id=profile.id,
+                retry=retry, submission_id=submission_id,
             ):
                 yield ev
         finally:

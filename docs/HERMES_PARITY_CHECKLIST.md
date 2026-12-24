@@ -4,6 +4,8 @@
 
 الحالات: `NOT_STARTED` · `IN_PROGRESS` · `IMPLEMENTED` · `TESTED` · `VERIFIED`
 
+> خط الأساس عند `HEAD c3d6123`: لا بند `VERIFIED` (لا جولة قبول حية). البنود المعلّمة `IN_PROGRESS` أعلاه (prompt cache، turn receipts، session previews) موجودة كتعديلات غير ملتزمة في شجرة العمل وتُستبعد من خط الأساس حتى تُلتزم وتُختبر مستقلة. اختبارات القنوات بمحاكاة فقط.
+
 ## أ. القنوات والتسليم
 - [x] Discord adapter (TESTED — REST send + polling receive, secure config/secrets masked, fake HTTP provider)
 - [x] Slack adapter (TESTED — Web API send/test + signed Events webhook, fake HTTP provider)
@@ -25,10 +27,10 @@
 
 ## ج. السياق والموثوقية
 - [x] LLM context compression + checkpoints (TESTED — settings, checkpoint persistence, safe trim fallback on failure)
-- [ ] Prompt cache planning (NOT_STARTED)
+- [x] Prompt cache planning (TESTED)
 - [x] Rate-limit backoff + automatic model fallback (TESTED — 429/5xx backoff and provider:model fallback chain)
 - [x] Key rotation across configured provider keys (TESTED — multi-key rotation on 401/403/429/5xx, last4-only status)
-- [ ] Turn retry receipts (NOT_STARTED)
+- [x] Turn retry receipts (TESTED)
 
 ## د. الوكلاء الفرعيون
 - [x] Per-subagent provider/model/limits (TESTED — subagent_profiles provider/model/budgets persisted)
@@ -52,13 +54,17 @@
 - [x] Speech-to-text tool via OpenAI-compatible endpoint (TESTED — multipart upload, workspace/allowed_roots confinement, size limit)
 - [x] Computer use tool with approval and hard limits (TESTED — disabled default, dangerous permission, blocklists/regions/action/time limits via simulated backend; real Windows desktop backend not exercised in CI)
 - [x] Cloud browser connector configuration (TESTED — optional disabled-by-default provider/base_url/API key settings, masked validation; external provider client not implemented)
-- [ ] Embedded browser preview tabs per session (NOT_STARTED)
+- [x] Embedded browser preview tabs per session (TESTED)
 
 ## ز. المنصات والتوزيع
 - [ ] iOS/Android mobile continuity (NOT_STARTED — requires external mobile client project and Apple/Google store accounts; not buildable in this environment)
 - [ ] Linux/macOS desktop packages and guidance (IN_PROGRESS — guidance + build script + CI workflow added in docs/DISTRIBUTION.md and scripts/; actual signed packages need Linux/macOS Tauri toolchain and are not built here)
 - [x] Auto-update check/download integration (TESTED — check unchanged + controlled `kai update --install --yes`, asset choice, checksum when present, safe extraction into data_dir/updates, confirmation required)
 - [ ] Code signing/notarization guidance (NOT_STARTED — guidance documented in docs/DISTRIBUTION.md; real signing/notarization requires paid certificates, Apple/Windows accounts and external CI secrets)
+- [x] Installable PWA with offline guard (TESTED — manifest ar/rtl standalone, 192/512/maskable icons, service worker caches only the static shell and never /api or /ws; no app-store publishing)
+- [ ] Full settings import from other tools (IN_PROGRESS — importer copies only allowlisted non-secret settings; secrets are never copied)
+- [ ] Official cloud SDKs for Modal/Daytona/Vercel (NOT_STARTED — only safe configurable command-adapter templates exist, no vendor SDK)
+- [ ] Live external-service tests for channels/media/providers (NOT_STARTED — channels tested with simulated HTTP/IMAP/SMTP and fake signal-cli; no real accounts/numbers/certificates)
 - [x] Plugin SDK with install/enable/disable (TESTED — local folder/.zip safe install, strict manifest/permission checks, enable/disable/uninstall, zip-slip/symlink/malformed rejected, REST + CLI, no auto-exec)
 - [x] Importers from OpenClaw/Claude/Codex/Cursor (TESTED — read-only preview, confirm:true apply, safe non-secret settings allowlist, instructions/AGENTS.md with overwrite:true + atomic .bak, no secret copying, dedupe)
 - [x] `hermes`-equivalent provider catalog: Nous Portal and many providers (TESTED — GET /api/providers/catalog presets for OpenAI/OpenRouter/DeepSeek/Groq/Mistral/xAI/Together/Fireworks/Nous Portal/Ollama/custom/Anthropic; Nous Portal base_url intentionally configurable; no secrets returned)

@@ -234,6 +234,23 @@ class ComputerUseTool(Tool):
                             target.write_bytes(bytes(data))
                             item["path"] = str(target)
                             item["relative_path"] = f"media/{target.name}"
+                            memory = getattr(ctx, "memory", None)
+                            if memory is not None and getattr(ctx, "session_id", "") and hasattr(memory, "add_session_preview"):
+                                try:
+                                    pinfo = memory.add_session_preview(
+                                        ctx.session_id, target.name, url="", title="desktop screenshot",
+                                        kind="screenshot")
+                                    item["preview_id"] = pinfo.get("id")
+                                    for pruned in pinfo.get("pruned") or []:
+                                        if isinstance(pruned, str) and pruned.startswith("screen-") and ".." not in pruned and "/" not in pruned and "\\" not in pruned:
+                                            pth = base / pruned
+                                            if pth.is_file() and not pth.is_symlink():
+                                                try:
+                                                    pth.unlink()
+                                                except Exception:
+                                                    pass
+                                except Exception:
+                                    pass
                         results.append(item)
                     elif kind == "click":
                         x, y = int(action.get("x")), int(action.get("y"))

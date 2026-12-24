@@ -50,6 +50,8 @@ def create_default_registry(
                 SystemInfoTool, WebSearchTool, BrowserTool):
         if cls is TerminalTool:
             reg.register(TerminalTool(getter))
+        elif cls is BrowserTool:
+            reg.register(BrowserTool(getter, data_dir))
         else:
             reg.register(cls())
     reg.register(HttpRequestTool(allow_private=bool(http_allow_private)))

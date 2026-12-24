@@ -542,6 +542,65 @@ def _mask_string(value: str) -> str:
         return value
 
 
+def cmd_retry(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+    data_dir = _data_dir(args)
+    workspace = _workspace(args, data_dir)
+    session_id = str(getattr(args, "session", "") or "").strip()
+    want_json = bool(getattr(args, "retry_json", False))
+    if not session_id:
+        msg = "--session is required"
+        if want_json:
+            print_json({"ok": False, "error": msg})
+        else:
+            print_error(f"retry: {msg}", args)
+        return 2
+    container = None
+    try:
+        container = AppContainer(data_dir, workspace, start_scheduler=False, recover_state="running_only")
+        if not container.memory.get_session(session_id):
+            raise ValueError("session not found")
+        text = str(getattr(args, "text", "") or "").strip()
+        if not text:
+            latest = container.memory.latest_turn_receipt(session_id)
+            if latest and str(latest.get("user_text") or "").strip():
+                text = str(latest["user_text"]).strip()
+        if not text:
+            for msg in reversed(list(container.memory.get_messages(session_id) or [])):
+                if getattr(msg, "role", "") == "user" and str(getattr(msg, "content", "") or "").strip():
+                    text = str(msg.content).strip()
+                    break
+        if not text:
+            raise ValueError("no previous user message to retry")
+        result = asyncio.run(container.chat_once(session_id, text, retry=True,
+                                                 model=getattr(args, "model", None)))
+        if want_json:
+            print_json({"ok": True, **result})
+        else:
+            print(str(result.get("content") or ""))
+        return 0
+    except Exception as exc:
+        safe = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        if want_json:
+            print_json({"ok": False, "error": safe})
+        else:
+            print_error(f"retry: {safe}", args)
+        return 1
+    finally:
+        if container is not None:
+            for closer in (lambda: container.plans.close(), container.bots.close, container.memory.close,
+                           container.scheduler_store.close):
+                try:
+                    closer()
+                except Exception:
+                    pass
+            if getattr(container, "_approval_leases", None) is not None:
+                try:
+                    container._approval_leases.close()
+                except Exception:
+                    pass
+
+
 def cmd_rpc(args: argparse.Namespace) -> int:
     from .container import AppContainer
     from kai_agents.rpc_turn import run_rpc_turn
@@ -1268,7 +1327,7 @@ def _coerce_setting(key: str, raw: Any) -> Any:
             raise ValueError("model_prices must map model names to valid non-negative input/output prices")
         return normalized
     if key in ("context_compression", "subagent_auto_resume", "learning_loop_enabled",
-               "memory_nudges", "session_summaries"):
+               "memory_nudges", "session_summaries", "prompt_cache", "browser_screenshots"):
         return as_bool(text)
     if key == "context_compression_ratio":
         return as_float(text, 0.3, 0.8)
@@ -2014,7 +2073,7 @@ def _help_path(parser: argparse.ArgumentParser, prefix: list[str]) -> str:
 
 __all__ = [
     "cmd_status", "cmd_setup", "cmd_tools", "cmd_memory", "cmd_tasks", "cmd_schedule",
-    "cmd_connections", "cmd_gateway", "cmd_config", "cmd_logs", "cmd_update", "cmd_plugins", "cmd_rpc",
+    "cmd_connections", "cmd_gateway", "cmd_config", "cmd_logs", "cmd_update", "cmd_plugins", "cmd_rpc", "cmd_retry",
     "cmd_completion", "cmd_help", "collect_status", "collect_connections",
     "collect_gateway", "fetch_latest_release",
 ]
