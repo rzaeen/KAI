@@ -1,5 +1,7 @@
 # بوتات KAI — الدليل المرجعي (Bots)
 
+> **تحديث موجة التكافؤ (`c3d6123`):** القنوات Discord/Slack/WhatsApp/Signal/Email/Home Assistant متاحة الآن عبر `/api/channels/{id}` وفق [docs/CHANNELS.md](CHANNELS.md)، وربط بوت KAI عبر `bot_profile_id` متاح لها؛ يبقى SMS/Matrix/Microsoft Teams غير متاح ووضع الخيوط مخططاً. ما يلي يصف مسار تلغرام و`/api/connections` القديم (متوافق) وبعض العبارات التاريخية عن «ثماني قنوات قادمة»؛ المرجع الأحدث هو `docs/CHANNELS.md` و`docs/HERMES_PARITY_CHECKLIST.md`.
+
 > آخر تحديث: 2026-12-24 · يخص هذه الوثيقة: **بوتات KAI (P2) وقنوات المحادثة**.
 > الوثائق الشقيقة: [SKILLS.md](SKILLS.md) · [CONNECTIONS.md](CONNECTIONS.md) (قسم الربط والتكاملات) · [TELEGRAM.md](TELEGRAM.md) (دليل تلغرام الكامل) · [ARCHITECTURE.md](ARCHITECTURE.md) · دراسة المرجعين والخطة الأصلية في `research/SKILLS_BOTS_DEEP_STUDY.md`.
 
