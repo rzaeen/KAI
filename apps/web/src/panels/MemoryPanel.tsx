@@ -10,6 +10,7 @@ import type {
 } from "../types";
 import { ErrorState, Modal, SkeletonCards, Spinner } from "../components/ui";
 import IconTile from "../components/IconTile";
+import MemorySmartSections from "./MemorySmartSections";
 
 type Notify = (msg: string, isError?: boolean) => void;
 type MemoryTab = "active" | "summary" | "review" | "rejected";
@@ -1032,7 +1033,7 @@ export default function MemoryPanel({ notify }: { notify: Notify }) {
     if (searching) return;
     setSearching(true);
     try {
-      const data = await api.searchMemories(query.trim());
+      const data = scope ? await api.searchMemories(query.trim(), scope) : await api.searchMemories(query.trim());
       setResults(Array.isArray(data.results) ? data.results : []);
     } catch (e) {
       notify((e as Error).message, true);
@@ -1264,6 +1265,9 @@ export default function MemoryPanel({ notify }: { notify: Notify }) {
                   {results !== null && (
                     <div className="panel-sub" role="status" style={{ marginBottom: "0.6rem" }}>
                       {t("searchResults")}: {results.length}
+                      {results.length > 0 && results.every((item) => item.match_type === "keyword") && (
+                        <span className="memory-keyword-fallback"> · {t("memorySearchKeywordFallback")}</span>
+                      )}
                     </div>
                   )}
                   <div className="memory-list">
@@ -1276,6 +1280,20 @@ export default function MemoryPanel({ notify }: { notify: Notify }) {
                             <span className="badge badge-accent">{kindLabel(memory.kind, t)}</span>
                             <ScopeBadge scope={memory.scope} />
                             {memory.tags && <span className="badge">{memory.tags}</span>}
+                            {results !== null && memory.match_type && (
+                              <span className={`badge memory-match-badge ${memory.match_type === "hybrid" ? "badge-accent" : memory.match_type === "vector" ? "badge-ok" : ""}`.trim()}>
+                                {memory.match_type === "hybrid"
+                                  ? t("memoryMatchHybrid")
+                                  : memory.match_type === "vector"
+                                    ? t("memoryMatchVector")
+                                    : memory.match_type === "keyword"
+                                      ? t("memoryMatchKeyword")
+                                      : memory.match_type}
+                              </span>
+                            )}
+                            {results !== null && typeof memory.score === "number" && (
+                              <span className="badge mono" dir="ltr">{memory.score.toFixed(3)}</span>
+                            )}
                             {typeof memory.use_count === "number" && (
                               <span
                                 className="badge memory-use-count"
@@ -1320,6 +1338,14 @@ export default function MemoryPanel({ notify }: { notify: Notify }) {
                               </>
                             )}
                           </div>
+                          {results !== null && memory.scores && (
+                            <p className="memory-scores-line" aria-label={t("memorySearchScores")} dir="ltr">
+                              <span>{t("memorySearchScoreVector")}: {Number(memory.scores.vector ?? 0).toFixed(3)}</span>
+                              <span>{t("memorySearchScoreKeyword")}: {Number(memory.scores.keyword ?? 0).toFixed(3)}</span>
+                              <span>{t("memorySearchScoreCombined")}: {Number(memory.scores.combined ?? 0).toFixed(3)}</span>
+                              <span>{t("memoryEmbeddingsWeight")}: {Number(memory.scores.vector_weight ?? 0).toFixed(2)}</span>
+                            </p>
+                          )}
                           {memory.reason?.trim() && (
                             <p className="memory-reason">
                               <span className="memory-reason-label">{t("memoryReasonLabel")}:</span>{" "}
@@ -1347,6 +1373,11 @@ export default function MemoryPanel({ notify }: { notify: Notify }) {
               )}
 
               <RecallSection notify={notify} />
+
+              <MemorySmartSections
+                notify={notify}
+                onChanged={() => { void loadMemories(true); void loadDeferredReviews(true); }}
+              />
             </>
           )}
 

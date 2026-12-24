@@ -9,6 +9,7 @@ import type {
 } from "../types";
 import { ErrorState, Modal, SkeletonCards, Spinner } from "../components/ui";
 import IconTile from "../components/IconTile";
+import InstinctsSection from "./InstinctsSection";
 
 type Notify = (msg: string, isError?: boolean) => void;
 type DraftFilter = "all" | "pending" | "approved" | "refused";
@@ -631,6 +632,8 @@ export default function LearningPanel({ notify }: { notify: Notify }) {
                 </div>
               )}
             </section>
+
+            <InstinctsSection notify={notify} />
           </>
         )}
       </div>

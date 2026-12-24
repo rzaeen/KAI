@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, BarChart3, Blocks, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, FolderInput, GraduationCap, History, Image as ImageIcon, Images, Keyboard, Languages, Link2, Menu,
+  Activity, AlertTriangle, Archive, ArchiveRestore, BarChart3, Blocks, BookOpen, Bot, Brain, CalendarClock, CheckCircle2, Code2, Cpu, FileText, FolderInput, GraduationCap, History, Image as ImageIcon, Images, Keyboard, Languages, Link2, Loader2, Menu,
   MessageSquarePlus, MessagesSquare, Moon, Palette, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
-  Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Upload, WifiOff, Workflow, Wrench, X,
+  Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Terminal, Upload, WifiOff, Workflow, Wrench, X, XCircle,
 } from "lucide-react";
 import { api, wsUrl } from "./api";
 import { useI18n, type Lang } from "./i18n";
 import type {
-  ApprovalRequest, BotInfo, BotsResponse, EvidenceState, ModelsResponse, ResolvedTheme, RouteChangedNotice,
-  SessionExportFormat, SessionInfo, Settings, SystemInfo, UIMessage,
+  ApprovalRequest, BotInfo, BotThread, BotsResponse, EvidenceState, ModelsResponse, ResolvedTheme, RoomSummary, RouteChangedNotice,
+  SessionExportFormat, SessionInfo, Settings, SystemInfo, TerminalTreeResponse, TurnReceipt, UIMessage,
 } from "./types";
 import Sidebar, { type View } from "./components/Sidebar";
 import ChatView, { type LiveState } from "./components/ChatView";
@@ -44,8 +44,22 @@ import MediaPanel from "./panels/MediaPanel";
 import PreviewsPanel from "./panels/PreviewsPanel";
 import PwaInstallControl, { OfflineBadge } from "./components/PwaInstallControl";
 import { useOnlineStatus } from "./lib/pwa";
+import { isThreadArchived, normalizeThreadState, threadStateKey, threadStateTone } from "./lib/workspace";
+import UnifiedModelPicker from "./components/UnifiedModelPicker";
+import DetailsPanel from "./components/DetailsPanel";
+import RoomsPanel from "./panels/RoomsPanel";
+import TerminalPanel from "./panels/TerminalPanel";
+import BenchPanel from "./panels/BenchPanel";
 
 const EMPTY_LIVE: LiveState = { sessionId: null, content: "", tools: [], error: "", status: "idle", usage: null };
+
+function ThreadStateIcon({ state }: { state: string }) {
+  if (state === "running") return <Loader2 size={13} className="spin" aria-hidden="true" />;
+  if (state === "needs") return <AlertTriangle size={13} aria-hidden="true" />;
+  if (state === "failed") return <XCircle size={13} aria-hidden="true" />;
+  if (state === "archived") return <Archive size={13} aria-hidden="true" />;
+  return <CheckCircle2 size={13} aria-hidden="true" />;
+}
 const MOBILE_QUERY = "(max-width: 860px)";
 
 function readCollapsed(): boolean {
@@ -90,6 +104,16 @@ export default function App() {
   const [routeNotice, setRouteNotice] = useState<RouteChangedNotice | null>(null);
   const [evidence, setEvidence] = useState<EvidenceState | null>(null);
   const [previewRefresh, setPreviewRefresh] = useState(0);
+  const [threadsByBot, setThreadsByBot] = useState<Record<string, BotThread[]>>({});
+  const [activeThread, setActiveThread] = useState<BotThread | null>(null);
+  const [threadReceipts, setThreadReceipts] = useState<TurnReceipt[]>([]);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [activeRoomId, setActiveRoomId] = useState<number | null>(null);
+  const [roomCreateSignal, setRoomCreateSignal] = useState(0);
+  const [pendingRoomCreate, setPendingRoomCreate] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalTree, setTerminalTree] = useState<TerminalTreeResponse | null>(null);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
@@ -131,6 +155,10 @@ export default function App() {
   const importInFlightRef = useRef(false);
   const onlineRef = useRef(online);
   onlineRef.current = online;
+  const threadsByBotRef = useRef(threadsByBot);
+  threadsByBotRef.current = threadsByBot;
+  const activeThreadRef = useRef<BotThread | null>(activeThread);
+  activeThreadRef.current = activeThread;
   sessionRef.current = sessionId;
   runningRef.current = running;
   liveRef.current = live;
@@ -245,6 +273,59 @@ export default function App() {
     try { setModelsData(await api.models()); } catch { /* keep last known */ }
   }, []);
 
+  const applyThreadUpdate = useCallback((updated: BotThread) => {
+    setThreadsByBot((prev) => ({ ...prev, [updated.bot_id]: [updated, ...(prev[updated.bot_id] || []).filter((item) => item.id !== updated.id)] }));
+    if (activeThreadRef.current?.id === updated.id) setActiveThread(updated);
+  }, []);
+
+  const refreshThreads = useCallback(async () => {
+    if (typeof api.botThreads !== "function") return;
+    const list = botsRef.current;
+    if (list.length === 0) {
+      setThreadsByBot({});
+      return;
+    }
+    const entries = await Promise.all(list.map(async (bot) => {
+      try {
+        const res = await api.botThreads(bot.id, true);
+        return [bot.id, Array.isArray(res?.threads) ? res.threads : []] as const;
+      } catch {
+        return [bot.id, threadsByBotRef.current[bot.id] || []] as const;
+      }
+    }));
+    const next = Object.fromEntries(entries) as Record<string, BotThread[]>;
+    threadsByBotRef.current = next;
+    setThreadsByBot(next);
+    const current = activeThreadRef.current;
+    if (current) {
+      const updated = Object.values(next).flat().find((thread) => thread.id === current.id);
+      if (updated) setActiveThread(updated);
+    }
+  }, []);
+
+  const refreshRooms = useCallback(async () => {
+    if (typeof api.rooms !== "function") return;
+    try {
+      const res = await api.rooms();
+      setRooms(Array.isArray(res?.rooms) ? res.rooms : []);
+    } catch { /* keep last known */ }
+  }, []);
+
+  const refreshTerminalTree = useCallback(async () => {
+    if (typeof api.terminalTree !== "function") return;
+    try {
+      const res = await api.terminalTree();
+      setTerminalTree(res);
+    } catch { /* keep last known tree */ }
+  }, []);
+
+  const toggleTerminal = useCallback(() => {
+    setTerminalOpen((open) => {
+      if (!open) void refreshTerminalTree();
+      return !open;
+    });
+  }, [refreshTerminalTree]);
+
   const bootstrap = useCallback(async () => {
     setConnected(null);
     try {
@@ -267,11 +348,12 @@ export default function App() {
       applyAppearance(st.settings);
       setResolvedTheme(resolveTheme(st.settings.theme));
       setConnected(true);
+      if (typeof api.botThreads === "function") void refreshThreads();
     } catch (e) {
       notify((e as Error).message, true);
       setConnected(false);
     }
-  }, [notify, setLang, syncBots]);
+  }, [notify, refreshThreads, setLang, syncBots]);
 
   // إعادة جلب المحادثات مفلترة حسب البوت النشط عند تغييره (الافتراضي يبقي السلوك القديم)
   const skipInitialSessionsFetch = useRef(true);
@@ -281,6 +363,28 @@ export default function App() {
   }, [refreshSessions, selectedBotId]);
 
   useEffect(() => { bootstrap(); }, [bootstrap]);
+
+  useEffect(() => {
+    if (connected !== true || typeof api.terminalTree !== "function") return;
+    void refreshTerminalTree();
+  }, [connected, refreshTerminalTree]);
+
+  useEffect(() => {
+    if (connected !== true || typeof api.rooms !== "function") return;
+    void refreshRooms();
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshRooms(); }, 10000);
+    return () => window.clearInterval(timer);
+  }, [connected, refreshRooms]);
+
+  const botsKey = bots.map((bot) => bot.id).join(",");
+  useEffect(() => {
+    if (connected !== true || !botsKey || typeof api.botThreads !== "function") return;
+    void refreshThreads();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refreshThreads();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [botsKey, connected, refreshThreads]);
 
   // تطبيق المظهر (ثيم/أكسنت/حجم/كثافة/حركة) ومتابعة تفضيل النظام عند System
   useEffect(() => {
@@ -426,6 +530,15 @@ export default function App() {
           setLive({ ...EMPTY_LIVE, sessionId: sid || null, usage: finishedUsage });
           refreshSessions();
           refreshSystem();
+          if (typeof api.botThreads === "function") void refreshThreads();
+          const active = activeThreadRef.current;
+          if (active && typeof api.thread === "function") {
+            api.thread(active.id).then((detail) => {
+              if (activeThreadRef.current?.id !== active.id) return;
+              setThreadReceipts(Array.isArray(detail?.receipts) ? detail.receipts : []);
+              if (detail?.thread) applyThreadUpdate(detail.thread);
+            }).catch(() => { /* keep known receipts */ });
+          }
         }
       };
     };
@@ -437,7 +550,7 @@ export default function App() {
       wsRef.current = null;
       setWsReady(false);
     };
-  }, [connected, refreshSessions, refreshSystem, t]);
+  }, [applyThreadUpdate, connected, refreshSessions, refreshSystem, refreshThreads, t]);
 
   const openSession = useCallback(async (id: string) => {
     if (runningRef.current) { notify(t("running"), true); return; }
@@ -455,6 +568,7 @@ export default function App() {
         setSelectedBotId(targetBot);
       }
     }
+    setActiveThread(null); activeThreadRef.current = null; setThreadReceipts([]);
     setView("chat"); setSessionId(id); sessionRef.current = id; setLive(EMPTY_LIVE); setApprovals([]);
     setMessages([]); setQueuePaused(false); setRouteNotice(null); setEvidence(null);
     if (isMobile) setSidebarOpen(false);
@@ -466,12 +580,97 @@ export default function App() {
       wsRef.current.send(JSON.stringify({ type: "cancel" }));
     }
     setRunning(false);
+    setActiveThread(null); activeThreadRef.current = null; setThreadReceipts([]);
     setSessionId(null); sessionRef.current = null;
     setMessages([]); setLive(EMPTY_LIVE); setApprovals([]); setLoadingSession(false);
     setQueuePaused(false); setRouteNotice(null); setEvidence(null);
     setView("chat");
     if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
+
+  const openThread = useCallback(async (thread: BotThread) => {
+    if (runningRef.current) { notify(t("running"), true); return; }
+    activeThreadRef.current = thread;
+    setActiveThread(thread);
+    setThreadReceipts([]);
+    setView("chat");
+    setSessionId(thread.session_id); sessionRef.current = thread.session_id;
+    setLive(EMPTY_LIVE); setApprovals([]); setMessages([]); setLoadingSession(true); setQueuePaused(false);
+    setRouteNotice(null); setEvidence(null);
+    if (thread.bot_id && thread.bot_id !== defaultBotIdRef.current && botsRef.current.some((bot) => bot.id === thread.bot_id)) {
+      selectedBotRef.current = thread.bot_id;
+      setSelectedBotId(thread.bot_id);
+    }
+    if (isMobile) setSidebarOpen(false);
+    await loadSessionMessages(thread.session_id);
+    if (typeof api.thread === "function") {
+      try {
+        const detail = await api.thread(thread.id);
+        if (activeThreadRef.current?.id === thread.id) {
+          setThreadReceipts(Array.isArray(detail?.receipts) ? detail.receipts : []);
+          if (detail?.thread) applyThreadUpdate(detail.thread);
+        }
+      } catch { /* receipts are optional */ }
+    }
+  }, [applyThreadUpdate, isMobile, loadSessionMessages, notify, t]);
+
+  const createThreadForBot = useCallback(async (botId: string) => {
+    if (runningRef.current) { notify(t("running"), true); return; }
+    if (typeof api.createThread !== "function") { notify(t("errorOccurred"), true); return; }
+    try {
+      const res = await api.createThread(botId, { title: t("newThreadDefault") });
+      const thread = res?.thread;
+      if (!thread) throw new Error(t("threadOperationFailed"));
+      applyThreadUpdate(thread);
+      await openThread(thread);
+    } catch (e) {
+      notify((e as Error).message || t("threadOperationFailed"), true);
+    }
+  }, [applyThreadUpdate, notify, openThread, t]);
+
+  const archiveThread = useCallback(async (thread: BotThread) => {
+    if (typeof api.archiveThread !== "function") return;
+    try {
+      const res = await api.archiveThread(thread.id);
+      if (res?.thread) applyThreadUpdate(res.thread);
+      else applyThreadUpdate({ ...thread, archived: true, state: "archived" });
+      notify(t("threadArchivedToast"));
+    } catch (e) {
+      notify((e as Error).message || t("threadOperationFailed"), true);
+    }
+  }, [applyThreadUpdate, notify, t]);
+
+  const restoreThread = useCallback(async (thread: BotThread) => {
+    if (typeof api.updateThread !== "function") return;
+    try {
+      const res = await api.updateThread(thread.id, { archived: false });
+      if (res?.thread) applyThreadUpdate(res.thread);
+      else applyThreadUpdate({ ...thread, archived: false, state: "done" });
+      notify(t("threadRestoredToast"));
+    } catch (e) {
+      notify((e as Error).message || t("threadOperationFailed"), true);
+    }
+  }, [applyThreadUpdate, notify, t]);
+
+  const openRoom = useCallback((room: RoomSummary) => {
+    if (runningRef.current) { notify(t("running"), true); return; }
+    setActiveRoomId(room.id);
+    setView("rooms");
+    if (isMobile) setSidebarOpen(false);
+  }, [isMobile, notify, t]);
+
+  const openCreateRoom = useCallback(() => {
+    if (runningRef.current) { notify(t("running"), true); return; }
+    setView("rooms");
+    setPendingRoomCreate(true);
+    if (isMobile) setSidebarOpen(false);
+  }, [isMobile, notify, t]);
+
+  useEffect(() => {
+    if (view !== "rooms" || !pendingRoomCreate) return;
+    setPendingRoomCreate(false);
+    setRoomCreateSignal((value) => value + 1);
+  }, [pendingRoomCreate, view]);
 
   const selectBot = useCallback((id: string | null) => {
     if (runningRef.current) { notify(t("running"), true); return; }
@@ -537,6 +736,10 @@ export default function App() {
       return false;
     }
     if (runningRef.current) return false;
+    if (activeThreadRef.current && isThreadArchived(activeThreadRef.current)) {
+      notify(t("threadArchivedSendBlocked"), true);
+      return false;
+    }
     const openWs = wsRef.current;
     if (!openWs || openWs.readyState !== WebSocket.OPEN) {
       notify(t("notConnected"), true);
@@ -545,6 +748,10 @@ export default function App() {
     setView("chat");
     setRunning(true);
     runningRef.current = true;
+    const currentThread = activeThreadRef.current;
+    if (currentThread) {
+      applyThreadUpdate({ ...currentThread, state: "running", last_activity_at: Date.now() / 1000 });
+    }
     lastUserTextRef.current = text;
     setApprovals([]);
     setEvidence(null);
@@ -584,7 +791,7 @@ export default function App() {
       if (isMobile) setSidebarOpen(false);
     })();
     return true;
-  }, [agentMode, isMobile, notify, refreshSessions, selectedModel, t]);
+  }, [agentMode, applyThreadUpdate, isMobile, notify, refreshSessions, selectedModel, t]);
 
   // إرسال تلقائي لأول رسالة في الطابور بعد انتهاء الدور الحالي (يتوقف عند الإيقاف أو الخطأ)
   useEffect(() => {
@@ -776,6 +983,9 @@ export default function App() {
       } else if (mod && !e.shiftKey && !e.altKey && key === "b") {
         e.preventDefault();
         toggleSidebar();
+      } else if (mod && !e.shiftKey && !e.altKey && (e.key === "`" || e.code === "Backquote")) {
+        e.preventDefault();
+        toggleTerminal();
       } else if (e.key === "Escape" && view === "settings" && !paletteOpen) {
         e.preventDefault();
         closeSettings();
@@ -785,7 +995,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [closeSettings, newChat, openSettings, paletteOpen, stopRun, toggleSidebar, view]);
+  }, [closeSettings, newChat, openSettings, paletteOpen, stopRun, toggleSidebar, toggleTerminal, view]);
 
   const submitRename = async () => {
     if (!renameTarget) return;
@@ -811,7 +1021,7 @@ export default function App() {
     return acc;
   }, {});
 
-  const title = view === "chat" ? (sessions.find((s) => s.id === sessionId)?.title || t("newChat"))
+  const title = view === "chat" ? (activeThread ? (activeThread.title || t("threadUntitled")) : (sessions.find((s) => s.id === sessionId)?.title || t("newChat")))
     : t(view === "history" ? "chatHistory" : view);
   const statusText = running ? t("thinking") : connected === true && !wsReady ? t("connecting") : live.status === "error" ? t("errorOccurred") : t("ready");
 
@@ -842,6 +1052,18 @@ export default function App() {
       label: `${t("cmdOpen")} ${t("chatHistory")}`,
       keywords: "history chat سجل المحادثات محادثات",
       onRun: () => navigateToPanel("history"),
+    },
+    {
+      id: "toggle-terminal", group: t("commandGroupPanels"), icon: Terminal,
+      label: t("terminalToggle"),
+      keywords: "terminal shell console طرفية طرفية الطرفية",
+      onRun: () => toggleTerminal(),
+    },
+    {
+      id: "view-rooms", group: t("commandGroupPanels"), icon: MessagesSquare,
+      label: `${t("cmdOpen")} ${t("rooms")}`,
+      keywords: "rooms multi bot chat الغرف غرف تعاون",
+      onRun: () => navigateToPanel("rooms"),
     },
     {
       id: "view-previews", group: t("commandGroupPanels"), icon: Images,
@@ -896,6 +1118,12 @@ export default function App() {
       label: `${t("cmdOpen")} ${t("learning")}`,
       keywords: "learning drafts skills memory review التعلم مسودات المهارات مقترحات",
       onRun: () => navigateToPanel("learning"),
+    },
+    {
+      id: "view-bench", group: t("commandGroupPanels"), icon: Activity,
+      label: `${t("cmdOpen")} ${t("benchTitle")}`,
+      keywords: "bench benchmark evaluation قياس تقييم اختبار",
+      onRun: () => navigateToPanel("bench"),
     },
     {
       id: "view-access", group: t("commandGroupPanels"), icon: ShieldCheck,
@@ -1007,6 +1235,17 @@ export default function App() {
     } catch { return new Date(ts * 1000).toLocaleString(); }
   };
 
+  const activeModelLabel = modelsData?.models.find((model) => `${model.provider}:${model.id}` === activeModelKey)?.id
+    || activeModelKey
+    || modelsData?.active?.model
+    || "";
+  const toolsUsed = [
+    ...messages.flatMap((message) => (message.toolCalls || []).map((tool) => tool.name)),
+    ...live.tools.map((tool) => tool.name),
+  ];
+  const lastUsage = live.usage || [...messages].reverse().find((message) => message.usage)?.usage || null;
+  const activeSessionInfo = sessions.find((session) => session.id === sessionId) || null;
+
   const composerTop = (
     <>
       <BotSwitcher
@@ -1095,6 +1334,22 @@ export default function App() {
         connected={connected}
         running={running}
         statusText={statusText}
+        workspace={{
+          bots,
+          threadsByBot,
+          activeThreadId: activeThread?.id ?? null,
+          onOpenThread: (thread) => { void openThread(thread); },
+          onCreateThread: (botId) => { void createThreadForBot(botId); },
+          onArchiveThread: (thread) => { void archiveThread(thread); },
+          onRestoreThread: (thread) => { void restoreThread(thread); },
+          rooms,
+          activeRoomId,
+          onOpenRoom: (room) => openRoom(room),
+          onCreateRoom: openCreateRoom,
+          terminalTree,
+          terminalOpen,
+          onToggleTerminal: toggleTerminal,
+        }}
       />
 
       <main className="app-main">
@@ -1123,6 +1378,16 @@ export default function App() {
             <span className="topbar-title" title={title}>{title}</span>
           </div>
           <div style={{ flex: 1 }} />
+          {view === "chat" && (
+            <UnifiedModelPicker
+              models={modelsData?.models || []}
+              activeKey={activeModelKey}
+              onChange={changeModel}
+              agentMode={agentMode}
+              onToggleAgent={toggleAgent}
+              disabled={running}
+            />
+          )}
           <PwaInstallControl />
           <div
             className="topbar-status"
@@ -1152,19 +1417,70 @@ export default function App() {
 
         <div className={`app-stage stage-${view}`}>
         {view === "chat" && (
-          <ChatView
-            messages={messages} live={live} connected={connected === true && wsReady} offline={!online} running={running}
-            approvals={approvals} agentMode={agentMode} statusText={statusText} loading={loadingSession}
-            onSend={sendMessage} onStop={stopRun} onRetry={retry} onApproval={answerApproval}
-            onAttach={attach} onSuggestion={(txt) => { sendMessage(txt); }} onToggleAgent={toggleAgent}
-            draft={drafts[scope] ?? ""} scopeKey={scope} onDraftChange={updateDraft}
-            queue={currentQueue} queuePaused={queuePaused}
-            onEnqueue={enqueueMessage} onRemoveQueued={removeQueued}
-            onSendQueued={sendQueuedNow} onResumeQueue={resumeQueue}
-            routeNotice={routeNotice} evidence={evidence} sessionId={sessionId}
-            composerTop={composerTop}
-            onOpenPreviews={() => { navigateToPanel("previews"); }}
-          />
+          <div className={`workspace-chat-layout ${detailsOpen ? "details-open" : ""}`.trim()}>
+            <div className="workspace-chat-main">
+              {activeThread && (() => {
+                const state = normalizeThreadState(activeThread.state, isThreadArchived(activeThread));
+                const archived = state === "archived";
+                return (
+                  <div className="thread-workspace-header">
+                    <div className="thread-workspace-title-wrap">
+                      <MessagesSquare size={17} aria-hidden="true" />
+                      <h1 className="thread-workspace-title" dir="auto" title={activeThread.title || t("threadUntitled")}>
+                        {activeThread.title || t("threadUntitled")}
+                      </h1>
+                      <span className={`badge ${threadStateTone(state)}`.trim()} role="status">
+                        <ThreadStateIcon state={state} />
+                        {t(threadStateKey(state))}
+                      </span>
+                    </div>
+                    <div className="thread-workspace-actions">
+                      {archived ? (
+                        <button type="button" className="btn btn-sm" onClick={() => { void restoreThread(activeThread); }}>
+                          <ArchiveRestore size={14} aria-hidden="true" /> {t("unarchiveThread")}
+                        </button>
+                      ) : (
+                        <button type="button" className="btn btn-sm" onClick={() => { void archiveThread(activeThread); }}>
+                          <Archive size={14} aria-hidden="true" /> {t("archiveThread")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+              <ChatView
+                messages={messages} live={live} connected={connected === true && wsReady} offline={!online} running={running}
+                approvals={approvals} agentMode={agentMode} statusText={statusText} loading={loadingSession}
+                onSend={sendMessage} onStop={stopRun} onRetry={retry} onApproval={answerApproval}
+                onAttach={attach} onSuggestion={(txt) => { sendMessage(txt); }} onToggleAgent={toggleAgent}
+                draft={drafts[scope] ?? ""} scopeKey={scope} onDraftChange={updateDraft}
+                queue={currentQueue} queuePaused={queuePaused}
+                onEnqueue={enqueueMessage} onRemoveQueued={removeQueued}
+                onSendQueued={sendQueuedNow} onResumeQueue={resumeQueue}
+                routeNotice={routeNotice} evidence={evidence} sessionId={sessionId}
+                composerTop={composerTop}
+                onOpenPreviews={() => { navigateToPanel("previews"); }}
+                onToggleDetails={() => setDetailsOpen((value) => !value)}
+                detailsOpen={detailsOpen}
+                readOnly={Boolean(activeThread && isThreadArchived(activeThread))}
+                receipts={activeThread ? threadReceipts : []}
+              />
+            </div>
+            <DetailsPanel
+              open={detailsOpen}
+              onClose={() => setDetailsOpen(false)}
+              thread={activeThread}
+              session={activeSessionInfo}
+              sessionId={sessionId}
+              modelLabel={activeModelLabel}
+              toolsUsed={toolsUsed}
+              evidence={evidence}
+              usage={lastUsage}
+              receipts={activeThread ? threadReceipts : []}
+              previewRefreshKey={previewRefresh}
+              onOpenPreviews={() => { navigateToPanel("previews"); }}
+            />
+          </div>
         )}
         {view === "history" && (
           <div className="panel-scroll">
@@ -1276,12 +1592,23 @@ export default function App() {
             onBotsChanged={syncBots}
           />
         )}
+        {view === "rooms" && (
+          <RoomsPanel
+            bots={bots}
+            activeRoomId={activeRoomId}
+            onActiveRoomChange={setActiveRoomId}
+            createSignal={roomCreateSignal}
+            onRoomsChanged={setRooms}
+            notify={notify}
+          />
+        )}
         {view === "previews" && <PreviewsPanel sessionId={sessionId} refreshKey={previewRefresh} />}
         {view === "insights" && <InsightsPanel />}
         {view === "plugins" && <PluginsPanel notify={notify} />}
         {view === "connections" && <ConnectionsPanel notify={notify} />}
         {view === "memory" && <MemoryPanel notify={notify} />}
         {view === "learning" && <LearningPanel notify={notify} />}
+        {view === "bench" && <BenchPanel notify={notify} />}
         {view === "access" && <AccessPanel notify={notify} />}
         {view === "models" && <ModelsPanel notify={notify} onChanged={() => { refreshModels(); refreshSystem(); }} />}
         {view === "tools" && <ToolsPanel notify={notify} />}
@@ -1313,6 +1640,14 @@ export default function App() {
         )}
         </div>
       </main>
+
+      <TerminalPanel
+        open={terminalOpen}
+        tree={terminalTree}
+        onTreeChanged={setTerminalTree}
+        onClose={() => setTerminalOpen(false)}
+        notify={notify}
+      />
 
       <Modal
         open={renameTarget !== null}

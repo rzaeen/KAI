@@ -1,14 +1,16 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  BarChart3, Blocks, Brain, BookOpen, Bot, CalendarClock, Cpu, GraduationCap, History, Image as ImageIcon, Images, Languages, Link2,
-  MessageSquare, MessageSquarePlus, Moon, Pin, Search, Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Trash2,
-  Workflow, Wrench, X,
+  Activity, AlertTriangle, Archive, ArchiveRestore, BarChart3, Blocks, Brain, BookOpen, Bot, CalendarClock, CheckCircle2, Cpu,
+  GraduationCap, History, Image as ImageIcon, Images, Languages, Link2, Loader2, MessageSquare, MessageSquarePlus,
+  MessagesSquare, Moon, Pin, Plus, Search, Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Terminal, Trash2,
+  Workflow, Wrench, X, XCircle, type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import type { SessionInfo } from "../types";
+import type { BotInfo, BotThread, RoomSummary, SessionInfo, TerminalTreeResponse } from "../types";
 import { KaiMark } from "./Brand";
+import { isThreadArchived, normalizeThreadState, threadStateKey, threadStateTone } from "../lib/workspace";
 
-export type View = "chat" | "history" | "previews" | "insights" | "plugins" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "learning" | "access" | "models" | "tools" | "media" | "settings" | "design";
+export type View = "chat" | "history" | "rooms" | "previews" | "insights" | "plugins" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "learning" | "bench" | "access" | "models" | "tools" | "media" | "settings" | "design";
 
 interface Props {
   open: boolean;
@@ -32,6 +34,22 @@ interface Props {
   connected?: boolean | null;
   running?: boolean;
   statusText?: string;
+  workspace?: {
+    bots: BotInfo[];
+    threadsByBot: Record<string, BotThread[]>;
+    activeThreadId: number | null;
+    onOpenThread: (thread: BotThread) => void;
+    onCreateThread: (botId: string) => void;
+    onArchiveThread: (thread: BotThread) => void;
+    onRestoreThread: (thread: BotThread) => void;
+    rooms?: RoomSummary[];
+    activeRoomId?: number | null;
+    onOpenRoom?: (room: RoomSummary) => void;
+    onCreateRoom?: () => void;
+    terminalTree?: TerminalTreeResponse | null;
+    terminalOpen?: boolean;
+    onToggleTerminal?: () => void;
+  };
 }
 
 export default function Sidebar(props: Props) {
@@ -56,6 +74,7 @@ export default function Sidebar(props: Props) {
   const navItems: { id: View; icon: ReactNode; label: string }[] = [
     { id: "chat", icon: <MessageSquare size={19} aria-hidden="true" />, label: t("navChat") },
     { id: "history", icon: <History size={19} aria-hidden="true" />, label: t("navHistory") },
+    { id: "rooms", icon: <MessagesSquare size={19} aria-hidden="true" />, label: t("rooms") },
     { id: "previews", icon: <Images size={19} aria-hidden="true" />, label: t("previews") },
     { id: "insights", icon: <BarChart3 size={19} aria-hidden="true" />, label: t("insights") },
     { id: "plans", icon: <Workflow size={19} aria-hidden="true" />, label: t("plans") },
@@ -65,6 +84,7 @@ export default function Sidebar(props: Props) {
     { id: "connections", icon: <Link2 size={19} aria-hidden="true" />, label: t("connections") },
     { id: "memory", icon: <Brain size={19} aria-hidden="true" />, label: t("memory") },
     { id: "learning", icon: <GraduationCap size={19} aria-hidden="true" />, label: t("learning") },
+    { id: "bench", icon: <Activity size={19} aria-hidden="true" />, label: t("benchTitle") },
     { id: "access", icon: <ShieldCheck size={19} aria-hidden="true" />, label: t("access") },
     { id: "models", icon: <Cpu size={19} aria-hidden="true" />, label: t("models") },
     { id: "tools", icon: <Wrench size={19} aria-hidden="true" />, label: t("tools") },
@@ -92,6 +112,15 @@ export default function Sidebar(props: Props) {
 
   const connectionLabel = props.statusText || t("ready");
   const connectionDot = props.running ? "busy" : props.connected === false ? "err" : "ok";
+
+
+  const threadStateIcon = (state: string): LucideIcon => {
+    if (state === "running") return Loader2;
+    if (state === "needs") return AlertTriangle;
+    if (state === "failed") return XCircle;
+    if (state === "archived") return Archive;
+    return CheckCircle2;
+  };
 
   const renderSession = (session: SessionInfo) => {
     const isPinned = pinned.includes(session.id);
@@ -141,6 +170,18 @@ export default function Sidebar(props: Props) {
           {navItems.map((item) => railButton(item, { withText: item.id !== "history" }))}
         </div>
         <div className="icon-rail-foot">
+          {props.workspace?.onToggleTerminal && (
+            <button
+              type="button"
+              className={`rail-item rail-terminal ${props.workspace.terminalOpen ? "active" : ""}`.trim()}
+              onClick={props.workspace.onToggleTerminal}
+              aria-label={t("terminalToggle")}
+              title={t("terminalToggle")}
+              aria-pressed={Boolean(props.workspace.terminalOpen)}
+            >
+              <Terminal size={18} aria-hidden="true" />
+            </button>
+          )}
           {railButton({ id: "settings", icon: <SettingsIcon size={19} aria-hidden="true" />, label: t("settings") })}
           <button
             type="button"
@@ -206,6 +247,150 @@ export default function Sidebar(props: Props) {
             onChange={(event) => setSessionQuery(event.target.value)}
           />
         </div>
+
+        {props.workspace && (
+          <div className="sidebar-workspace">
+            <section className="sidebar-ws-section" aria-labelledby="sidebar-ws-bots-title">
+              <div className="sidebar-section-label">
+                <span id="sidebar-ws-bots-title">{t("workspaceBots")}</span>
+                <span>{props.workspace.bots.length}</span>
+              </div>
+              <div className="ws-bot-list">
+                {props.workspace.bots.map((bot) => {
+                  const threads = props.workspace?.threadsByBot[bot.id] || [];
+                  return (
+                    <div key={bot.id} className="ws-bot-group">
+                      <div className="ws-bot-head">
+                        <span className="ws-bot-avatar" aria-hidden="true"><Bot size={13} /></span>
+                        <span className="ws-bot-name" dir="auto">{bot.name}</span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon btn-xs ws-bot-add"
+                          onClick={() => props.workspace?.onCreateThread(bot.id)}
+                          aria-label={`${t("newThread")}: ${bot.name}`}
+                          title={t("newThread")}
+                        >
+                          <Plus size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                      {threads.length > 0 && (
+                        <ul className="ws-thread-list">
+                          {threads.map((thread) => {
+                            const state = normalizeThreadState(thread.state, isThreadArchived(thread));
+                            const StateIcon = threadStateIcon(state);
+                            const active = props.workspace?.activeThreadId === thread.id && view === "chat";
+                            const label = thread.title || t("threadUntitled");
+                            return (
+                              <li key={thread.id} className={`ws-thread-row ${active ? "active" : ""}`.trim()}>
+                                <button
+                                  type="button"
+                                  className="thread-item"
+                                  onClick={() => props.workspace?.onOpenThread(thread)}
+                                  aria-current={active ? "true" : undefined}
+                                  title={label}
+                                >
+                                  <span className={`badge ws-thread-state ${threadStateTone(state)}`.trim()}>
+                                    <StateIcon size={11} className={state === "running" ? "spin" : undefined} aria-hidden="true" />
+                                    {t(threadStateKey(state))}
+                                  </span>
+                                  <span className="title" dir="auto">{label}</span>
+                                </button>
+                                {state === "archived" ? (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-icon btn-xs ws-thread-action"
+                                    onClick={() => props.workspace?.onRestoreThread(thread)}
+                                    aria-label={`${t("unarchiveThread")}: ${label}`}
+                                    title={t("unarchiveThread")}
+                                  >
+                                    <ArchiveRestore size={12} aria-hidden="true" />
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-icon btn-xs ws-thread-action"
+                                    onClick={() => props.workspace?.onArchiveThread(thread)}
+                                    aria-label={`${t("archiveThread")}: ${label}`}
+                                    title={t("archiveThread")}
+                                  >
+                                    <Archive size={12} aria-hidden="true" />
+                                  </button>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })}
+                {props.workspace.bots.length === 0 && <div className="sidebar-empty">{t("threadsEmpty")}</div>}
+              </div>
+            </section>
+
+            {props.workspace.rooms && (
+              <section className="sidebar-ws-section" aria-labelledby="sidebar-ws-rooms-title">
+                <div className="sidebar-section-label">
+                  <span id="sidebar-ws-rooms-title">{t("workspaceRooms")}</span>
+                  {props.workspace.onCreateRoom && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon btn-xs"
+                      onClick={() => props.workspace?.onCreateRoom?.()}
+                      aria-label={t("roomCreate")}
+                      title={t("roomCreate")}
+                    >
+                      <Plus size={13} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                {props.workspace.rooms.length === 0 ? (
+                  <div className="sidebar-empty">{t("roomsEmpty")}</div>
+                ) : (
+                  <ul className="ws-room-list">
+                    {props.workspace.rooms.map((room) => (
+                      <li key={room.id}>
+                        <button
+                          type="button"
+                          className={`room-item ${props.workspace?.activeRoomId === room.id && view === "rooms" ? "active" : ""}`.trim()}
+                          onClick={() => props.workspace?.onOpenRoom?.(room)}
+                          title={room.title}
+                        >
+                          <MessagesSquare size={13} aria-hidden="true" />
+                          <span className="title" dir="auto">{room.title}</span>
+                          {room.members?.length > 0 && <span className="badge">{room.members.length}</span>}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+
+            {props.workspace.onToggleTerminal && (
+              <section className="sidebar-ws-section" aria-labelledby="sidebar-ws-terminals-title">
+                <div className="sidebar-section-label">
+                  <span id="sidebar-ws-terminals-title">{t("workspaceTerminals")}</span>
+                </div>
+                <button
+                  type="button"
+                  className={`sidebar-terminal-toggle ${props.workspace.terminalOpen ? "active" : ""}`.trim()}
+                  onClick={props.workspace.onToggleTerminal}
+                  aria-expanded={Boolean(props.workspace.terminalOpen)}
+                  aria-label={t("terminalToggle")}
+                >
+                  <Terminal size={14} aria-hidden="true" />
+                  <span>{t("terminalPanelTitle")}</span>
+                  {(() => {
+                    const count = (props.workspace.terminalTree?.devices || [])
+                      .reduce((sum, device) => sum + (device.folders || []).reduce((n, folder) => n + (folder.sessions?.length || 0), 0), 0);
+                    return count > 0 ? <span className="badge">{count}</span> : null;
+                  })()}
+                </button>
+              </section>
+            )}
+          </div>
+        )}
 
         <button
           type="button"

@@ -7,7 +7,12 @@ import type {
   ImportApplyResponse, ImportPreviewResponse, ImportSourcesResponse, InsightsResponse,
   PluginsResponse, PluginMutationResponse, PluginInstallResponse, PluginUninstallResponse,
   MemoryItem, MemoryProposalPayload, MemoryProposalResponse, MemoryReviewAdmitResponse, MemoryReviewsResponse,
-  MemorySummaryResponse,
+  MemorySummaryResponse, MemoryEmbeddingsStatus, MemoryEmbeddingsBackfillResult, MemoryConflictsResponse,
+  MemoryConflictResolvePayload, MemoryConflictResolveResponse, MemoryReflectResponse, MemoryBlocksResponse,
+  MemoryBlockResponse, MemoryBlock, MemoryGraphResponse, GraphEntityResponse, GraphRelationResponse,
+  InstinctsResponse, InstinctResponse, InstinctCreatePayload, InstinctExtractResponse,
+  BenchSuitesResponse, BenchRunResponse, BenchRunsResponse,
+  SkillImprovementResponse, SkillVersionsResponse, SkillRollbackResponse,
   PlanCreatePayload, PlanResponse, PlansResponse,
   MemoryReviewRefuseResponse, MemoryScope, ModelsResponse, RecallPreviewResponse, RoutePreviewResponse, RunInfo,
   SessionInfo, Settings, SkillFilesResponse, SkillFull,
@@ -21,6 +26,11 @@ import type {
   ChannelsResponse, ChannelResponse, ChannelTestResult, ChannelSendResponse,
   MediaConfigPayload, MediaConfigResponse, MediaOperationResult, MediaFilesResponse,
   SessionPreviewsResponse,
+  ThreadsResponse, ThreadResponse, ThreadDetailResponse, ThreadCreatePayload, ThreadPatchPayload,
+  ThreadMessagePayload, ThreadMessageResponse,
+  RoomsResponse, RoomResponse, RoomMessagesResponse, RoomPostMessageResponse, RoomMemory, RoomDetail,
+  TerminalTreeResponse, TerminalResponse,
+  BackupPreviewResponse, ShortcutsResponse,
 } from "./types";
 
 const isTauri = typeof location !== "undefined" && (location.protocol === "tauri:" || location.hostname === "tauri.localhost");
@@ -196,7 +206,7 @@ export const api = {
     const qs = params.toString();
     return request<{ memories: MemoryItem[] }>(`/api/memories${qs ? `?${qs}` : ""}`);
   },
-  searchMemories: (q: string) => request<{ results: MemoryItem[] }>(`/api/memories/search?q=${encodeURIComponent(q)}`),
+  searchMemories: (q: string, scope?: string) => request<{ results: MemoryItem[] }>(`/api/memories/search?q=${encodeURIComponent(q)}${scope ? `&scope=${encodeURIComponent(scope)}` : ""}`),
   addMemory: (content: string, kind: string, tags: string, scope?: string, reason?: string) =>
     request<{ memory: MemoryItem }>("/api/memories", {
       method: "POST",
@@ -208,6 +218,41 @@ export const api = {
     }),
   updateMemory: (id: number, patch: { content?: string; kind?: string; tags?: string }) => request<{ memory: MemoryItem }>(`/api/memories/${id}`, { method: "PUT", body: JSON.stringify(patch) }),
   deleteMemory: (id: number) => request<{ deleted: boolean }>(`/api/memories/${id}`, { method: "DELETE" }),
+  memoryEmbeddingsStatus: () => request<MemoryEmbeddingsStatus>("/api/memories/embeddings/status"),
+  memoryEmbeddingsBackfill: (payload: { limit?: number } = { limit: 50 }) => request<MemoryEmbeddingsBackfillResult>("/api/memories/embeddings/backfill", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  memoryConflicts: (status: string = "pending") => request<MemoryConflictsResponse>(`/api/memories/conflicts?status=${encodeURIComponent(status)}`),
+  resolveMemoryConflict: (id: number | string, payload: MemoryConflictResolvePayload) => request<MemoryConflictResolveResponse>(`/api/memories/conflicts/${encodeURIComponent(String(id))}/resolve`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  memoryReflect: (payload?: { days?: number; limit?: number }) => request<MemoryReflectResponse>("/api/memories/reflect", {
+    method: "POST",
+    ...(payload ? { body: JSON.stringify(payload) } : {}),
+  }),
+  memoryBlocks: () => request<MemoryBlocksResponse>("/api/memory-blocks"),
+  createMemoryBlock: (payload: { kind: string; title: string; content: string }) => request<MemoryBlockResponse>("/api/memory-blocks", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  updateMemoryBlock: (id: number | string, payload: Partial<Pick<MemoryBlock, "kind" | "title" | "content">>) => request<MemoryBlockResponse>(`/api/memory-blocks/${encodeURIComponent(String(id))}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  }),
+  deleteMemoryBlock: (id: number | string) => request<{ deleted: boolean; id: number }>(`/api/memory-blocks/${encodeURIComponent(String(id))}`, { method: "DELETE" }),
+  memoryGraph: (query?: string) => request<MemoryGraphResponse>(`/api/memories/graph${query && query.trim() ? `?query=${encodeURIComponent(query.trim())}` : ""}`),
+  memoryGraphAddEntity: (payload: { name: string; kind?: string }) => request<GraphEntityResponse>("/api/memories/graph/entities", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  memoryGraphDeleteEntity: (id: number | string) => request<{ deleted: boolean }>(`/api/memories/graph/entities/${encodeURIComponent(String(id))}`, { method: "DELETE" }),
+  memoryGraphAddRelation: (payload: { source: string; target: string; relation_type: string; source_memory_id?: number; valid_from?: number; valid_to?: number }) => request<GraphRelationResponse>("/api/memories/graph/relations", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  memoryGraphDeleteRelation: (id: number | string) => request<{ deleted: boolean }>(`/api/memories/graph/relations/${encodeURIComponent(String(id))}`, { method: "DELETE" }),
   memorySummary: () => request<MemorySummaryResponse>("/api/memories/summary"),
   memoryReviews: (decision?: string, scope?: MemoryScope | string) => {
     const params = new URLSearchParams();
@@ -248,6 +293,9 @@ export const api = {
   disableSkill: (name: string, path?: string) => request<SkillStateResponse>(`/api/skills/${encodeURIComponent(name)}/disable${skillTargetQuery(path)}`, { method: "POST" }),
   createSkill: (payload: { name: string; description: string; instructions: string; version?: string; tools?: string[]; dependencies?: string[] }) => request<{ skill: SkillFull }>("/api/skills", { method: "POST", body: JSON.stringify(payload) }),
   deleteSkill: (name: string, path?: string) => request<{ deleted: boolean }>(`/api/skills/${encodeURIComponent(name)}${skillTargetQuery(path)}`, { method: "DELETE" }),
+  improveSkill: (name: string) => request<SkillImprovementResponse>(`/api/skills/${encodeURIComponent(name)}/improve`, { method: "POST" }),
+  skillVersions: (name: string) => request<SkillVersionsResponse>(`/api/skills/${encodeURIComponent(name)}/versions`),
+  rollbackSkill: (name: string) => request<SkillRollbackResponse>(`/api/skills/${encodeURIComponent(name)}/rollback`, { method: "POST" }),
   connections: () => request<ConnectionsResponse>("/api/connections"),
   channels: () => request<ChannelsResponse>("/api/channels"),
   updateChannel: (id: string, payload: Record<string, unknown>) => request<ChannelResponse>(`/api/channels/${encodeURIComponent(id)}`, {
@@ -269,6 +317,91 @@ export const api = {
   }),
   mediaFiles: () => request<MediaFilesResponse>("/api/media/files"),
   sessionPreviews: (sessionId: string) => request<SessionPreviewsResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/previews`),
+  botThreads: (botId: string, includeArchived: boolean = true) => request<ThreadsResponse>(`/api/bots/${encodeURIComponent(botId)}/threads?include_archived=${includeArchived ? "true" : "false"}`),
+  createThread: (botId: string, payload: ThreadCreatePayload = {}) => request<ThreadResponse>(`/api/bots/${encodeURIComponent(botId)}/threads`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  thread: (id: number | string) => request<ThreadDetailResponse>(`/api/threads/${encodeURIComponent(String(id))}`),
+  updateThread: (id: number | string, payload: ThreadPatchPayload) => request<ThreadResponse>(`/api/threads/${encodeURIComponent(String(id))}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  }),
+  archiveThread: (id: number | string) => request<{ thread: ThreadResponse["thread"]; archived: boolean }>(`/api/threads/${encodeURIComponent(String(id))}`, { method: "DELETE" }),
+  sendThreadMessage: (id: number | string, payload: ThreadMessagePayload) => request<ThreadMessageResponse>(`/api/threads/${encodeURIComponent(String(id))}/messages`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  rooms: () => request<RoomsResponse>("/api/rooms"),
+  createRoom: (payload: { title: string; member_ids?: string[] }) => request<RoomResponse>("/api/rooms", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  room: (id: number | string) => request<RoomResponse>(`/api/rooms/${encodeURIComponent(String(id))}`),
+  updateRoom: (id: number | string, payload: { title?: string; revision?: number }) => request<RoomResponse>(`/api/rooms/${encodeURIComponent(String(id))}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  }),
+  addRoomMember: (id: number | string, payload: { bot_id: string; revision?: number; role?: string }) => request<RoomResponse>(`/api/rooms/${encodeURIComponent(String(id))}/members`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  removeRoomMember: (id: number | string, botId: string, revision?: number) => request<RoomResponse>(`/api/rooms/${encodeURIComponent(String(id))}/members/${encodeURIComponent(botId)}${revision !== undefined ? `?revision=${encodeURIComponent(String(revision))}` : ""}`, { method: "DELETE" }),
+  roomMessages: (id: number | string, limit: number = 100, afterId?: number) => request<RoomMessagesResponse>(`/api/rooms/${encodeURIComponent(String(id))}/messages?limit=${encodeURIComponent(String(limit))}${afterId !== undefined ? `&after_id=${encodeURIComponent(String(afterId))}` : ""}`),
+  sendRoomMessage: (id: number | string, payload: { text: string; sender_type?: string; sender_id?: string }) => request<RoomPostMessageResponse>(`/api/rooms/${encodeURIComponent(String(id))}/messages`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  roomMemory: (id: number | string) => request<{ memory: RoomMemory[] }>(`/api/rooms/${encodeURIComponent(String(id))}/memory`),
+  addRoomMemory: (id: number | string, payload: { content: string; kind?: string; tags?: string; created_by?: string; confirm: true }) => request<{ memory: RoomMemory }>(`/api/rooms/${encodeURIComponent(String(id))}/memory`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  deleteRoomMemory: (id: number | string, memoryId: number | string) => request<{ deleted: boolean; id: number }>(`/api/rooms/${encodeURIComponent(String(id))}/memory/${encodeURIComponent(String(memoryId))}?confirm=true`, { method: "DELETE" }),
+  terminalTree: () => request<TerminalTreeResponse>("/api/terminals/tree"),
+  createTerminal: (payload: { device: string; folder?: string; command?: string; cols?: number; rows?: number; title?: string }) => request<TerminalResponse>("/api/terminals", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  terminal: (id: string) => request<TerminalResponse>(`/api/terminals/${encodeURIComponent(id)}`),
+  deleteTerminal: (id: string) => request<{ deleted: boolean; id: string }>(`/api/terminals/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  terminalInput: (id: string, data: string) => request<{ ok: boolean; id: string; state: string }>(`/api/terminals/${encodeURIComponent(id)}/input`, {
+    method: "POST",
+    body: JSON.stringify({ data }),
+  }),
+  terminalResize: (id: string, cols: number, rows: number) => request<{ ok: boolean; cols: number; rows: number }>(`/api/terminals/${encodeURIComponent(id)}/resize`, {
+    method: "POST",
+    body: JSON.stringify({ cols, rows }),
+  }),
+  terminalOutput: (id: string) => request<{ terminal: TerminalResponse["terminal"]; output: string }>(`/api/terminals/${encodeURIComponent(id)}/output`),
+  terminalStreamUrl: (id: string) => wsUrl(`/api/terminals/${encodeURIComponent(id)}/stream`),
+  usageSummary: (days: number = 7) => request<InsightsResponse>(`/api/usage/summary?days=${encodeURIComponent(String(days))}`),
+  backupPreview: () => request<BackupPreviewResponse>("/api/backup/preview"),
+  commandShortcuts: () => request<ShortcutsResponse>("/api/commands/shortcuts"),
+  instincts: (status?: string) => request<InstinctsResponse>(`/api/instincts${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  createInstinct: (payload: InstinctCreatePayload) => request<InstinctResponse>("/api/instincts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  updateInstinct: (id: number | string, payload: Partial<InstinctCreatePayload>) => request<InstinctResponse>(`/api/instincts/${encodeURIComponent(String(id))}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  }),
+  reviewInstinct: (id: number | string, decision: "active" | "rejected" | "pending") => request<InstinctResponse>(`/api/instincts/${encodeURIComponent(String(id))}/review`, {
+    method: "POST",
+    body: JSON.stringify({ decision }),
+  }),
+  deleteInstinct: (id: number | string) => request<{ deleted: boolean; id: number }>(`/api/instincts/${encodeURIComponent(String(id))}`, { method: "DELETE" }),
+  extractInstincts: (limit?: number) => request<InstinctExtractResponse>("/api/instincts/extract", {
+    method: "POST",
+    body: JSON.stringify(limit ? { limit } : {}),
+  }),
+  benchSuites: () => request<BenchSuitesResponse>("/api/bench/suites"),
+  benchRun: (payload: { suite: string; limit?: number; mock?: boolean; model?: string }) => request<BenchRunResponse>("/api/bench/run", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  benchRuns: (limit: number = 20, suite?: string) => request<BenchRunsResponse>(`/api/bench/runs?limit=${encodeURIComponent(String(limit))}${suite ? `&suite=${encodeURIComponent(suite)}` : ""}`),
   mediaFileBlob: async (pathOrName: string, signal?: AbortSignal): Promise<Blob> => {
     const raw = String(pathOrName || "").trim();
     if (!raw) throw new ApiError("media file path is required", 400);

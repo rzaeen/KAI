@@ -18,8 +18,10 @@ from .cli_commands import (
     cmd_rpc,
     cmd_connections,
     cmd_gateway,
+    cmd_bench,
     cmd_help,
     cmd_insights,
+    cmd_instincts,
     cmd_logs,
     cmd_plugins,
     cmd_memory,
@@ -477,6 +479,15 @@ def cmd_skills(args: argparse.Namespace) -> int:
         return 1
 
     try:
+        if action == "improve":
+            from kai_api.curator import propose_skill_improvement
+            result = asyncio.run(propose_skill_improvement(container, args.name))
+            if want_json:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            else:
+                print(f"Skill improvement proposal for '{args.name}' v{result.get('base_version')} (pending review, evidence={result.get('evidence_count')}):")
+                print(result.get("diff") or "")
+            return 0
         if action == "list":
             items = container.skills.list(include_disabled=True)
             if want_json:
@@ -1186,7 +1197,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     tui_p = sub.add_parser("tui", help="full-screen interactive KAI TUI (or --snapshot preview)")
     tui_p.add_argument("--snapshot", action="store_true", help="render a static screen snapshot and exit (no TTY needed)")
-    tui_p.add_argument("--screen", choices=["dashboard", "chat", "tools"], default="dashboard",
+    tui_p.add_argument("--screen", choices=["dashboard", "chat", "tools", "threads", "rooms", "terminal"], default="dashboard",
                        help="snapshot screen (default dashboard)")
     tui_p.add_argument("--width", type=int, default=100, help="snapshot width in columns (default 100)")
     tui_p.add_argument("--height", type=int, default=32, help="snapshot height in rows (default 32)")
@@ -1219,7 +1230,7 @@ def build_parser() -> argparse.ArgumentParser:
     tl.set_defaults(func=cmd_tools)
 
     mem = sub.add_parser("memory", help="memory stats, search and list")
-    mem.add_argument("memory_action", nargs="?", choices=["stats", "search", "list"], default="stats", help="action: stats, search or list")
+    mem.add_argument("memory_action", nargs="?", choices=["stats", "search", "list", "reflect", "backfill"], default="stats", help="action: stats, search, list, reflect or backfill")
     mem.add_argument("query", nargs="?", default=None, help="search query text")
     mem.add_argument("--limit", type=int, default=20, help="maximum results (1-50)")
     mem.add_argument("--kind", default=None, help="filter by memory kind")
@@ -1451,7 +1462,27 @@ def build_parser() -> argparse.ArgumentParser:
     sk_un = ska.add_parser("uninstall", help="remove an installed skill (builtin skills cannot be removed)")
     sk_un.add_argument("name")
     sk_un.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
+    sk_imp = ska.add_parser("improve", help="propose a bounded, evidence-backed skill improvement (review queue only)")
+    sk_imp.add_argument("name")
+    sk_imp.add_argument("--json", action="store_true", dest="skills_json", default=argparse.SUPPRESS)
     sk.set_defaults(func=cmd_skills)
+
+    ins = sub.add_parser("instincts", help="manage learned instincts (pending/active/rejected)")
+    ins.add_argument("instincts_action", nargs="?", choices=["list", "review"], default="list")
+    ins.add_argument("target", nargs="?", default=None, help="instinct id (review) or status filter (list)")
+    ins.add_argument("decision", nargs="?", default=None, help="active|rejected (review)")
+    ins.add_argument("--json", action="store_true", dest="instincts_json", default=False)
+    _add_ui_flags(ins)
+    ins.set_defaults(func=cmd_instincts)
+
+    bn = sub.add_parser("bench", help="run the local deterministic benchmark suite")
+    bn.add_argument("--suite", default="local")
+    bn.add_argument("--limit", type=int, default=None)
+    bn.add_argument("--mock", action="store_true", default=True, help="use deterministic mock answers (default)")
+    bn.add_argument("--live", action="store_true", help="run with the configured model instead of mock")
+    bn.add_argument("--json", action="store_true", dest="bench_json", default=False)
+    _add_ui_flags(bn)
+    bn.set_defaults(func=cmd_bench)
 
     rt = sub.add_parser("route", help="inspect deterministic task routing (class + model chain)")
     rt.add_argument("--json", action="store_true", dest="route_json", default=False)

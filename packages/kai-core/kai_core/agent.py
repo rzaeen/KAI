@@ -95,6 +95,9 @@ class AgentLoop:
         user_profile_provider: dict[str, Any] | None = None,
         steer_queue: Any | None = None,
         prompt_cache: bool = True,
+        memory_blocks_enabled: bool = False,
+        instincts_enabled: bool = False,
+        instincts_max_tokens: int = 500,
     ) -> None:
         self.router = router
         self.tools = tools
@@ -149,6 +152,12 @@ class AgentLoop:
         self._steer_pending: list[str] = []
         pc = parse_bool(prompt_cache)
         self.prompt_cache = True if pc is None else pc
+        self.memory_blocks_enabled = bool(parse_bool(memory_blocks_enabled)) if parse_bool(memory_blocks_enabled) is not None else False
+        self.instincts_enabled = bool(parse_bool(instincts_enabled)) if parse_bool(instincts_enabled) is not None else False
+        try:
+            self.instincts_max_tokens = max(50, min(4000, int(instincts_max_tokens)))
+        except (TypeError, ValueError, OverflowError):
+            self.instincts_max_tokens = 500
         self._run_fence: Any | None = None
 
     # -- helpers -----------------------------------------------------------
@@ -171,34 +180,57 @@ class AgentLoop:
                            task_class: str | None = None) -> str:
         if not self.memory:
             return ""
+        lines: list[str] = []
         build_fn = getattr(self.memory, "build_recall_pack", None)
         if callable(build_fn):
             try:
                 pack = build_fn(
-                    query,
-                    token_budget=self.memory_recall_tokens,
-                    session_id=session_id,
-                    workspace=self.workspace,
-                    task_class=task_class,
-                    limit=self.memory_top_k,
+                    query, token_budget=self.memory_recall_tokens, session_id=session_id,
+                    workspace=self.workspace, task_class=task_class, limit=self.memory_top_k,
                 )
-                if isinstance(pack, dict) and isinstance(pack.get("items"), list):
-                    lines = [
-                        f"- {m.get('content')}"
-                        for m in pack["items"]
-                        if isinstance(m, dict) and m.get("content")
-                    ]
-                    return "\n".join(lines)
+                if isinstance(pack, dict):
+                    if isinstance(pack.get("items"), list):
+                        lines.extend(
+                            f"- {m.get('content')}" for m in pack["items"]
+                            if isinstance(m, dict) and m.get("content")
+                        )
+                    for rel in pack.get("graph_relations") or []:
+                        if isinstance(rel, dict):
+                            lines.append(f"- علاقة · relation: {rel.get('source')} —{rel.get('relation_type')}→ {rel.get('target')}")
             except Exception:
-                pass  # fall back to the simpler backend below
-        if not hasattr(self.memory, "search_memories"):
-            return ""
-        try:
-            found = self.memory.search_memories(query, limit=self.memory_top_k)
-        except Exception:
-            return ""
-        lines = [f"- {m['content']}" for m in found if m.get("content")]
-        return "\n".join(lines)[: max(0, self.memory_recall_tokens * 3)]
+                pass
+        if not lines and hasattr(self.memory, "search_memories"):
+            try:
+                found = self.memory.search_memories(query, limit=self.memory_top_k)
+                lines.extend(f"- {m['content']}" for m in found if m.get("content"))
+            except Exception:
+                pass
+        if self.memory_blocks_enabled and hasattr(self.memory, "list_memory_blocks"):
+            try:
+                used = 0
+                for block in self.memory.list_memory_blocks():
+                    entry = f"- [{block.get('kind')} · {block.get('title')}] {block.get('content')}"
+                    if used + len(entry) > 4000:
+                        break
+                    lines.append(entry)
+                    used += len(entry)
+            except Exception:
+                pass
+        if self.instincts_enabled and hasattr(self.memory, "match_instincts"):
+            try:
+                budget = max(60, self.instincts_max_tokens * 3)
+                used = 0
+                for inst in self.memory.match_instincts(query, limit=5):
+                    entry = f"- حدس · instinct: {inst.get('text')}"
+                    if used + len(entry) > budget:
+                        break
+                    lines.append(entry)
+                    used += len(entry)
+            except Exception:
+                pass
+        text = "\n".join(lines)
+        cap = max(0, self.memory_recall_tokens * 3) + (4000 if self.memory_blocks_enabled else 0) + (self.instincts_max_tokens * 3 if self.instincts_enabled else 0)
+        return text[:cap]
 
     def _skills_block(
         self,

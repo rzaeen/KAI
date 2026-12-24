@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  Activity, AlertTriangle, AlignJustify, ArrowDown, ArrowUp, Check, Cpu, Database, Eye, FolderInput, GitBranch, HardDrive,
+  Activity, AlertTriangle, AlignJustify, Brain, ArrowDown, ArrowUp, Check, Cpu, Database, Eye, FolderInput, GitBranch, HardDrive,
   Info, KeyRound, Keyboard, Languages, List, MessageSquarePlus, Monitor, Moon, Palette, PanelLeftClose, Plus,
   RotateCcw, Save, Search, Settings as SettingsIcon, Shield, SlidersHorizontal, Sparkles, Sun, Trash2, X, type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n, type Lang } from "../i18n";
 import type {
-  AppearanceSettings, ModelEntry, ProviderInfo, RoutePreviewResponse, RouteTaskClass, Settings, SystemInfo,
+  AppearanceSettings, BackupPreviewResponse, CommandShortcut, InsightsResponse, ModelEntry, ProviderInfo,
+  RoutePreviewResponse, RouteTaskClass, Settings, SystemInfo,
 } from "../types";
 import {
   ACCENT_NAMES, FONT_SCALES, SIDEBAR_DENSITIES, THEME_PREFERENCES, applyAppearance, normalizeAppearance,
@@ -21,6 +22,10 @@ import {
   MAX_MODEL_FALLBACK, isValidContextRatio, isValidKeepRecent, normalizeContextSettings,
   normalizeModelFallback, parseModelRef,
 } from "../lib/featureSettings";
+import {
+  hasMemoryUpgradeSettings, isValidConflictThreshold, isValidInstinctsMaxTokens, isValidReflectDays,
+  isValidReflectLimit, isValidVectorWeight, normalizeMemoryUpgrade,
+} from "../lib/memoryUpgrade";
 import { Spinner } from "../components/ui";
 import IconTile from "../components/IconTile";
 import { KaiMark } from "../components/Brand";
@@ -71,6 +76,7 @@ function snapshot(s: Settings): string {
     Number(s.temperature), Number(s.max_output_tokens), Number(s.max_context_tokens),
     context.context_compression, context.context_compression_ratio, context.context_keep_recent,
     normalizeModelFallback(s.model_fallback),
+    normalizeMemoryUpgrade(s),
   ]);
 }
 
@@ -84,7 +90,7 @@ interface GroupDef {
 export default function SettingsPanel({
   settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange, models, providers = [], onOpenDesign, onOpenImport,
 }: Props) {
-  const { t, setLang } = useI18n();
+  const { t, lang, setLang } = useI18n();
   const [draft, setDraft] = useState<Settings | null>(settings);
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
@@ -104,6 +110,20 @@ export default function SettingsPanel({
   const [previewError, setPreviewError] = useState("");
   const [fallbackInput, setFallbackInput] = useState("");
   const [fallbackError, setFallbackError] = useState("");
+  const [usageDays, setUsageDays] = useState<7 | 30 | 90>(7);
+  const [usageData, setUsageData] = useState<InsightsResponse | null>(null);
+  const [usageLoading, setUsageLoading] = useState(false);
+  const [usageError, setUsageError] = useState("");
+  const [backupData, setBackupData] = useState<BackupPreviewResponse | null>(null);
+  const [backupLoading, setBackupLoading] = useState(false);
+  const [backupError, setBackupError] = useState("");
+  const [serverShortcuts, setServerShortcuts] = useState<CommandShortcut[]>([]);
+  const [shortcutsLoading, setShortcutsLoading] = useState(false);
+  const [shortcutsError, setShortcutsError] = useState("");
+  const [shortcutsLoaded, setShortcutsLoaded] = useState(false);
+  const usageReqRef = useRef(0);
+  const backupReqRef = useRef(0);
+  const shortcutsReqRef = useRef(0);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const tRef = useRef(t);
@@ -131,7 +151,7 @@ export default function SettingsPanel({
     },
     {
       id: "agent", label: t("settingsGroupAgent"), icon: Sparkles,
-      keywords: "agent وكيل behaviour سلوك steps خطوات seconds ثواني tool calls أدوات tokens رموز temperature إبداع context سياق compression ضغط ratio نسبة",
+      keywords: "agent وكيل behaviour سلوك steps خطوات seconds ثواني tool calls أدوات tokens رموز temperature إبداع context سياق compression ضغط ratio نسبة memory ذاكرة embedding تضمين hybrid هجين graph رسم blocks كتل instincts حدوس",
     },
     {
       id: "security", label: t("settingsGroupSecurity"), icon: Shield,
@@ -230,6 +250,102 @@ export default function SettingsPanel({
     void loadRoutingModels().finally(() => { modelsFetchRef.current = false; });
   }, [activeGroup, loadRoutingModels, models, modelsLoaded]);
 
+  const loadUsage = useCallback(async (days: 7 | 30 | 90) => {
+    if (typeof api.usageSummary !== "function") return;
+    const requestId = ++usageReqRef.current;
+    setUsageLoading(true);
+    setUsageError("");
+    try {
+      const res = await api.usageSummary(days);
+      if (requestId !== usageReqRef.current) return;
+      setUsageData(res);
+    } catch (error) {
+      if (requestId !== usageReqRef.current) return;
+      setUsageData(null);
+      setUsageError((error as Error).message || tRef.current("errorOccurred"));
+    } finally {
+      if (requestId === usageReqRef.current) setUsageLoading(false);
+    }
+  }, []);
+
+  const loadBackup = useCallback(async () => {
+    if (typeof api.backupPreview !== "function") return;
+    const requestId = ++backupReqRef.current;
+    setBackupLoading(true);
+    setBackupError("");
+    try {
+      const res = await api.backupPreview();
+      if (requestId !== backupReqRef.current) return;
+      setBackupData(res);
+    } catch (error) {
+      if (requestId !== backupReqRef.current) return;
+      setBackupError((error as Error).message || tRef.current("errorOccurred"));
+    } finally {
+      if (requestId === backupReqRef.current) setBackupLoading(false);
+    }
+  }, []);
+
+  const loadServerShortcuts = useCallback(async () => {
+    if (typeof api.commandShortcuts !== "function") return;
+    const requestId = ++shortcutsReqRef.current;
+    setShortcutsLoading(true);
+    setShortcutsError("");
+    try {
+      const res = await api.commandShortcuts();
+      if (requestId !== shortcutsReqRef.current) return;
+      setServerShortcuts(Array.isArray(res?.shortcuts) ? res.shortcuts : []);
+      setShortcutsLoaded(true);
+    } catch (error) {
+      if (requestId !== shortcutsReqRef.current) return;
+      setShortcutsError((error as Error).message || tRef.current("errorOccurred"));
+    } finally {
+      if (requestId === shortcutsReqRef.current) setShortcutsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeGroup !== "data" || typeof api.usageSummary !== "function") return;
+    void loadUsage(usageDays);
+  }, [activeGroup, loadUsage, usageDays]);
+
+  useEffect(() => {
+    if (activeGroup !== "data" || backupData || backupLoading || typeof api.backupPreview !== "function") return;
+    void loadBackup();
+  }, [activeGroup, backupData, backupLoading, loadBackup]);
+
+  useEffect(() => {
+    if (activeGroup !== "shortcuts" || shortcutsLoaded || typeof api.commandShortcuts !== "function") return;
+    void loadServerShortcuts();
+  }, [activeGroup, loadServerShortcuts, shortcutsLoaded]);
+
+  useEffect(() => () => {
+    usageReqRef.current += 1;
+    backupReqRef.current += 1;
+    shortcutsReqRef.current += 1;
+  }, []);
+
+  const formatNumber = (value: number) => new Intl.NumberFormat(lang === "ar" ? "ar-u-nu-latn" : "en-US").format(Number.isFinite(value) ? value : 0);
+  const formatUsd = (value: number) => `$${new Intl.NumberFormat(lang === "ar" ? "ar-u-nu-latn" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(Number.isFinite(value) ? value : 0)}`;
+  const formatBytes = (value: number) => {
+    const n = Number.isFinite(value) ? Math.max(0, value) : 0;
+    if (n < 1024) return `${formatNumber(n)} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  };
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(`${navigator.platform || ""} ${navigator.userAgent || ""}`);
+  const shortcutKeyText = (item: CommandShortcut) => (isMac && item.keys_mac ? item.keys_mac : item.keys);
+  const shortcutScopeLabel = (scope?: string) => {
+    if (!scope) return t("shortcutScopeOther");
+    const key = scope.toLowerCase();
+    if (key === "global") return t("shortcutScopeGlobal");
+    if (key === "editor" || key === "composer") return t("shortcutScopeComposer");
+    if (key === "turn" || key === "run") return t("shortcutScopeRun");
+    return scope;
+  };
+  const usageTotals = usageData?.totals;
+  const usageAllUnknown = Boolean(usageTotals && usageTotals.runs > 0 && usageTotals.unknown_cost_runs >= usageTotals.runs);
+  const usageCostUnclear = Boolean(usageTotals && (usageAllUnknown || (usageTotals.known_cost_usd === 0 && usageTotals.unknown_cost_runs > 0)));
+
   const errors = useMemo(() => {
     if (!draft) return {} as Partial<Record<NumKey, string>>;
     const out: Partial<Record<NumKey, string>> = {};
@@ -250,6 +366,19 @@ export default function SettingsPanel({
   const contextRatioInvalid = !isValidContextRatio(contextRatioValue);
   const contextKeepInvalid = !isValidKeepRecent(contextKeepValue);
   const fallbackRefs = useMemo(() => normalizeModelFallback(draft?.model_fallback), [draft]);
+  const upgradeExposed = useMemo(() => hasMemoryUpgradeSettings(settings as Record<string, unknown> | null), [settings]);
+  const upgrade = useMemo(() => normalizeMemoryUpgrade(draft), [draft]);
+  const upgradeRaw = (key: "memory_vector_weight" | "memory_conflict_threshold" | "memory_reflect_days" | "memory_reflect_limit" | "instincts_max_tokens") => {
+    const value = draft ? draft[key] : undefined;
+    return value === undefined || value === null ? upgrade[key] : value;
+  };
+  const upgradeErrors = useMemo(() => ({
+    memory_vector_weight: !isValidVectorWeight(upgradeRaw("memory_vector_weight")),
+    memory_conflict_threshold: !isValidConflictThreshold(upgradeRaw("memory_conflict_threshold")),
+    memory_reflect_days: !isValidReflectDays(upgradeRaw("memory_reflect_days")),
+    memory_reflect_limit: !isValidReflectLimit(upgradeRaw("memory_reflect_limit")),
+    instincts_max_tokens: !isValidInstinctsMaxTokens(upgradeRaw("instincts_max_tokens")),
+  }), [draft, upgrade]);
   const routingParsed = useMemo(() => {
     const out = {} as Record<RouteTaskClass, { models: string[]; invalid: string[]; tooMany: boolean }>;
     for (const task of ROUTING_TASKS) out[task] = parseRoutingChainInput(routingText[task] || "");
@@ -276,7 +405,8 @@ export default function SettingsPanel({
     return out;
   }, [availableModels]);
   const dirty = Boolean(draft && settings && (snapshot(draft) !== snapshot(settings) || routingTextDirty));
-  const hasErrors = Object.keys(errors).length > 0 || routingHasErrors || contextRatioInvalid || contextKeepInvalid;
+  const upgradeHasErrors = upgradeExposed && Object.values(upgradeErrors).some(Boolean);
+  const hasErrors = Object.keys(errors).length > 0 || routingHasErrors || contextRatioInvalid || contextKeepInvalid || upgradeHasErrors;
 
   if (!draft) {
     return (
@@ -334,6 +464,11 @@ export default function SettingsPanel({
   };
 
   const updateContext = (patch: Partial<{ context_compression: boolean; context_compression_ratio: number; context_keep_recent: number }>) => {
+    setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+    markTouched();
+  };
+
+  const updateUpgrade = (patch: Record<string, unknown>) => {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
     markTouched();
   };
@@ -443,6 +578,20 @@ export default function SettingsPanel({
         context_compression_ratio: Number(draft.context_compression_ratio ?? contextSettings.context_compression_ratio),
         context_keep_recent: Number(draft.context_keep_recent ?? contextSettings.context_keep_recent),
         model_fallback: fallbackRefs,
+        ...(upgradeExposed ? {
+          memory_embedding_model: String(draft.memory_embedding_model ?? upgrade.memory_embedding_model).trim(),
+          memory_hybrid_search: Boolean(draft.memory_hybrid_search ?? upgrade.memory_hybrid_search),
+          memory_vector_weight: Number(upgradeRaw("memory_vector_weight")),
+          memory_conflict_threshold: Number(upgradeRaw("memory_conflict_threshold")),
+          memory_embedding_base_url: String(draft.memory_embedding_base_url ?? upgrade.memory_embedding_base_url).trim(),
+          memory_reflect_enabled: Boolean(draft.memory_reflect_enabled ?? upgrade.memory_reflect_enabled),
+          memory_reflect_days: Number(upgradeRaw("memory_reflect_days")),
+          memory_reflect_limit: Number(upgradeRaw("memory_reflect_limit")),
+          memory_graph_enabled: Boolean(draft.memory_graph_enabled ?? upgrade.memory_graph_enabled),
+          memory_blocks_enabled: Boolean(draft.memory_blocks_enabled ?? upgrade.memory_blocks_enabled),
+          instincts_enabled: Boolean(draft.instincts_enabled ?? upgrade.instincts_enabled),
+          instincts_max_tokens: Number(upgradeRaw("instincts_max_tokens")),
+        } : {}),
       });
       const merged: Settings = { ...draft, ...(res?.settings || {}) };
       const mergedAppearance = normalizeAppearance(merged);
@@ -458,6 +607,7 @@ export default function SettingsPanel({
       merged.context_compression_ratio = mergedContext.context_compression_ratio;
       merged.context_keep_recent = mergedContext.context_keep_recent;
       merged.model_fallback = Array.isArray(merged.model_fallback) ? normalizeModelFallback(merged.model_fallback) : fallbackRefs;
+      if (upgradeExposed) Object.assign(merged, normalizeMemoryUpgrade(merged));
       if (merged.language !== "ar" && merged.language !== "en") merged.language = draft.language;
       setDraft(merged);
       setFallbackInput("");
@@ -1223,6 +1373,154 @@ export default function SettingsPanel({
                         </div>
                       </div>
                     </section>
+                    <section className="card settings-card" aria-labelledby={`${uid}-memory-upgrade-title`}>
+                      {sectionHead(Brain, t("settingsMemoryUpgradeTitle"), t("settingsMemoryUpgradeSub"), `${uid}-memory-upgrade-title`)}
+                      {!upgradeExposed ? (
+                        <p className="inline-alert warn" role="note">
+                          <Info size={15} aria-hidden="true" />
+                          <span>{t("settingsWaveENotExposed")}</span>
+                        </p>
+                      ) : (
+                        <>
+                          <div className="settings-wave-grid">
+                            <div className="field">
+                              <label className="label" htmlFor="st-mem-embedding-model">{t("memoryEmbeddingModelLabel")}</label>
+                              <input
+                                id="st-mem-embedding-model"
+                                className="input mono"
+                                dir="ltr"
+                                autoComplete="off"
+                                value={String(draft.memory_embedding_model ?? upgrade.memory_embedding_model)}
+                                aria-describedby="st-mem-embedding-model-hint"
+                                onChange={(event) => updateUpgrade({ memory_embedding_model: event.target.value })}
+                              />
+                              <div id="st-mem-embedding-model-hint" className="field-hint">{t("memoryEmbeddingModelHint")}</div>
+                            </div>
+                            <div className="field">
+                              <label className="label" htmlFor="st-mem-embedding-base">{t("memoryEmbeddingBaseUrlLabel")}</label>
+                              <input
+                                id="st-mem-embedding-base"
+                                className="input mono"
+                                dir="ltr"
+                                autoComplete="off"
+                                value={String(draft.memory_embedding_base_url ?? upgrade.memory_embedding_base_url)}
+                                aria-describedby="st-mem-embedding-base-hint"
+                                onChange={(event) => updateUpgrade({ memory_embedding_base_url: event.target.value })}
+                              />
+                              <div id="st-mem-embedding-base-hint" className="field-hint">{t("memoryEmbeddingBaseUrlHint")}</div>
+                            </div>
+                            <div className="field">
+                              <label className="label" htmlFor="st-mem-vector-weight">{t("memoryVectorWeightLabel")}</label>
+                              <input
+                                id="st-mem-vector-weight"
+                                className="input mono"
+                                type="number"
+                                min={0}
+                                max={1}
+                                step={0.05}
+                                dir="ltr"
+                                value={String(upgradeRaw("memory_vector_weight"))}
+                                aria-invalid={upgradeErrors.memory_vector_weight}
+                                onChange={(event) => updateUpgrade({ memory_vector_weight: Number(event.target.value) })}
+                              />
+                              {upgradeErrors.memory_vector_weight && <div className="field-error" role="alert">{t("memoryVectorWeightInvalid")}</div>}
+                            </div>
+                            <div className="field">
+                              <label className="label" htmlFor="st-mem-conflict-threshold">{t("memoryConflictThresholdLabel")}</label>
+                              <input
+                                id="st-mem-conflict-threshold"
+                                className="input mono"
+                                type="number"
+                                min={0.5}
+                                max={0.99}
+                                step={0.01}
+                                dir="ltr"
+                                value={String(upgradeRaw("memory_conflict_threshold"))}
+                                aria-invalid={upgradeErrors.memory_conflict_threshold}
+                                onChange={(event) => updateUpgrade({ memory_conflict_threshold: Number(event.target.value) })}
+                              />
+                              {upgradeErrors.memory_conflict_threshold && <div className="field-error" role="alert">{t("memoryConflictThresholdInvalid")}</div>}
+                            </div>
+                            <div className="field">
+                              <label className="label" htmlFor="st-mem-reflect-days">{t("memoryReflectDaysLabel")}</label>
+                              <input
+                                id="st-mem-reflect-days"
+                                className="input mono"
+                                type="number"
+                                min={1}
+                                max={365}
+                                step={1}
+                                dir="ltr"
+                                value={String(upgradeRaw("memory_reflect_days"))}
+                                aria-invalid={upgradeErrors.memory_reflect_days}
+                                onChange={(event) => updateUpgrade({ memory_reflect_days: Number(event.target.value) })}
+                              />
+                              {upgradeErrors.memory_reflect_days && <div className="field-error" role="alert">{t("memoryReflectDaysInvalid")}</div>}
+                            </div>
+                            <div className="field">
+                              <label className="label" htmlFor="st-mem-reflect-limit">{t("memoryReflectLimitLabel")}</label>
+                              <input
+                                id="st-mem-reflect-limit"
+                                className="input mono"
+                                type="number"
+                                min={1}
+                                max={20}
+                                step={1}
+                                dir="ltr"
+                                value={String(upgradeRaw("memory_reflect_limit"))}
+                                aria-invalid={upgradeErrors.memory_reflect_limit}
+                                onChange={(event) => updateUpgrade({ memory_reflect_limit: Number(event.target.value) })}
+                              />
+                              {upgradeErrors.memory_reflect_limit && <div className="field-error" role="alert">{t("memoryReflectLimitInvalid")}</div>}
+                            </div>
+                            <div className="field">
+                              <label className="label" htmlFor="st-instincts-max-tokens">{t("instinctsMaxTokensLabel")}</label>
+                              <input
+                                id="st-instincts-max-tokens"
+                                className="input mono"
+                                type="number"
+                                min={50}
+                                max={4000}
+                                step={1}
+                                dir="ltr"
+                                value={String(upgradeRaw("instincts_max_tokens"))}
+                                aria-invalid={upgradeErrors.instincts_max_tokens}
+                                onChange={(event) => updateUpgrade({ instincts_max_tokens: Number(event.target.value) })}
+                              />
+                              {upgradeErrors.instincts_max_tokens && <div className="field-error" role="alert">{t("instinctsMaxTokensInvalid")}</div>}
+                            </div>
+                          </div>
+                          <div className="settings-wave-toggles">
+                            {([
+                              ["memory_hybrid_search", "memoryHybridSearchLabel", "memoryHybridSearchHint"],
+                              ["memory_reflect_enabled", "memoryReflectEnabledLabel", "memoryReflectHint"],
+                              ["memory_graph_enabled", "memoryGraphEnabledLabel", "memoryGraphHint"],
+                              ["memory_blocks_enabled", "memoryBlocksEnabledLabel", "memoryBlocksHint"],
+                              ["instincts_enabled", "instinctsEnabledLabel", "instinctsSub"],
+                            ] as const).map(([key, labelKey, hintKey]) => {
+                              const value = Boolean(draft[key] ?? upgrade[key]);
+                              return (
+                                <div key={key} className="setting-toggle-row">
+                                  <div className="setting-toggle-text">
+                                    <div id={`st-${key}-label`} className="setting-toggle-label">{t(labelKey)}</div>
+                                    <div className="setting-toggle-hint">{t(hintKey)}</div>
+                                  </div>
+                                  <span className={`badge ${value ? "badge-accent" : ""}`}>{value ? t("stateOn") : t("stateOff")}</span>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={value}
+                                    aria-labelledby={`st-${key}-label`}
+                                    className={`switch ${value ? "on" : ""}`}
+                                    onClick={() => updateUpgrade({ [key]: !value })}
+                                  />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </section>
                   </>
                 )}
 
@@ -1301,6 +1599,152 @@ export default function SettingsPanel({
                         </button>
                       </div>
                     </section>
+                    {typeof api.usageSummary === "function" && (
+                      <section className="card settings-card" aria-labelledby={`${uid}-usage-title`}>
+                        {sectionHead(Activity, t("settingsGroupUsage"), t("usageSummarySub"), `${uid}-usage-title`)}
+                        <div className="usage-range" role="group" aria-label={t("settingsUsageTitle")}>
+                          {([7, 30, 90] as const).map((days) => (
+                            <button
+                              key={days}
+                              type="button"
+                              className={`btn btn-sm ${usageDays === days ? "btn-primary" : ""}`.trim()}
+                              aria-pressed={usageDays === days}
+                              onClick={() => setUsageDays(days)}
+                              disabled={usageLoading && usageDays === days}
+                            >
+                              {t(`usageRange${days}` as "usageRange7" | "usageRange30" | "usageRange90")}
+                            </button>
+                          ))}
+                          <button type="button" className="btn btn-sm" onClick={() => { void loadUsage(usageDays); }} disabled={usageLoading} aria-label={t("refresh")} title={t("refresh")}>
+                            {usageLoading ? <Spinner /> : <RotateCcw size={14} aria-hidden="true" />}
+                          </button>
+                        </div>
+                        {usageLoading && !usageData && <div className="empty-state" role="status"><Spinner /> {t("loading")}</div>}
+                        {usageError && (
+                          <div className="inline-alert error" role="alert">
+                            <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                            <div className="grow"><span dir="auto">{usageError}</span></div>
+                            <button type="button" className="btn btn-sm" onClick={() => { void loadUsage(usageDays); }}>{t("retry")}</button>
+                          </div>
+                        )}
+                        {usageData && usageTotals && !usageError && (
+                          <>
+                            {usageTotals.runs === 0 ? (
+                              <p className="details-empty">{t("usageEmpty")}</p>
+                            ) : (
+                              <>
+                                <div className="usage-grid">
+                                  <div className="usage-stat"><span>{t("usageRuns")}</span><strong className="mono">{formatNumber(usageTotals.runs)}</strong></div>
+                                  <div className="usage-stat"><span>{t("usageTokens")}</span><strong className="mono">{formatNumber(usageTotals.tokens)}</strong></div>
+                                  <div className="usage-stat"><span>{t("usagePromptTokens")}</span><strong className="mono">{formatNumber(usageTotals.prompt_tokens)}</strong></div>
+                                  <div className="usage-stat"><span>{t("usageCompletionTokens")}</span><strong className="mono">{formatNumber(usageTotals.completion_tokens)}</strong></div>
+                                  <div className="usage-stat">
+                                    <span>{t("usageKnownCost")}</span>
+                                    <strong className="mono">{usageCostUnclear ? t("usageCostUnknown") : formatUsd(usageTotals.known_cost_usd)}</strong>
+                                  </div>
+                                  <div className="usage-stat"><span>{t("usageUnknownRuns")}</span><strong className="mono">{formatNumber(usageTotals.unknown_cost_runs)}</strong></div>
+                                </div>
+                                <p className="field-hint">{t("usageEstimatedNote")}</p>
+                                {usageTotals.unknown_cost_runs > 0 && (
+                                  <p className="inline-alert warn" role="note">{`${t("usageUnknownRuns")}: ${formatNumber(usageTotals.unknown_cost_runs)}`}</p>
+                                )}
+                                {Array.isArray(usageData.by_model) && usageData.by_model.length > 0 && (
+                                  <div className="settings-table-wrap">
+                                    <h3 className="settings-subhead">{t("usageByModel")}</h3>
+                                    <table className="settings-table">
+                                      <thead><tr><th>{t("usageModel")}</th><th>{t("usageRuns")}</th><th>{t("usageTokens")}</th><th>{t("usageKnownCost")}</th></tr></thead>
+                                      <tbody>
+                                        {usageData.by_model.map((row) => (
+                                          <tr key={row.model}>
+                                            <td className="mono" dir="ltr">{row.model}</td>
+                                            <td>{formatNumber(row.runs)}</td>
+                                            <td>{formatNumber(row.tokens)}</td>
+                                            <td dir="ltr">{row.cost_usd === null || row.cost_usd === undefined ? "—" : formatUsd(row.cost_usd)}</td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                                {Array.isArray(usageData.by_tool) && usageData.by_tool.length > 0 && (
+                                  <div className="settings-table-wrap">
+                                    <h3 className="settings-subhead">{t("usageByTool")}</h3>
+                                    <table className="settings-table">
+                                      <thead><tr><th>{t("usageTool")}</th><th>{t("usageCalls")}</th></tr></thead>
+                                      <tbody>
+                                        {usageData.by_tool.map((row) => (
+                                          <tr key={row.tool}><td className="mono" dir="ltr">{row.tool}</td><td>{formatNumber(row.calls)}</td></tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </>
+                        )}
+                      </section>
+                    )}
+                    {typeof api.backupPreview === "function" && (
+                      <section className="card settings-card" aria-labelledby={`${uid}-backup-title`}>
+                        {sectionHead(HardDrive, t("settingsGroupBackup"), t("backupPreviewSub"), `${uid}-backup-title`)}
+                        <div className="panel-actions" style={{ justifyContent: "flex-start" }}>
+                          <button type="button" className="btn btn-sm" onClick={() => { void loadBackup(); }} disabled={backupLoading}>
+                            {backupLoading ? <Spinner /> : <RotateCcw size={14} aria-hidden="true" />} {t("backupRefresh")}
+                          </button>
+                        </div>
+                        {backupLoading && !backupData && <div className="empty-state" role="status"><Spinner /> {t("backupLoading")}</div>}
+                        <p className="field-hint">{t("backupNoteReadOnly")}</p>
+                        {backupError && (
+                          <div className="inline-alert error" role="alert">
+                            <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                            <div className="grow"><span dir="auto">{backupError}</span></div>
+                            <button type="button" className="btn btn-sm" onClick={() => { void loadBackup(); }}>{t("retry")}</button>
+                          </div>
+                        )}
+                        {backupData && !backupError && (
+                          <>
+                            <div className="backup-meta">
+                              <div><span>{t("backupDataDir")}:</span> <span className="mono" dir="ltr">{backupData.data_dir}</span></div>
+                              <div><span>{t("backupTotalSize")}:</span> <strong className="mono" dir="ltr">{formatBytes(backupData.total_bytes)}</strong></div>
+                            </div>
+                            <div className="settings-table-wrap">
+                              <h3 className="settings-subhead">{t("backupIncluded")}</h3>
+                              <table className="settings-table">
+                                <thead><tr><th>{t("backupItemName")}</th><th>{t("backupItemKind")}</th><th>{t("backupItemSize")}</th><th>{t("backupItemStatus")}</th></tr></thead>
+                                <tbody>
+                                  {(backupData.included || []).map((item) => (
+                                    <tr key={item.name}>
+                                      <td className="mono" dir="ltr">{item.name}</td>
+                                      <td>{item.kind}{item.sanitized ? ` · ${t("backupSanitized")}` : ""}</td>
+                                      <td dir="ltr">{item.exists ? formatBytes(item.size) : "—"}</td>
+                                      <td>{item.exists ? t("backupExists") : item.will_be_created ? t("backupWillCreate") : t("backupMissing")}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                            {Array.isArray(backupData.excluded) && backupData.excluded.length > 0 && (
+                              <details className="backup-details">
+                                <summary>{`${t("backupExcluded")} (${backupData.excluded.length})`}</summary>
+                                <ul>{backupData.excluded.map((item) => <li key={item} dir="auto">{item}</li>)}</ul>
+                              </details>
+                            )}
+                            {Array.isArray(backupData.warnings) && backupData.warnings.length > 0 && (
+                              <div className="inline-alert warn" role="note">
+                                <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                                <div className="grow">
+                                  <strong>{t("backupWarnings")}</strong>
+                                  <ul className="backup-warning-list">
+                                    {backupData.warnings.map((warning) => <li key={warning} dir="auto">{warning}</li>)}
+                                  </ul>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </section>
+                    )}
                   </>
                 )}
 
@@ -1329,6 +1773,45 @@ export default function SettingsPanel({
                         );
                       })}
                     </ul>
+                  </section>
+                )}
+
+                {activeGroup === "shortcuts" && typeof api.commandShortcuts === "function" && (
+                  <section className="card settings-card" aria-labelledby={`${uid}-server-shortcuts-title`}>
+                    {sectionHead(Keyboard, t("settingsServerShortcutsTitle"), t("settingsServerShortcutsSub"), `${uid}-server-shortcuts-title`)}
+                    <div className="panel-actions" style={{ justifyContent: "flex-start", marginBottom: "0.5rem" }}>
+                      <button type="button" className="btn btn-sm" onClick={() => { void loadServerShortcuts(); }} disabled={shortcutsLoading}>
+                        {shortcutsLoading ? <Spinner /> : <RotateCcw size={14} aria-hidden="true" />} {t("refresh")}
+                      </button>
+                    </div>
+                    {shortcutsLoading && !shortcutsLoaded && <div className="empty-state" role="status"><Spinner /> {t("loading")}</div>}
+                    {shortcutsError && (
+                      <div className="inline-alert error" role="alert">
+                        <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                        <div className="grow"><span dir="auto">{shortcutsError}</span></div>
+                        <button type="button" className="btn btn-sm" onClick={() => { void loadServerShortcuts(); }}>{t("retry")}</button>
+                      </div>
+                    )}
+                    {shortcutsLoaded && !shortcutsError && (
+                      serverShortcuts.length === 0 ? (
+                        <p className="details-empty">{t("serverShortcutsEmpty")}</p>
+                      ) : (
+                        <ul className="shortcut-list">
+                          {serverShortcuts.map((item) => (
+                            <li key={item.id} className="shortcut-row">
+                              <IconTile icon={Keyboard} size={16} tone="neutral" />
+                              <div className="shortcut-row-text">
+                                <span className="shortcut-title" dir="auto">{item.description}</span>
+                                <span className="shortcut-desc">{shortcutScopeLabel(item.scope)}</span>
+                              </div>
+                              <span className="shortcut-keys" dir="ltr" aria-label={shortcutKeyText(item)}>
+                                <kbd className="kbd-key">{shortcutKeyText(item)}</kbd>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
+                    )}
                   </section>
                 )}
 

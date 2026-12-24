@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  AlertTriangle, Ban, BookOpen, Download, FileText, FolderOpen, Github, HardDrive, Package, Plus,
-  Power, PowerOff, RefreshCw, Search, ShieldAlert, Tag, Trash2, Wrench, type LucideIcon,
+  AlertTriangle, Ban, BookOpen, CheckCircle2, Download, FileText, FolderOpen, Github, HardDrive, History as HistoryIcon,
+  Package, Plus, Power, PowerOff, RefreshCw, RotateCcw, Search, ShieldAlert, Sparkles, Tag, Trash2, Wrench, XCircle,
+  type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n, type Key } from "../i18n";
 import type {
-  RevokedSkill, SkillFile, SkillFull, SkillMutationResult, SkillSummary,
+  RevokedSkill, SkillDraftDecisionResponse, SkillFile, SkillFull, SkillImprovementResponse, SkillMutationResult,
+  SkillRollbackResponse, SkillSummary, SkillVersion,
 } from "../types";
 import { ErrorState, Modal, SkeletonCards, Spinner } from "../components/ui";
 import { Markdown } from "../components/Brand";
@@ -135,6 +137,33 @@ function formatBytes(size: number | undefined): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function formatVersionDate(value: unknown, lang: "ar" | "en"): string {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  const ms = num < 1e12 ? num * 1000 : num;
+  try {
+    return new Intl.DateTimeFormat(lang === "ar" ? "ar-u-nu-latn" : "en", { dateStyle: "medium", timeStyle: "short" }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toLocaleString();
+  }
+}
+
+function normalizeVersion(raw: unknown): SkillVersion | null {
+  if (!raw || typeof raw !== "object") return null;
+  const item = raw as Record<string, unknown>;
+  const id = Number(item.id);
+  if (!Number.isFinite(id)) return null;
+  return {
+    id,
+    skill_name: typeof item.skill_name === "string" ? item.skill_name : "",
+    version: typeof item.version === "string" ? item.version : "",
+    description: typeof item.description === "string" ? item.description : "",
+    instructions: typeof item.instructions === "string" ? item.instructions : "",
+    source_draft_id: item.source_draft_id !== undefined && item.source_draft_id !== null ? Number(item.source_draft_id) : null,
+    created_at: Number(item.created_at) || 0,
+  };
+}
+
 function SystemWarnings({ warnings }: { warnings: { key: Key; messages: string[] }[] }) {
   const { t } = useI18n();
   if (warnings.length === 0) return null;
@@ -199,7 +228,7 @@ function ErrorCards({ entries }: { entries: [string, string[]][] }) {
 }
 
 export default function SkillsPanel({ notify }: { notify: Notify }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const uid = useId();
   const [activeTab, setActiveTab] = useState<"installed" | "catalog">("installed");
 
@@ -232,6 +261,24 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const detailRequest = useRef(0);
+  const improveReqRef = useRef(0);
+  const versionsReqRef = useRef(0);
+  const [improveTarget, setImproveTarget] = useState<SkillTarget | null>(null);
+  const [improveLoading, setImproveLoading] = useState(false);
+  const [improveError, setImproveError] = useState("");
+  const [improveResult, setImproveResult] = useState<SkillImprovementResponse | null>(null);
+  const [improveReason, setImproveReason] = useState("");
+  const [improveReasonError, setImproveReasonError] = useState("");
+  const [improveApproving, setImproveApproving] = useState(false);
+  const [improveActivationError, setImproveActivationError] = useState("");
+  const [improveActivationNotice, setImproveActivationNotice] = useState("");
+  const [versionsTarget, setVersionsTarget] = useState<SkillTarget | null>(null);
+  const [versions, setVersions] = useState<SkillVersion[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionsError, setVersionsError] = useState("");
+  const [rollbackOpen, setRollbackOpen] = useState(false);
+  const [rollbackBusy, setRollbackBusy] = useState(false);
+  const [rollbackError, setRollbackError] = useState("");
 
   // الإنشاء والإجراءات
   const [showForm, setShowForm] = useState(false);
@@ -336,7 +383,11 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     api.tools().then((d) => setTools(d.tools.map((x) => x.name))).catch(() => undefined);
   }, [loadInstalled, loadCatalog]);
 
-  useEffect(() => () => { detailRequest.current += 1; }, []);
+  useEffect(() => () => {
+    detailRequest.current += 1;
+    improveReqRef.current += 1;
+    versionsReqRef.current += 1;
+  }, []);
 
   const refreshAll = useCallback(async () => {
     await Promise.all([loadInstalled(), loadCatalog()]);
@@ -413,6 +464,161 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     setDetailLoading(false);
     setFilesLoading(false);
   }, [detailOpen]);
+
+  const openImprove = useCallback(async (target: SkillTarget) => {
+    if (busyToggle !== null) return;
+    closeDetailForAction();
+    const requestId = ++improveReqRef.current;
+    setImproveTarget(target);
+    setImproveLoading(true);
+    setImproveError("");
+    setImproveResult(null);
+    setImproveReason("");
+    setImproveReasonError("");
+    setImproveApproving(false);
+    setImproveActivationError("");
+    setImproveActivationNotice("");
+    try {
+      if (typeof api.improveSkill !== "function") throw new Error(t("errorOccurred"));
+      const res = await api.improveSkill(target.name);
+      if (requestId !== improveReqRef.current) return;
+      if (!res || !res.draft || !Number.isFinite(Number(res.draft.id))) {
+        throw new Error(t("skillImproveDraftMissing"));
+      }
+      setImproveResult({
+        ...res,
+        draft: { ...res.draft, id: Number(res.draft.id), diff: res.diff ?? res.draft.diff ?? "" },
+        diff: res.diff ?? res.draft.diff ?? "",
+      });
+    } catch (e) {
+      if (requestId !== improveReqRef.current) return;
+      setImproveError((e as Error).message || t("skillImproveFailed"));
+    } finally {
+      if (requestId === improveReqRef.current) setImproveLoading(false);
+    }
+  }, [busyToggle, closeDetailForAction, t]);
+
+  const closeImprove = useCallback(() => {
+    if (improveApproving) return;
+    improveReqRef.current += 1;
+    setImproveTarget(null);
+    setImproveLoading(false);
+    setImproveError("");
+    setImproveResult(null);
+    setImproveReason("");
+    setImproveReasonError("");
+    setImproveActivationError("");
+    setImproveActivationNotice("");
+  }, [improveApproving]);
+
+  const approveImprovement = async () => {
+    if (!improveResult || improveApproving) return;
+    const reason = improveReason.trim();
+    if (!reason) {
+      setImproveReasonError(t("skillImproveReasonRequired"));
+      return;
+    }
+    setImproveReasonError("");
+    setImproveActivationError("");
+    setImproveActivationNotice("");
+    setImproveApproving(true);
+    try {
+      if (typeof api.approveSkillDraft !== "function") throw new Error(t("errorOccurred"));
+      const res: SkillDraftDecisionResponse = await api.approveSkillDraft(improveResult.draft.id, reason);
+      const activation = res?.activation;
+      if (activation && activation.ok === false) {
+        setImproveActivationError(activation.error || t("skillImproveActivationFailed"));
+        notify(activation.error || t("skillImproveActivationFailed"), true);
+      } else {
+        const skill = activation?.skill && typeof activation.skill === "object" ? activation.skill as Record<string, unknown> : null;
+        const name = typeof skill?.name === "string" ? skill.name : improveResult.skill;
+        const version = typeof skill?.version === "string" ? skill.version : "";
+        setImproveActivationNotice(version ? `${t("skillImproveApproved")} (${name} v${version})` : `${t("skillImproveApproved")} (${name})`);
+        notify(t("skillImproveApproved"));
+        if (skill && improveTarget) {
+          const updated = skill as unknown as SkillSummary;
+          setSkills((prev) => prev.map((item) => item.name === name ? { ...item, ...updated } : item));
+          setCatalog((prev) => prev.map((item) => item.name === name ? { ...item, ...updated } : item));
+        }
+        await Promise.all([loadInstalled(true), loadCatalog(true)]);
+      }
+    } catch (e) {
+      const message = (e as Error).message || t("skillImproveFailed");
+      setImproveActivationError(message);
+      notify(message, true);
+    } finally {
+      setImproveApproving(false);
+    }
+  };
+
+  const openVersions = useCallback(async (target: SkillTarget) => {
+    if (busyToggle !== null) return;
+    closeDetailForAction();
+    const requestId = ++versionsReqRef.current;
+    setVersionsTarget(target);
+    setVersionsLoading(true);
+    setVersionsError("");
+    setVersions([]);
+    setRollbackOpen(false);
+    setRollbackError("");
+    try {
+      if (typeof api.skillVersions !== "function") throw new Error(t("errorOccurred"));
+      const res = await api.skillVersions(target.name);
+      if (requestId !== versionsReqRef.current) return;
+      setVersions(Array.isArray(res?.versions) ? res.versions.map(normalizeVersion).filter((v): v is SkillVersion => v !== null) : []);
+    } catch (e) {
+      if (requestId !== versionsReqRef.current) return;
+      setVersionsError((e as Error).message || t("errorOccurred"));
+    } finally {
+      if (requestId === versionsReqRef.current) setVersionsLoading(false);
+    }
+  }, [busyToggle, closeDetailForAction, t]);
+
+  const closeVersions = useCallback(() => {
+    if (rollbackBusy) return;
+    versionsReqRef.current += 1;
+    setVersionsTarget(null);
+    setVersionsLoading(false);
+    setVersionsError("");
+    setVersions([]);
+    setRollbackOpen(false);
+    setRollbackError("");
+  }, [rollbackBusy]);
+
+  const reloadVersions = useCallback(async (name: string) => {
+    if (typeof api.skillVersions !== "function") return;
+    try {
+      const res = await api.skillVersions(name);
+      setVersions(Array.isArray(res?.versions) ? res.versions.map(normalizeVersion).filter((v): v is SkillVersion => v !== null) : []);
+    } catch (e) {
+      setVersionsError((e as Error).message || t("errorOccurred"));
+    }
+  }, []);
+
+  const confirmRollback = async () => {
+    if (!versionsTarget || rollbackBusy) return;
+    setRollbackBusy(true);
+    setRollbackError("");
+    try {
+      if (typeof api.rollbackSkill !== "function") throw new Error(t("errorOccurred"));
+      const res: SkillRollbackResponse = await api.rollbackSkill(versionsTarget.name);
+      const restored = res?.skill;
+      if (restored && restored.name) {
+        setSkills((prev) => prev.map((item) => item.name === restored.name ? { ...item, ...restored } : item));
+        setCatalog((prev) => prev.map((item) => item.name === restored.name ? { ...item, ...restored } : item));
+      }
+      notify(t("skillRollbackDone"));
+      setRollbackOpen(false);
+      await reloadVersions(versionsTarget.name);
+      await Promise.all([loadInstalled(true), loadCatalog(true)]);
+    } catch (e) {
+      const message = (e as Error).message || t("skillRollbackFailed");
+      setRollbackError(message);
+      notify(message, true);
+    } finally {
+      setRollbackBusy(false);
+    }
+  };
 
   const startUpdate = useCallback((target: SkillTarget) => {
     if (busyToggle !== null || updatingTarget !== null) return;
@@ -551,6 +757,12 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
   };
 
   const selectedTools = form.tools.split(",").map((x) => x.trim()).filter(Boolean);
+  const improvingRow = improveTarget && improveLoading ? improveTarget.key : null;
+  const versionsSummary = versionsTarget
+    ? [...skills, ...catalog].find((item) => item.name === versionsTarget.name && (item.path === versionsTarget.path || !versionsTarget.path))
+      || [...skills, ...catalog].find((item) => item.name === versionsTarget.name)
+    : null;
+  const versionsBuiltin = versionsSummary ? isBuiltinSkill(versionsSummary) : false;
 
   const revokedNames = useMemo(() => new Set(revoked.map((entry) => entry.name).filter(Boolean)), [revoked]);
   const ambiguousNames = useMemo(() => ambiguousSkillNames([...skills, ...catalog]), [skills, catalog]);
@@ -971,6 +1183,32 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                                 >
                                   {t("showDetails")}
                                 </button>
+                                {!builtin && typeof api.improveSkill === "function" && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() => { void openImprove(target); }}
+                                    disabled={busyToggle !== null || improvingRow === rowKey}
+                                    aria-label={`${t("skillImprove")}: ${s.name}`}
+                                    title={t("skillImprove")}
+                                  >
+                                    {improvingRow === rowKey ? <Spinner /> : <Sparkles size={13} aria-hidden="true" />}
+                                    {t("skillImprove")}
+                                  </button>
+                                )}
+                                {typeof api.skillVersions === "function" && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() => { void openVersions(target); }}
+                                    disabled={busyToggle !== null}
+                                    aria-label={`${t("skillVersions")}: ${s.name}`}
+                                    title={t("skillVersions")}
+                                  >
+                                    <HistoryIcon size={13} aria-hidden="true" />
+                                    {t("skillVersions")}
+                                  </button>
+                                )}
                                 {!builtin && (
                                   <button
                                     type="button"
@@ -1270,6 +1508,28 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                   <RefreshCw size={13} aria-hidden="true" /> {t("skillUpdate")}
                 </button>
               )}
+              {!detailBuiltin && typeof api.improveSkill === "function" && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => { if (detailTarget) void openImprove(detailTarget); }}
+                  disabled={busyToggle !== null || !detailTarget}
+                  aria-label={`${t("skillImprove")}: ${detail.name}`}
+                >
+                  <Sparkles size={13} aria-hidden="true" /> {t("skillImprove")}
+                </button>
+              )}
+              {typeof api.skillVersions === "function" && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => { if (detailTarget) void openVersions(detailTarget); }}
+                  disabled={busyToggle !== null || !detailTarget}
+                  aria-label={`${t("skillVersions")}: ${detail.name}`}
+                >
+                  <HistoryIcon size={13} aria-hidden="true" /> {t("skillVersions")}
+                </button>
+              )}
               {!detailBuiltin && (
                 <button
                   type="button"
@@ -1427,6 +1687,206 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
           notify={notify}
         />
       )}
+
+      <Modal
+        open={improveTarget !== null}
+        title={`${t("skillImproveTitle")}: ${improveTarget?.name || ""}`}
+        onClose={closeImprove}
+        maxWidth={720}
+      >
+        <div className="skill-improve-box">
+          {improveLoading && (
+            <div className="skill-detail-loading" role="status" aria-live="polite">
+              <Spinner /><span>{t("skillImproving")}</span>
+            </div>
+          )}
+          {improveError && !improveLoading && (
+            <>
+              <div className="inline-alert error" role="alert" style={{ alignItems: "flex-start" }}>
+                <AlertTriangle size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                <div className="grow">
+                  <strong>{t("skillImproveFailed")}</strong>
+                  <span dir="auto" style={{ overflowWrap: "anywhere" }}>{improveError}</span>
+                </div>
+              </div>
+              <div className="import-actions">
+                <button type="button" className="btn" onClick={closeImprove}>{t("close")}</button>
+                <button type="button" className="btn btn-primary" onClick={() => { if (improveTarget) void openImprove(improveTarget); }}>
+                  <RefreshCw size={14} aria-hidden="true" /> {t("retry")}
+                </button>
+              </div>
+            </>
+          )}
+          {improveResult && !improveLoading && (
+            <>
+              <p className="field-hint" role="note">{t("skillImproveHint")}</p>
+              <div className="skill-chip-row">
+                <span className="badge badge-accent">{t("learningDraftKindImprovement")}</span>
+                {improveResult.base_version && <span className="badge mono" dir="ltr">{t("skillImproveBaseVersion")}: v{improveResult.base_version}</span>}
+                {typeof improveResult.evidence_count === "number" && (
+                  <span className="badge mono" dir="ltr">{t("skillImproveEvidence")}: {improveResult.evidence_count}</span>
+                )}
+                <span className="badge mono">{t("skillImproveDraft")}: #{improveResult.draft.id}</span>
+              </div>
+              {improveResult.draft.description && (
+                <div className="field">
+                  <span className="label">{t("skillImproveDescription")}</span>
+                  <p dir="auto" className="skill-detail-desc">{improveResult.draft.description}</p>
+                </div>
+              )}
+              <div className="field">
+                <span className="label">{t("skillImproveDiff")}</span>
+                <pre className="skill-diff" dir="ltr">{(improveResult.diff || improveResult.draft.diff || "").trim() || "—"}</pre>
+              </div>
+              <div className="field">
+                <span className="label">{t("skillImproveInstructions")}</span>
+                <pre className="learning-draft-instructions" dir="auto">{improveResult.draft.instructions || t("learningDraftInstructionsEmpty")}</pre>
+              </div>
+              {improveActivationNotice && (
+                <div className="inline-alert ok" role="status" aria-live="polite">
+                  <CheckCircle2 size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div className="grow"><span dir="auto">{improveActivationNotice}</span></div>
+                </div>
+              )}
+              {improveActivationError && (
+                <div className="inline-alert error" role="alert" style={{ alignItems: "flex-start" }}>
+                  <AlertTriangle size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div className="grow">
+                    <strong>{t("skillImproveActivationFailed")}</strong>
+                    <span dir="auto" style={{ overflowWrap: "anywhere" }}>{improveActivationError}</span>
+                  </div>
+                </div>
+              )}
+              {!improveActivationNotice && (
+                <>
+                  <div className="field">
+                    <label className="label" htmlFor={`${uid}-improve-reason`}>{t("skillImproveReasonLabel")}</label>
+                    <textarea
+                      id={`${uid}-improve-reason`}
+                      className="textarea"
+                      style={{ minHeight: 76 }}
+                      dir="auto"
+                      value={improveReason}
+                      maxLength={500}
+                      disabled={improveApproving}
+                      aria-invalid={Boolean(improveReasonError)}
+                      onChange={(event) => { setImproveReason(event.target.value); if (improveReasonError) setImproveReasonError(""); }}
+                    />
+                    {improveReasonError && <div className="field-error" role="alert">{improveReasonError}</div>}
+                  </div>
+                  <div className="import-actions">
+                    <button type="button" className="btn" onClick={closeImprove} disabled={improveApproving}>{t("cancel")}</button>
+                    <button type="button" className="btn btn-primary" onClick={() => { void approveImprovement(); }} disabled={improveApproving}>
+                      {improveApproving ? <Spinner /> : <CheckCircle2 size={15} aria-hidden="true" />}
+                      {improveApproving ? t("skillImproveApproving") : t("skillImproveApprove")}
+                    </button>
+                  </div>
+                </>
+              )}
+              {improveActivationNotice && (
+                <div className="import-actions">
+                  <button type="button" className="btn btn-primary" onClick={closeImprove}>{t("close")}</button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={versionsTarget !== null}
+        title={`${t("skillVersionsTitle")}: ${versionsTarget?.name || ""}`}
+        onClose={closeVersions}
+        maxWidth={680}
+      >
+        <div className="skill-improve-box">
+          <p className="field-hint">{t("skillVersionsHint")}</p>
+          {versionsLoading ? (
+            <div className="skill-detail-loading" role="status" aria-live="polite">
+              <Spinner /><span>{t("skillVersionsLoading")}</span>
+            </div>
+          ) : versionsError ? (
+            <ErrorState message={versionsError} onRetry={() => { if (versionsTarget) void openVersions(versionsTarget); }} />
+          ) : versions.length === 0 ? (
+            <div className="empty-state learning-empty">
+              <HistoryIcon size={24} aria-hidden="true" />
+              <strong>{t("skillVersionsEmpty")}</strong>
+            </div>
+          ) : (
+            <>
+              <div className="skill-chip-row">
+                <span className="badge">{versions.length} {t("skillVersionsCount")}</span>
+                {!versionsBuiltin && typeof api.rollbackSkill === "function" && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => { setRollbackError(""); setRollbackOpen(true); }}
+                    disabled={rollbackBusy}
+                  >
+                    <RotateCcw size={14} aria-hidden="true" /> {t("skillRollback")}
+                  </button>
+                )}
+              </div>
+              <ul className="skill-version-list">
+                {versions.map((version, index) => (
+                  <li key={version.id} className="skill-version-item">
+                    <div className="skill-chip-row">
+                      <span className="badge badge-accent mono" dir="ltr">v{version.version || "—"}</span>
+                      {index === 0 && <span className="badge badge-ok">{t("skillRollbackLatest")}</span>}
+                      {version.created_at ? (
+                        <span className="memory-history-time"><HistoryIcon size={13} aria-hidden="true" /> {t("skillVersionSavedAt")}: {formatVersionDate(version.created_at, lang)}</span>
+                      ) : null}
+                      {version.source_draft_id ? (
+                        <span className="badge mono" dir="ltr">{t("skillVersionDraftSource")}: #{version.source_draft_id}</span>
+                      ) : null}
+                    </div>
+                    {version.description && <p className="field-hint" dir="auto">{version.description}</p>}
+                    <details className="memory-evidence-details">
+                      <summary>{t("skillVersionInstructions")}</summary>
+                      <pre className="learning-draft-instructions" dir="auto">{version.instructions?.trim() ? version.instructions : t("skillVersionNoInstructions")}</pre>
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <div className="import-actions">
+            <button type="button" className="btn" onClick={closeVersions} disabled={rollbackBusy}>{t("close")}</button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={rollbackOpen}
+        title={t("skillRollbackTitle")}
+        onClose={() => { if (!rollbackBusy) setRollbackOpen(false); }}
+        maxWidth={460}
+      >
+        <div className="access-form">
+          <p>{t("skillRollbackConfirm")}</p>
+          {versions[0] && (
+            <div className="skill-version-item">
+              <span className="badge badge-accent mono" dir="ltr">v{versions[0].version || "—"}</span>
+              <p className="field-hint mono" dir="ltr">#{versions[0].id}</p>
+            </div>
+          )}
+          {rollbackError && (
+            <div className="inline-alert error" role="alert" style={{ alignItems: "flex-start" }}>
+              <AlertTriangle size={17} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+              <div className="grow">
+                <strong>{t("skillRollbackFailed")}</strong>
+                <span dir="auto" style={{ overflowWrap: "anywhere" }}>{rollbackError}</span>
+              </div>
+            </div>
+          )}
+          <div className="import-actions">
+            <button type="button" className="btn" onClick={() => setRollbackOpen(false)} disabled={rollbackBusy}>{t("cancel")}</button>
+            <button type="button" className="btn btn-danger" onClick={() => { void confirmRollback(); }} disabled={rollbackBusy}>
+              {rollbackBusy ? <Spinner /> : <RotateCcw size={15} aria-hidden="true" />} {t("skillRollbackSubmit")}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

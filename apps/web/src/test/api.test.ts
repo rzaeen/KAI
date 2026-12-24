@@ -427,3 +427,186 @@ describe("Wave D session previews and authenticated media file API", () => {
     }
   });
 });
+
+describe("workspace API contracts (threads / rooms / terminals / admin)", () => {
+  it("calls thread, room, terminal and admin endpoints with expected methods, paths and payloads", async () => {
+    localStorage.clear();
+    setToken("tok-ws");
+    const calls: { url: string; method: string; body?: string }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method || "GET", body: typeof init?.body === "string" ? init.body : undefined });
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      await api.botThreads("default");
+      await api.botThreads("default", false);
+      await api.createThread("default", { title: "موضوع" });
+      await api.thread(5);
+      await api.updateThread(5, { title: "جديد", state: "done" });
+      await api.archiveThread(5);
+      await api.sendThreadMessage(5, { text: "مرحبا", agent_mode: true });
+      await api.rooms();
+      await api.createRoom({ title: "غرفة", member_ids: ["default"] });
+      await api.room(2);
+      await api.updateRoom(2, { title: "غرفة 2", revision: 3 });
+      await api.addRoomMember(2, { bot_id: "helper", revision: 4 });
+      await api.removeRoomMember(2, "helper", 5);
+      await api.roomMessages(2, 50, 9);
+      await api.sendRoomMessage(2, { text: "@helper مرحبا", sender_type: "user", sender_id: "user" });
+      await api.roomMemory(2);
+      await api.addRoomMemory(2, { content: "قرار", kind: "fact", tags: "x", created_by: "user", confirm: true });
+      await api.deleteRoomMemory(2, 7);
+      await api.terminalTree();
+      await api.createTerminal({ device: "local", folder: "/ws", command: "bash" });
+      await api.terminal("t1");
+      await api.deleteTerminal("t1");
+      await api.terminalInput("t1", "ls\n");
+      await api.terminalResize("t1", 120, 40);
+      await api.terminalOutput("t1");
+      await api.usageSummary(30);
+      await api.backupPreview();
+      await api.commandShortcuts();
+      expect(api.terminalStreamUrl("t/1")).toContain("/api/terminals/t%2F1/stream?token=tok-ws");
+
+      const expectCall = (index: number, method: string, fragment: string) => {
+        expect(calls[index].method).toBe(method);
+        expect(calls[index].url).toContain(fragment);
+      };
+      expectCall(0, "GET", "/api/bots/default/threads?include_archived=true");
+      expectCall(1, "GET", "/api/bots/default/threads?include_archived=false");
+      expectCall(2, "POST", "/api/bots/default/threads");
+      expect(JSON.parse(calls[2].body || "{}")).toEqual({ title: "موضوع" });
+      expectCall(3, "GET", "/api/threads/5");
+      expectCall(4, "PATCH", "/api/threads/5");
+      expect(JSON.parse(calls[4].body || "{}")).toEqual({ title: "جديد", state: "done" });
+      expectCall(5, "DELETE", "/api/threads/5");
+      expectCall(6, "POST", "/api/threads/5/messages");
+      expect(JSON.parse(calls[6].body || "{}")).toEqual({ text: "مرحبا", agent_mode: true });
+      expectCall(7, "GET", "/api/rooms");
+      expectCall(8, "POST", "/api/rooms");
+      expect(JSON.parse(calls[8].body || "{}")).toEqual({ title: "غرفة", member_ids: ["default"] });
+      expectCall(9, "GET", "/api/rooms/2");
+      expectCall(10, "PATCH", "/api/rooms/2");
+      expect(JSON.parse(calls[10].body || "{}")).toEqual({ title: "غرفة 2", revision: 3 });
+      expectCall(11, "POST", "/api/rooms/2/members");
+      expect(JSON.parse(calls[11].body || "{}")).toEqual({ bot_id: "helper", revision: 4 });
+      expectCall(12, "DELETE", "/api/rooms/2/members/helper?revision=5");
+      expectCall(13, "GET", "/api/rooms/2/messages?limit=50&after_id=9");
+      expectCall(14, "POST", "/api/rooms/2/messages");
+      expect(JSON.parse(calls[14].body || "{}")).toEqual({ text: "@helper مرحبا", sender_type: "user", sender_id: "user" });
+      expectCall(15, "GET", "/api/rooms/2/memory");
+      expectCall(16, "POST", "/api/rooms/2/memory");
+      expect(JSON.parse(calls[16].body || "{}")).toEqual({ content: "قرار", kind: "fact", tags: "x", created_by: "user", confirm: true });
+      expectCall(17, "DELETE", "/api/rooms/2/memory/7?confirm=true");
+      expectCall(18, "GET", "/api/terminals/tree");
+      expectCall(19, "POST", "/api/terminals");
+      expect(JSON.parse(calls[19].body || "{}")).toEqual({ device: "local", folder: "/ws", command: "bash" });
+      expectCall(20, "GET", "/api/terminals/t1");
+      expectCall(21, "DELETE", "/api/terminals/t1");
+      expectCall(22, "POST", "/api/terminals/t1/input");
+      expect(JSON.parse(calls[22].body || "{}")).toEqual({ data: "ls\n" });
+      expectCall(23, "POST", "/api/terminals/t1/resize");
+      expect(JSON.parse(calls[23].body || "{}")).toEqual({ cols: 120, rows: 40 });
+      expectCall(24, "GET", "/api/terminals/t1/output");
+      expectCall(25, "GET", "/api/usage/summary?days=30");
+      expectCall(26, "GET", "/api/backup/preview");
+      expectCall(27, "GET", "/api/commands/shortcuts");
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+});
+
+describe("Wave E API contracts (smart memory / instincts / bench / curator)", () => {
+  it("calls all Wave E endpoints with exact methods, paths and payloads", async () => {
+    localStorage.clear();
+    setToken("tok-wave-e");
+    const calls: { url: string; method: string; body?: string }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), method: init?.method || "GET", body: typeof init?.body === "string" ? init.body : undefined });
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      await api.searchMemories("مختصرة", "global");
+      await api.memoryEmbeddingsStatus();
+      await api.memoryEmbeddingsBackfill({ limit: 25 });
+      await api.memoryConflicts("pending");
+      await api.resolveMemoryConflict(7, { action: "merge", confirm: true, merged_content: "نص" });
+      await api.memoryReflect();
+      await api.memoryReflect({ days: 14, limit: 3 });
+      await api.memoryBlocks();
+      await api.createMemoryBlock({ kind: "project", title: "KAI", content: "محتوى" });
+      await api.updateMemoryBlock(4, { title: "جديد", content: "محدث" });
+      await api.deleteMemoryBlock(4);
+      await api.memoryGraph("KAI");
+      await api.memoryGraphAddEntity({ name: "KAI", kind: "project" });
+      await api.memoryGraphDeleteEntity(11);
+      await api.memoryGraphAddRelation({ source: "KAI", target: "React", relation_type: "uses" });
+      await api.memoryGraphDeleteRelation(21);
+      await api.instincts("pending");
+      await api.createInstinct({ text: "اقرأ أولاً", tags: ["سلامة"], scope: "global", confidence: 0.7 });
+      await api.updateInstinct(1, { text: "محدث", tags: ["سلامة"] });
+      await api.reviewInstinct(1, "active");
+      await api.deleteInstinct(1);
+      await api.extractInstincts(5);
+      await api.benchSuites();
+      await api.benchRun({ suite: "local", mock: true, limit: 2 });
+      await api.benchRuns(10, "local");
+      await api.improveSkill("local-notes");
+      await api.skillVersions("local-notes");
+      await api.rollbackSkill("local-notes");
+
+      const expectCall = (index: number, method: string, fragment: string) => {
+        expect(calls[index].method).toBe(method);
+        expect(calls[index].url).toContain(fragment);
+      };
+      expectCall(0, "GET", "/api/memories/search?q=%D9%85%D8%AE%D8%AA%D8%B5%D8%B1%D8%A9&scope=global");
+      expectCall(1, "GET", "/api/memories/embeddings/status");
+      expectCall(2, "POST", "/api/memories/embeddings/backfill");
+      expect(JSON.parse(calls[2].body || "{}")).toEqual({ limit: 25 });
+      expectCall(3, "GET", "/api/memories/conflicts?status=pending");
+      expectCall(4, "POST", "/api/memories/conflicts/7/resolve");
+      expect(JSON.parse(calls[4].body || "{}")).toEqual({ action: "merge", confirm: true, merged_content: "نص" });
+      expectCall(5, "POST", "/api/memories/reflect");
+      expect(calls[5].body).toBeUndefined();
+      expectCall(6, "POST", "/api/memories/reflect");
+      expect(JSON.parse(calls[6].body || "{}")).toEqual({ days: 14, limit: 3 });
+      expectCall(7, "GET", "/api/memory-blocks");
+      expectCall(8, "POST", "/api/memory-blocks");
+      expect(JSON.parse(calls[8].body || "{}")).toEqual({ kind: "project", title: "KAI", content: "محتوى" });
+      expectCall(9, "PATCH", "/api/memory-blocks/4");
+      expect(JSON.parse(calls[9].body || "{}")).toEqual({ title: "جديد", content: "محدث" });
+      expectCall(10, "DELETE", "/api/memory-blocks/4");
+      expectCall(11, "GET", "/api/memories/graph?query=KAI");
+      expectCall(12, "POST", "/api/memories/graph/entities");
+      expect(JSON.parse(calls[12].body || "{}")).toEqual({ name: "KAI", kind: "project" });
+      expectCall(13, "DELETE", "/api/memories/graph/entities/11");
+      expectCall(14, "POST", "/api/memories/graph/relations");
+      expect(JSON.parse(calls[14].body || "{}")).toEqual({ source: "KAI", target: "React", relation_type: "uses" });
+      expectCall(15, "DELETE", "/api/memories/graph/relations/21");
+      expectCall(16, "GET", "/api/instincts?status=pending");
+      expectCall(17, "POST", "/api/instincts");
+      expect(JSON.parse(calls[17].body || "{}")).toEqual({ text: "اقرأ أولاً", tags: ["سلامة"], scope: "global", confidence: 0.7 });
+      expectCall(18, "PATCH", "/api/instincts/1");
+      expect(JSON.parse(calls[18].body || "{}")).toEqual({ text: "محدث", tags: ["سلامة"] });
+      expectCall(19, "POST", "/api/instincts/1/review");
+      expect(JSON.parse(calls[19].body || "{}")).toEqual({ decision: "active" });
+      expectCall(20, "DELETE", "/api/instincts/1");
+      expectCall(21, "POST", "/api/instincts/extract");
+      expect(JSON.parse(calls[21].body || "{}")).toEqual({ limit: 5 });
+      expectCall(22, "GET", "/api/bench/suites");
+      expectCall(23, "POST", "/api/bench/run");
+      expect(JSON.parse(calls[23].body || "{}")).toEqual({ suite: "local", mock: true, limit: 2 });
+      expectCall(24, "GET", "/api/bench/runs?limit=10&suite=local");
+      expectCall(25, "POST", "/api/skills/local-notes/improve");
+      expectCall(26, "GET", "/api/skills/local-notes/versions");
+      expectCall(27, "POST", "/api/skills/local-notes/rollback");
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+});

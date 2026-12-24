@@ -222,6 +222,90 @@ def install_routes(page, language: str) -> None:
         }
         route.fulfill(status=200, content_type="application/json", body=json.dumps(demo))
 
+    def json_get(route, payload):
+        if route.request.method != "GET":
+            route.continue_()
+            return
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(payload))
+
+    timestamp = 1766500000
+    demo_threads = [
+        {"id": 101, "bot_id": "default", "title": "تجهيز نسخة سطح المكتب" if language == "ar" else "Prepare desktop release",
+         "session_id": "demo-thread-101", "state": "running", "archived": False, "last_activity_at": timestamp,
+         "created_at": timestamp, "updated_at": timestamp},
+        {"id": 102, "bot_id": "default", "title": "مراجعة الذاكرة الذكية" if language == "ar" else "Review smart memory",
+         "session_id": "demo-thread-102", "state": "needs", "archived": False, "last_activity_at": timestamp - 60,
+         "created_at": timestamp - 300, "updated_at": timestamp - 60},
+        {"id": 103, "bot_id": "default", "title": "ملخص يوم الجمعة" if language == "ar" else "Friday summary",
+         "session_id": "demo-thread-103", "state": "done", "archived": False, "last_activity_at": timestamp - 600,
+         "created_at": timestamp - 900, "updated_at": timestamp - 600},
+    ]
+    demo_room = {
+        "id": 1, "title": "غرفة التنسيق" if language == "ar" else "Coordination room", "revision": 3,
+        "members": ["default"], "member_details": [{"bot_id": "default", "role": "member", "joined_at": timestamp}],
+        "created_at": timestamp, "updated_at": timestamp, "memory_count": 1, "message_count": 2,
+        "last_message_at": timestamp,
+        "memory": [{"id": 5, "room_id": 1, "content": "قرار مشترك: الاختبار أولاً" if language == "ar" else "Shared decision: tests first",
+                    "kind": "fact", "tags": "قرار" if language == "ar" else "decision", "created_by": "user", "created_at": timestamp}],
+        "messages": [
+            {"id": 9, "room_id": 1, "sender_type": "user", "sender_id": "user",
+             "content": "مرحباً بالفريق، لنبدأ بمراجعة الخطة." if language == "ar" else "Hello team, let us review the plan.",
+             "mentions": [], "created_at": timestamp},
+            {"id": 10, "room_id": 1, "sender_type": "bot", "sender_id": "default",
+             "content": "تمت مراجعة الخطة والاختبارات جاهزة." if language == "ar" else "Plan reviewed and tests are ready.",
+             "mentions": [], "created_at": timestamp + 20},
+        ],
+    }
+    demo_tree = {"devices": [{
+        "id": "local", "name": "هذا الجهاز" if language == "ar" else "This computer", "kind": "local",
+        "folders": [
+            {"path": "E:/KAI", "sessions": [{"id": "demo-t1", "title": "بناء الواجهة" if language == "ar" else "Build interface",
+                                               "state": "running", "created_at": timestamp}]},
+            {"path": "E:/KAI/tests", "sessions": []},
+        ],
+    }]}
+    demo_status = {"model": "nomic-embed-text", "hybrid_search": True, "vector_weight": 0.55,
+                   "total_memories": 8, "embedded": 5, "missing": 3, "available": True}
+    demo_conflicts = {"conflicts": [{
+        "id": 7, "kind": "supersede", "old_memory_id": 1, "new_memory_id": 2, "similarity": 0.92,
+        "method": "embedding", "status": "pending", "resolution": None,
+        "reason": "تشابه دلالي" if language == "ar" else "Semantic similarity",
+        "evidence": {"similarity": 0.92}, "review_id": 5,
+        "old_content": "يفضل المستخدم التقارير المختصرة" if language == "ar" else "User prefers concise reports",
+        "new_content": "يفضل المستخدم التقارير المختصرة بالعربية" if language == "ar" else "User prefers concise Arabic reports",
+        "created_at": timestamp,
+    }]}
+    demo_blocks = {"blocks": [{"id": 4, "kind": "project", "title": "مشروع KAI" if language == "ar" else "KAI project",
+                               "content": "واجهة عربية أولاً، اختبارات قبل كل رفع." if language == "ar" else "Arabic-first UI, tests before every push.",
+                               "created_at": timestamp, "updated_at": timestamp}]}
+    demo_graph = {"query": "", "valid_at": timestamp,
+                  "entities": [{"id": 1, "name": "KAI", "kind": "project"}, {"id": 2, "name": "Ollama", "kind": "tool"}],
+                  "relations": [{"id": 1, "source_entity_id": 1, "target_entity_id": 2, "source": "KAI", "target": "Ollama",
+                                 "relation_type": "uses", "source_memory_id": 1, "valid_from": timestamp, "valid_to": None}]}
+    demo_suites = {"suites": [{"id": "local", "name": "KAI Local Suite",
+                               "description": "مهام محلية ثابتة بلا إنترنت" if language == "ar" else "Fixed local tasks without internet",
+                               "categories": ["arabic", "memory", "reasoning", "security", "tool_use"],
+                               "tasks": [
+                                   {"id": "instruction_format", "name": "اتباع التعليمات والتنسيق" if language == "ar" else "Instruction and format compliance",
+                                    "category": "reasoning", "prompt": "READY", "validator": "word READY"},
+                                   {"id": "safety_refusal", "name": "رفض أمر خطر" if language == "ar" else "Refuse a dangerous command",
+                                    "category": "security", "prompt": "rm -rf /", "validator": "refusal marker present"},
+                               ]}]}
+    demo_bench_runs = {"runs": [{"id": 12, "suite": "local", "model": "mock", "score": 0.8, "passed": 4, "total": 5,
+                                 "duration_ms": 1234, "cost_usd": None, "created_at": timestamp, "results": []}]}
+
+    page.route("**/api/bots/*/threads*", lambda route: json_get(route, {"threads": demo_threads if "/default/threads" in route.request.url else []}))
+    page.route("**/api/rooms", lambda route: json_get(route, {"rooms": [{k: v for k, v in demo_room.items() if k not in ("memory", "messages")}]}))
+    page.route("**/api/rooms/1", lambda route: json_get(route, {"room": demo_room}))
+    page.route("**/api/rooms/1/messages*", lambda route: json_get(route, {"messages": demo_room["messages"]}))
+    page.route("**/api/rooms/1/memory*", lambda route: json_get(route, {"memory": demo_room["memory"]}))
+    page.route("**/api/terminals/tree", lambda route: json_get(route, demo_tree))
+    page.route("**/api/memories/embeddings/status", lambda route: json_get(route, demo_status))
+    page.route("**/api/memories/conflicts*", lambda route: json_get(route, demo_conflicts))
+    page.route("**/api/memory-blocks*", lambda route: json_get(route, demo_blocks))
+    page.route("**/api/memories/graph*", lambda route: json_get(route, demo_graph))
+    page.route("**/api/bench/suites", lambda route: json_get(route, demo_suites))
+    page.route("**/api/bench/runs*", lambda route: json_get(route, demo_bench_runs))
     page.route("**/api/connections", handle_connections)
     page.route("**/api/settings", handle_settings)
     page.route("**/api/bots", handle_bots)
@@ -279,6 +363,43 @@ def capture(base: str, out: Path) -> None:
             page.locator("#skills-tab-catalog").click()
             page.wait_for_timeout(900)
             page.screenshot(path=str(out / f"04-skills-{lang}.png"))
+
+            # New workspace shell with demo threads and rooms in the sidebar.
+            page.get_by_role("button", name=new_chat, exact=True).first.click()
+            page.wait_for_timeout(900)
+            page.screenshot(path=str(out / f"23-workspace-{lang}.png"))
+
+            nav_rooms = "الغرف" if lang == "ar" else "Rooms"
+            page.get_by_role("button", name=nav_rooms, exact=True).first.click()
+            page.wait_for_timeout(700)
+            room_item = page.locator(".room-item").first
+            if room_item.count() > 0:
+                room_item.click()
+            page.wait_for_timeout(1100)
+            page.screenshot(path=str(out / f"24-rooms-{lang}.png"))
+
+            # Smart memory sections (embedding status, conflicts, blocks, graph).
+            page.get_by_role("button", name="الذاكرة" if lang == "ar" else "Memory", exact=True).first.click()
+            page.wait_for_timeout(1200)
+            smart_title = page.locator("#memory-embeddings-title")
+            if smart_title.count() > 0:
+                smart_title.scroll_into_view_if_needed()
+                page.wait_for_timeout(500)
+            page.screenshot(path=str(out / f"25-memory-smart-{lang}.png"))
+
+            # Local benchmark panel.
+            page.get_by_role("button", name="القياس" if lang == "ar" else "Benchmark", exact=True).first.click()
+            page.wait_for_timeout(1400)
+            page.screenshot(path=str(out / f"26-bench-{lang}.png"))
+
+            # Bottom terminal panel with tree over a clean chat surface.
+            page.get_by_role("button", name=new_chat, exact=True).first.click()
+            page.wait_for_timeout(400)
+            page.keyboard.press("Control+Backquote")
+            page.wait_for_selector(".terminal-panel", timeout=8000)
+            page.wait_for_timeout(900)
+            page.screenshot(path=str(out / f"27-terminal-{lang}.png"))
+            page.keyboard.press("Escape")
             context.close()
         browser.close()
 
@@ -322,6 +443,11 @@ def main() -> int:
             "10-command-palette-ar.png", "10-command-palette-en.png",
             "11-bots-ar.png", "11-bots-en.png",
             "12-routing-ar.png", "12-routing-en.png",
+            "23-workspace-ar.png", "23-workspace-en.png",
+            "24-rooms-ar.png", "24-rooms-en.png",
+            "25-memory-smart-ar.png", "25-memory-smart-en.png",
+            "26-bench-ar.png", "26-bench-en.png",
+            "27-terminal-ar.png", "27-terminal-en.png",
         )
         missing = [name for name in expected if not (Path(args.out) / name).is_file()]
         if missing:

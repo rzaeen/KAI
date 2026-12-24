@@ -96,6 +96,12 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     # Recovery & inspection
     CommandSpec("/rollback", "/rollback [name]", "استرجاع لقطة git بعد تأكيد (إن كانت مساحة العمل مستودعاً) · Apply a git snapshot after confirmation", "recovery"),
     CommandSpec("/snapshot", "/snapshot [name]", "لقطة git مؤقتة بعد تأكيد (إن كانت مساحة العمل مستودعاً) · Create a git snapshot after confirmation", "recovery"),
+    CommandSpec("/threads", "/threads [all]", "مواضيع البوتات بحالاتها الحية (كانبان) · Bot threads board", "sessions"),
+    CommandSpec("/thread", "/thread <id|new [title]>", "فتح موضوع أو إنشاء موضوع جديد دون فقدان المسودة · Open or create a bot thread", "sessions"),
+    CommandSpec("/rooms", "/rooms", "الغرف متعددة البوتات · Multi-bot rooms", "sessions"),
+    CommandSpec("/room", "/room <id|new [title]>", "فتح غرفة أو إنشاؤها وإرسال رسالة/إشارة @بوت · Open/create a room", "sessions"),
+    CommandSpec("/terminal", "/terminal [id|new [device]]", "عرض شجرة الطرفيات وفتح جلسة · Show terminal tree or open a session", "sessions"),
+    CommandSpec("/tasks", "/tasks", "المهام المجدولة والخطط الحقيقية · Real scheduled tasks and plans", "automation"),
     CommandSpec("/diff", "/diff", "فروقات git الحقيقية في مساحة العمل · Real git diff summary", "recovery"),
     CommandSpec("/save", "/save [json|md]", "تصدير الجلسة عبر مسار التصدير القائم · Export session through existing export path", "recovery"),
     CommandSpec("/usage", "/usage", "التوكنز والتكلفة الحقيقية من run_costs/usage · Real tokens/cost from run_costs/usage", "recovery"),
@@ -781,7 +787,10 @@ class TuiController:
         self.container = container
         self.notify = notify or (lambda: None)
         self.session_id = str(session_id or uuid.uuid4().hex[:16])
-        self.view = "dashboard"  # dashboard | chat
+        self.view = "dashboard"  # dashboard | chat | threads | rooms | terminal
+        self.active_thread_id: int | None = None
+        self.active_room_id: int | None = None
+        self.active_terminal_id: str | None = None
         self.messages: list[TuiMessage] = []
         self.selector: ToolSelectorState | None = None
         self.pending_approval: PendingApproval | None = None
@@ -1177,6 +1186,27 @@ class TuiController:
             self.notice = "هناك عملية جارية · A run is already in progress"
             self._notify()
             return self._current_assistant() or TuiMessage(role="assistant")
+        if self.view == "rooms" and self.active_room_id is not None and str(text or "").strip() and not str(text).lstrip().startswith("/"):
+            workspace = self._workspace()
+            if workspace is None:
+                self.notice = "خدمة الغرف غير متاحة · Room service unavailable"
+                self._notify()
+                return TuiMessage(role="assistant", content=self.notice)
+            self._add_user(str(text))
+            try:
+                result = await workspace.post_room_message(int(self.active_room_id), str(text))
+                replies = result.get("replies") or []
+                reply_text = "\n".join(str(r.get("content") or "") for r in replies) or "—"
+                assistant = TuiMessage(role="assistant", content=reply_text)
+                self.messages.append(assistant)
+                self.notice = f"غرفة #{self.active_room_id} · {len(replies)} رد"
+                self._notify()
+                return assistant
+            except Exception as exc:
+                self.notice = f"تعذر إرسال رسالة الغرفة · Room send failed ({type(exc).__name__})"
+                self._add_system(self.notice, error=True)
+                self._notify()
+                return TuiMessage(role="assistant", content="", error=type(exc).__name__)
         self.view = "chat"
         self.running = True
         self.last_status = "working"
@@ -2227,6 +2257,230 @@ class TuiController:
         self.view = "chat"
         self.notice = f"تم إنشاء فرع · Branched {old_sid} → {sid} ({len(messages)} message(s), title: {title})"
         return self.notice
+
+    # -- workspace: threads / rooms / terminals --------------------------------
+    def _workspace(self) -> Any:
+        return getattr(self.container, "workspace_service", None)
+
+    def workspace_threads(self, *, include_archived: bool = False) -> list[dict[str, Any]]:
+        memory = self._memory()
+        if memory is None or not hasattr(memory, "list_threads"):
+            return []
+        try:
+            return list(memory.list_threads(None, include_archived=include_archived, limit=200))
+        except Exception:
+            return []
+
+    def board_rows(self, *, include_archived: bool = True) -> list[dict[str, Any]]:
+        return self.workspace_threads(include_archived=include_archived)
+
+    def workspace_rooms(self) -> list[dict[str, Any]]:
+        memory = self._memory()
+        if memory is not None and hasattr(memory, "list_rooms"):
+            try:
+                return list(memory.list_rooms())
+            except Exception:
+                return []
+        return []
+
+    def active_room(self) -> dict[str, Any] | None:
+        if self.active_room_id is None:
+            return None
+        memory = self._memory()
+        if memory is None or not hasattr(memory, "get_room"):
+            return None
+        try:
+            room = memory.get_room(int(self.active_room_id))
+            if room is not None:
+                room["memory"] = memory.list_room_memory(int(self.active_room_id))
+                room["messages"] = memory.list_room_messages(int(self.active_room_id), limit=100)
+            return room
+        except Exception:
+            return None
+
+    def workspace_terminals_tree(self) -> dict[str, Any]:
+        terminals = getattr(self.container, "terminals", None)
+        if terminals is not None and hasattr(terminals, "tree"):
+            try:
+                return terminals.tree()
+            except Exception:
+                pass
+        return {"devices": []}
+
+    def active_terminal(self) -> dict[str, Any] | None:
+        if not self.active_terminal_id:
+            return None
+        terminals = getattr(self.container, "terminals", None)
+        if terminals is None:
+            return None
+        try:
+            return terminals.get(self.active_terminal_id)
+        except Exception:
+            return None
+
+    def _command_threads(self, arg: str) -> str:
+        include_archived = str(arg or "").strip().lower() in ("all", "--all")
+        rows = self.workspace_threads(include_archived=include_archived)
+        self.view = "threads"
+        if not rows:
+            return "لا توجد مواضيع بعد · No threads yet. استخدم /thread new <title>"
+        lines = ["مواضيع البوتات · Threads"]
+        marks = {"running": "●", "needs": "!", "done": "✓", "failed": "×", "archived": "▸"}
+        for t in rows:
+            if t.get("archived") and not include_archived:
+                continue
+            lines.append(f"{marks.get(t.get('state'), '·')} #{t.get('id')} [{t.get('state')}] {t.get('title')} · {t.get('bot_id')}")
+        return "\n".join(lines)
+
+    def _open_thread(self, thread: dict[str, Any]) -> None:
+        self.active_thread_id = int(thread["id"])
+        self.session_id = str(thread["session_id"])
+        self.bot_id = str(thread.get("bot_id") or "") or None
+        try:
+            profile = self.container.bots.get_bot(self.bot_id) if self.bot_id else None
+            if profile is not None:
+                self.profile_name = getattr(profile, "name", "") or profile.slug
+        except Exception:
+            pass
+        self.messages = self._load_session_messages(self.session_id)
+        self.view = "chat"
+
+    def _command_thread(self, arg: str) -> str:
+        text = str(arg or "").strip()
+        workspace = self._workspace()
+        if not text:
+            return self._command_threads("")
+        low = text.lower()
+        if low == "new" or low.startswith("new "):
+            title = text[3:].strip() or "موضوع جديد · New thread"
+            if workspace is None:
+                return "خدمة المواضيع غير متاحة · Workspace service unavailable"
+            try:
+                active_bot = self.bot_id or self.container.bots.resolve_bot(None).id
+                thread = workspace.create_thread(active_bot, title=title)
+            except Exception as exc:
+                return f"تعذر إنشاء الموضوع · Could not create thread ({type(exc).__name__})"
+            self._open_thread(thread)
+            return f"تم فتح الموضوع #{thread['id']} · Opened thread: {thread['title']} (session {thread['session_id']})"
+        if low.isdigit():
+            memory = self._memory()
+            thread = memory.get_thread(int(low)) if memory is not None and hasattr(memory, "get_thread") else None
+            if thread is None:
+                return "الموضوع غير موجود · Thread not found"
+            self._open_thread(thread)
+            return f"تم فتح الموضوع #{thread['id']} · Opened thread: {thread['title']} (state: {thread.get('state')})"
+        return "الاستخدام · Usage: /thread <id> | /thread new [title]"
+
+    def _command_rooms(self, arg: str = "") -> str:
+        rooms = self.workspace_rooms()
+        self.view = "rooms"
+        if not rooms:
+            return "لا توجد غرف بعد · No rooms yet. استخدم /room new <title>"
+        lines = ["الغرف · Rooms"]
+        for r in rooms:
+            members = ", ".join(r.get("members") or []) or "—"
+            lines.append(f"#{r.get('id')} {r.get('title')} · rev {r.get('revision')} · أعضاء: {members}")
+        return "\n".join(lines)
+
+    def _command_room(self, arg: str) -> str:
+        text = str(arg or "").strip()
+        workspace = self._workspace()
+        if not text:
+            return self._command_rooms()
+        low = text.lower()
+        if low == "new" or low.startswith("new "):
+            title = text[3:].strip() or "غرفة جديدة · New room"
+            if workspace is None:
+                return "خدمة الغرف غير متاحة · Room service unavailable"
+            members = []
+            if self.bot_id:
+                members = [self.bot_id]
+            try:
+                room = workspace.create_room(title, members)
+            except Exception as exc:
+                return f"تعذر إنشاء الغرفة · Could not create room ({type(exc).__name__})"
+            self.active_room_id = int(room["id"])
+            self.view = "rooms"
+            return f"تم فتح الغرفة #{room['id']} · Opened room: {room['title']}"
+        if low.isdigit():
+            memory = self._memory()
+            room = memory.get_room(int(low)) if memory is not None and hasattr(memory, "get_room") else None
+            if room is None:
+                return "الغرفة غير موجودة · Room not found"
+            self.active_room_id = int(room["id"])
+            self.view = "rooms"
+            return f"تم فتح الغرفة #{room['id']} · Opened room: {room['title']} (rev {room.get('revision')})"
+        return "الاستخدام · Usage: /room <id> | /room new [title]"
+
+    def _command_terminal(self, arg: str) -> str:
+        text = str(arg or "").strip()
+        terminals = getattr(self.container, "terminals", None)
+        self.view = "terminal"
+        if terminals is None:
+            return "مدير الطرفيات غير متاح · Terminal manager unavailable"
+        low = text.lower()
+        if low.startswith("new"):
+            parts = text.split()
+            device = parts[1] if len(parts) > 1 else "local"
+            try:
+                import asyncio as _asyncio
+                coro = terminals.create(device=device)
+                try:
+                    loop = _asyncio.get_running_loop()
+                except RuntimeError:
+                    loop = None
+                if loop is not None:
+                    # Called from async command handler; schedule and return.
+                    task = loop.create_task(coro)
+                    self.command_task = task
+                    return f"جارٍ فتح طرفية {device} · Opening terminal on {device}"
+                session = _asyncio.run(coro)
+                self.active_terminal_id = session.get("id")
+                return f"تم فتح الطرفية {session.get('id')} ({session.get('mode')}) · Terminal opened"
+            except Exception as exc:
+                return f"تعذر فتح الطرفية · Could not open terminal ({type(exc).__name__})"
+        if text:
+            try:
+                info = terminals.get(text)
+                self.active_terminal_id = text
+                return f"الطرفية {text}: {info.get('state')} · {info.get('title')} (mode {info.get('mode')})"
+            except Exception:
+                return "الطرفية غير موجودة · Terminal session not found"
+        tree = self.workspace_terminals_tree()
+        lines = ["الطرفيات · Terminals"]
+        count = 0
+        for dev in tree.get("devices") or []:
+            for folder in dev.get("folders") or []:
+                for sess in folder.get("sessions") or []:
+                    count += 1
+                    lines.append(f"{sess.get('id')} [{sess.get('state')}] {sess.get('title')} · {dev.get('name')} · {folder.get('path')}")
+        if count == 0:
+            lines.append("لا توجد جلسات طرفية · No terminal sessions. استخدم /terminal new local")
+        return "\n".join(lines)
+
+    def _command_tasks(self) -> str:
+        lines = ["المهام · Tasks"]
+        store = getattr(self.container, "scheduler_store", None)
+        try:
+            tasks = store.list_tasks() if store is not None else []
+        except Exception:
+            tasks = []
+        if tasks:
+            for t in tasks:
+                d = t.to_dict() if hasattr(t, "to_dict") else dict(t)
+                lines.append(f"#{d.get('id')} [{d.get('status')}] {d.get('name')} · {d.get('schedule_type')} {d.get('schedule_expr')}")
+        else:
+            lines.append("لا توجد مهام مجدولة · No scheduled tasks")
+        plans = getattr(self.container, "plans", None)
+        try:
+            runs = plans.list_runs(limit=10) if plans is not None and hasattr(plans, "list_runs") else []
+        except Exception:
+            runs = []
+        if runs:
+            lines.append("الخطط · Plans")
+            for p in runs[:8]:
+                lines.append(f"#{p.get('id')} [{p.get('status')}] {str(p.get('goal') or '')[:60]}")
+        return "\n".join(lines)
 
     def _command_retry(self) -> str:
         if self.running:
@@ -3388,6 +3642,24 @@ class TuiController:
                 "/kanban",
                 "لا يوجد Backend للوحات كانبان أو لوحة مهام مشتركة بعد · No kanban/shared task-board backend exists yet.",
             )
+        elif command == "/threads":
+            view_chat = False
+            output = self._command_threads(arg)
+        elif command == "/thread":
+            view_chat = False
+            output = self._command_thread(arg)
+        elif command == "/rooms":
+            view_chat = False
+            output = self._command_rooms(arg)
+        elif command == "/room":
+            view_chat = False
+            output = self._command_room(arg)
+        elif command == "/terminal":
+            view_chat = False
+            output = self._command_terminal(arg)
+        elif command == "/tasks":
+            view_chat = False
+            output = self._command_tasks()
         elif command == "/diff":
             output = self._command_diff()
         elif command == "/snapshot":

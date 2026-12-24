@@ -183,6 +183,13 @@ export type MemoryScope = "global" | "project" | "session";
 export type MemoryReviewDecision = "deferred" | "admitted" | "refused";
 export type RecallDiscardReason = "scope_mismatch" | "no_match" | "token_budget" | "duplicate";
 
+export interface MemoryScoreBreakdown {
+  vector?: number;
+  keyword?: number;
+  combined?: number;
+  vector_weight?: number;
+}
+
 export interface MemoryItem {
   id: number;
   kind: string;
@@ -194,6 +201,9 @@ export interface MemoryItem {
   last_used_at?: number | string | null;
   created_at: number;
   updated_at: number;
+  score?: number;
+  match_type?: "hybrid" | "keyword" | "vector" | string;
+  scores?: MemoryScoreBreakdown;
 }
 
 export interface MemoryReview {
@@ -758,6 +768,18 @@ export interface Settings {
   memory_nudges?: boolean;
   memory_nudge_interval?: number;
   session_summaries?: boolean;
+  memory_embedding_model?: string;
+  memory_hybrid_search?: boolean;
+  memory_vector_weight?: number;
+  memory_conflict_threshold?: number;
+  memory_embedding_base_url?: string;
+  memory_reflect_enabled?: boolean;
+  memory_reflect_days?: number;
+  memory_reflect_limit?: number;
+  memory_graph_enabled?: boolean;
+  memory_blocks_enabled?: boolean;
+  instincts_enabled?: boolean;
+  instincts_max_tokens?: number;
   active_provider?: string;
   active_model?: string;
   auto_approve: string[];
@@ -1191,4 +1213,490 @@ export interface SessionPreview {
 
 export interface SessionPreviewsResponse {
   previews: SessionPreview[];
+}
+
+export type ThreadState = "running" | "needs" | "done" | "failed" | "archived";
+
+export interface BotThread {
+  id: number;
+  bot_id: string;
+  title: string;
+  session_id: string;
+  state: ThreadState | string;
+  archived: boolean;
+  parent_thread_id?: number | null;
+  last_activity_at: number;
+  created_at: number;
+  updated_at: number;
+  meta?: Record<string, unknown>;
+}
+
+export interface ThreadsResponse {
+  threads: BotThread[];
+}
+
+export interface ThreadResponse {
+  thread: BotThread;
+}
+
+export interface TurnReceipt {
+  id: number;
+  submission_id?: string;
+  session_id?: string;
+  run_id?: string;
+  attempt?: number;
+  status?: string;
+  user_text?: string;
+  error?: string;
+  tools?: unknown[];
+  created_at?: number;
+  updated_at?: number;
+  finished_at?: number | null;
+  [key: string]: unknown;
+}
+
+export interface ThreadDetailResponse {
+  thread: BotThread;
+  messages: StoredMessage[];
+  receipts?: TurnReceipt[];
+}
+
+export interface ThreadCreatePayload {
+  title?: string;
+  session_id?: string;
+  parent_thread_id?: number | null;
+  state?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface ThreadPatchPayload {
+  title?: string;
+  state?: string;
+  archived?: boolean;
+  meta?: Record<string, unknown>;
+  bot_id?: string;
+}
+
+export interface ThreadMessagePayload {
+  text: string;
+  model?: string | null;
+  agent_mode?: boolean;
+  approve_tools?: boolean;
+}
+
+export interface ThreadMessageResponse {
+  thread: BotThread;
+  content: string;
+  events: Record<string, unknown>[];
+  approval_requested?: boolean;
+}
+
+export interface RoomMemberDetail {
+  bot_id: string;
+  role?: string;
+  joined_at?: number;
+}
+
+export interface RoomMemory {
+  id: number;
+  room_id?: number;
+  content: string;
+  kind?: string;
+  tags?: string;
+  created_by?: string;
+  created_at?: number;
+}
+
+export interface RoomMessage {
+  id: number;
+  room_id?: number;
+  sender_type: "user" | "bot" | "system" | string;
+  sender_id: string;
+  content: string;
+  mentions?: string[];
+  created_at: number;
+}
+
+export interface RoomSummary {
+  id: number;
+  title: string;
+  revision: number;
+  members: string[];
+  member_details?: RoomMemberDetail[];
+  created_at: number;
+  updated_at: number;
+  memory_count?: number;
+  message_count?: number;
+  last_message_at?: number | null;
+}
+
+export interface RoomDetail extends RoomSummary {
+  memory?: RoomMemory[];
+  messages?: RoomMessage[];
+}
+
+export interface RoomsResponse {
+  rooms: RoomSummary[];
+}
+
+export interface RoomResponse {
+  room: RoomDetail;
+}
+
+export interface RoomMessagesResponse {
+  messages: RoomMessage[];
+}
+
+export interface RoomPostMessageResponse {
+  message: RoomMessage;
+  replies: RoomMessage[];
+  mentioned: string[];
+  unmatched_mentions: string[];
+  room: RoomSummary;
+}
+
+export interface TerminalStatus {
+  id: string;
+  device: string;
+  kind: "local" | "ssh" | string;
+  folder: string;
+  title: string;
+  state: "running" | "exited" | "closed" | string;
+  mode: "pty" | "pipes" | string;
+  command?: string;
+  created_at: number;
+  last_activity_at: number;
+  cols: number;
+  rows: number;
+  exit_code?: number;
+  output?: string;
+}
+
+export interface TerminalTreeSession {
+  id: string;
+  title: string;
+  state: string;
+  created_at: number;
+}
+
+export interface TerminalFolder {
+  path: string;
+  sessions: TerminalTreeSession[];
+}
+
+export interface TerminalDevice {
+  id: string;
+  name: string;
+  kind: "local" | "ssh" | string;
+  folders: TerminalFolder[];
+}
+
+export interface TerminalTreeResponse {
+  devices: TerminalDevice[];
+}
+
+export interface TerminalResponse {
+  terminal: TerminalStatus;
+}
+
+export interface BackupPreviewItem {
+  name: string;
+  kind: string;
+  exists: boolean;
+  size: number;
+  sanitized: boolean;
+  will_be_created: boolean;
+}
+
+export interface BackupPreviewResponse {
+  schema: string;
+  data_dir: string;
+  included: BackupPreviewItem[];
+  excluded: string[];
+  warnings: string[];
+  total_bytes: number;
+}
+
+export interface CommandShortcut {
+  id: string;
+  keys: string;
+  keys_mac?: string;
+  scope?: string;
+  description: string;
+}
+
+export interface ShortcutsResponse {
+  shortcuts: CommandShortcut[];
+}
+
+
+export interface MemoryEmbeddingsStatus {
+  model: string;
+  hybrid_search: boolean;
+  vector_weight: number;
+  total_memories: number;
+  embedded: number;
+  missing: number;
+  available: boolean;
+}
+
+export interface MemoryEmbeddingsBackfillResult {
+  model: string;
+  total: number;
+  embedded: number;
+  skipped: number;
+  failed: number;
+  available: boolean;
+}
+
+export interface MemoryConflict {
+  id: number;
+  kind: "supersede" | "merge" | string;
+  old_memory_id: number;
+  new_memory_id: number;
+  similarity: number;
+  method?: string;
+  status: "pending" | "resolved" | string;
+  resolution?: string | null;
+  resolved_memory_id?: number | null;
+  reason?: string;
+  evidence?: unknown;
+  review_id?: number | null;
+  old_content?: string;
+  new_content?: string;
+  created_at?: number;
+  resolved_at?: number | null;
+  [key: string]: unknown;
+}
+
+export interface MemoryConflictsResponse {
+  conflicts: MemoryConflict[];
+}
+
+export interface MemoryConflictResolvePayload {
+  action: "keep_old" | "use_new" | "merge";
+  confirm: true;
+  merged_content?: string;
+  reviewer?: string;
+}
+
+export interface MemoryConflictResolveResponse {
+  conflict: MemoryConflict;
+  action: string;
+  memory?: MemoryItem | null;
+  old_memory?: MemoryItem | null;
+  lineage?: Record<string, unknown>[];
+}
+
+export interface MemoryReflectResponse {
+  ok: boolean;
+  source?: string;
+  days?: number;
+  created?: MemoryReview[];
+  skipped?: number;
+  count?: number;
+  model?: string;
+  message?: string;
+}
+
+export interface MemoryBlock {
+  id: number;
+  kind: "persona" | "project" | "user" | string;
+  title: string;
+  content: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface MemoryBlocksResponse {
+  blocks: MemoryBlock[];
+}
+
+export interface MemoryBlockResponse {
+  block: MemoryBlock;
+}
+
+export interface GraphEntity {
+  id: number;
+  name: string;
+  kind: string;
+  normalized_name?: string;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface GraphRelation {
+  id: number;
+  source_entity_id: number;
+  target_entity_id: number;
+  source: string;
+  target: string;
+  relation_type: string;
+  source_memory_id?: number | null;
+  valid_from?: number;
+  valid_to?: number | null;
+  created_at?: number;
+}
+
+export interface MemoryGraphResponse {
+  query: string;
+  valid_at: number;
+  entities: GraphEntity[];
+  relations: GraphRelation[];
+}
+
+export interface GraphEntityResponse {
+  entity: GraphEntity;
+}
+
+export interface GraphRelationResponse {
+  relation: GraphRelation;
+}
+
+export interface Instinct {
+  id: number;
+  text: string;
+  tags: string[];
+  scope: string;
+  status: "pending" | "active" | "rejected" | string;
+  confidence: number;
+  evidence: unknown[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface InstinctsResponse {
+  instincts: Instinct[];
+}
+
+export interface InstinctResponse {
+  instinct: Instinct;
+}
+
+export interface InstinctCreatePayload {
+  text: string;
+  tags?: string[] | string;
+  scope?: string;
+  status?: string;
+  confidence?: number;
+  evidence?: unknown[];
+}
+
+export interface InstinctExtractResponse {
+  ok: boolean;
+  created: Instinct[];
+  skipped?: number;
+  source?: string;
+  count?: number;
+}
+
+export interface BenchTask {
+  id: string;
+  name: string;
+  category: string;
+  prompt: string;
+  validator: string;
+}
+
+export interface BenchSuite {
+  id: string;
+  name: string;
+  description: string;
+  categories: string[];
+  tasks: BenchTask[];
+}
+
+export interface BenchSuitesResponse {
+  suites: BenchSuite[];
+}
+
+export interface BenchResult {
+  id: string;
+  name: string;
+  category: string;
+  prompt: string;
+  mock: boolean;
+  output: string;
+  passed: boolean;
+  validator: string;
+  detail: string;
+  error?: string | null;
+  duration_ms?: number | null;
+}
+
+export interface BenchComparison {
+  previous_run_id: number;
+  previous_score: number;
+  delta: number;
+  regression: boolean;
+  regressed_tasks: string[];
+}
+
+export interface BenchRunResponse {
+  ok: boolean;
+  run_id?: number;
+  suite: string;
+  mock: boolean;
+  model: string;
+  score: number;
+  passed: number;
+  total: number;
+  duration_ms: number;
+  cost_usd?: number | null;
+  results: BenchResult[];
+  comparison?: BenchComparison | null;
+}
+
+export interface BenchRunRecord {
+  id: number;
+  suite: string;
+  model: string;
+  score: number;
+  passed: number;
+  total: number;
+  duration_ms: number;
+  cost_usd?: number | null;
+  results?: BenchResult[];
+  created_at: number;
+}
+
+export interface BenchRunsResponse {
+  runs: BenchRunRecord[];
+}
+
+export interface SkillImprovementDraft extends SkillDraft {
+  diff?: string;
+  base_version?: string;
+  evidence_count?: number;
+  skill?: string;
+}
+
+export interface SkillImprovementResponse {
+  ok: boolean;
+  draft: SkillImprovementDraft;
+  diff?: string;
+  skill: string;
+  base_version?: string;
+  evidence_count?: number;
+}
+
+export interface SkillVersion {
+  id: number;
+  skill_name: string;
+  version: string;
+  description: string;
+  instructions: string;
+  source_draft_id?: number | null;
+  created_at: number;
+}
+
+export interface SkillVersionsResponse {
+  versions: SkillVersion[];
+}
+
+export interface SkillRollbackResponse {
+  ok: boolean;
+  skill: SkillFull;
+  restored_version_id: number;
+  replaced_version_id: number;
 }

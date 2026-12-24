@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -319,6 +319,18 @@ class SettingsBody(BaseModel):
     routing_enabled: bool | None = None
     routing_chains: dict[str, list[str]] | None = None
     memory_recall_tokens: int | None = None
+    memory_embedding_model: str | None = None
+    memory_hybrid_search: bool | None = None
+    memory_vector_weight: float | None = None
+    memory_conflict_threshold: float | None = None
+    memory_embedding_base_url: str | None = None
+    memory_reflect_enabled: bool | None = None
+    memory_reflect_days: int | None = None
+    memory_reflect_limit: int | None = None
+    memory_graph_enabled: bool | None = None
+    memory_blocks_enabled: bool | None = None
+    instincts_enabled: bool | None = None
+    instincts_max_tokens: int | None = None
     http_allow_private: bool | None = None
     model_prices: Any = None
     context_compression: bool | None = None
@@ -363,6 +375,77 @@ class ImportApplyBody(BaseModel):
     source: str
     confirm: Any = False
     overwrite: Any = False
+
+
+class ThreadCreateBody(BaseModel):
+    title: str | None = None
+    session_id: str | None = None
+    parent_thread_id: int | None = None
+    state: str | None = None
+    meta: dict[str, Any] | None = None
+
+
+class ThreadPatchBody(BaseModel):
+    title: str | None = None
+    state: str | None = None
+    archived: bool | None = None
+    meta: dict[str, Any] | None = None
+    bot_id: str | None = None
+
+
+class ThreadMessageBody(BaseModel):
+    text: str
+    model: str | None = None
+    agent_mode: bool = True
+    approve_tools: bool = False
+
+
+class RoomCreateBody(BaseModel):
+    title: str
+    member_ids: list[str] | None = None
+
+
+class RoomPatchBody(BaseModel):
+    title: str | None = None
+    revision: int | None = None
+
+
+class RoomMemberBody(BaseModel):
+    bot_id: str
+    revision: int | None = None
+    role: str = "member"
+
+
+class RoomMessageBody(BaseModel):
+    text: str
+    sender_type: str = "user"
+    sender_id: str = "user"
+
+
+class RoomMemoryBody(BaseModel):
+    content: str
+    kind: str = "fact"
+    tags: str = ""
+    created_by: str = "user"
+    confirm: Any = False
+
+
+class TerminalCreateBody(BaseModel):
+    device: str = "local"
+    folder: str | None = None
+    command: str | None = None
+    cols: int = 100
+    rows: int = 30
+    title: str | None = None
+
+
+class TerminalInputBody(BaseModel):
+    data: str
+
+
+class TerminalResizeBody(BaseModel):
+    cols: int
+    rows: int
 
 
 class RpcTurnBody(BaseModel):
@@ -812,6 +895,298 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         except Exception as exc:
             raise _bot_error(exc)
 
+    # ---------------- workspace threads ----------------
+    def _workspace_error(exc: Exception) -> HTTPException:
+        from kai_api.workspace import WorkspaceError, WorkspaceNotFound, WorkspaceRateLimited
+        from kai_memory.store import RoomRevisionConflict
+        if isinstance(exc, (WorkspaceNotFound, KeyError)):
+            return HTTPException(status_code=404, detail=str(exc).strip("'\"") or "not found")
+        if isinstance(exc, RoomRevisionConflict):
+            return HTTPException(status_code=409, detail=str(exc))
+        if isinstance(exc, WorkspaceRateLimited):
+            return HTTPException(status_code=429, detail=str(exc))
+        if isinstance(exc, (WorkspaceError, ValueError)):
+            return HTTPException(status_code=400, detail=str(exc) or "invalid workspace operation")
+        return HTTPException(status_code=400, detail="workspace operation failed")
+
+    @app.get("/api/bots/{bot_id}/threads", dependencies=auth)
+    def list_bot_threads(bot_id: str, include_archived: bool = True) -> dict[str, Any]:
+        try:
+            return {"threads": container.workspace_service.list_threads(bot_id, include_archived=include_archived)}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.post("/api/bots/{bot_id}/threads", dependencies=auth)
+    def create_bot_thread(bot_id: str, body: ThreadCreateBody) -> dict[str, Any]:
+        try:
+            thread = container.workspace_service.create_thread(
+                bot_id, title=body.title, session_id=body.session_id,
+                parent_thread_id=body.parent_thread_id, state=body.state, meta=body.meta,
+            )
+            return {"thread": thread}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.get("/api/threads/{thread_id}", dependencies=auth)
+    def get_thread(thread_id: int) -> dict[str, Any]:
+        try:
+            return container.workspace_service.thread_detail(thread_id)
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.patch("/api/threads/{thread_id}", dependencies=auth)
+    def patch_thread(thread_id: int, body: ThreadPatchBody) -> dict[str, Any]:
+        try:
+            thread = container.workspace_service.update_thread(thread_id, body.model_dump(exclude_unset=True))
+            return {"thread": thread}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.delete("/api/threads/{thread_id}", dependencies=auth)
+    def archive_thread(thread_id: int) -> dict[str, Any]:
+        try:
+            thread = container.workspace_service.archive_thread(thread_id)
+            return {"thread": thread, "archived": True}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.post("/api/threads/{thread_id}/messages", dependencies=auth)
+    async def send_thread_message(thread_id: int, body: ThreadMessageBody) -> dict[str, Any]:
+        try:
+            return await container.workspace_service.send_thread_message(
+                thread_id, body.text, model=body.model, agent_mode=body.agent_mode,
+                approve_tools=body.approve_tools,
+            )
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    # ---------------- workspace rooms ----------------
+    @app.get("/api/rooms", dependencies=auth)
+    def list_rooms() -> dict[str, Any]:
+        return {"rooms": container.workspace_service.list_rooms()}
+
+    @app.post("/api/rooms", dependencies=auth)
+    def create_room(body: RoomCreateBody) -> dict[str, Any]:
+        try:
+            return {"room": container.workspace_service.create_room(body.title, body.member_ids)}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.get("/api/rooms/{room_id}", dependencies=auth)
+    def get_room(room_id: int) -> dict[str, Any]:
+        try:
+            return {"room": container.workspace_service.get_room(room_id)}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.patch("/api/rooms/{room_id}", dependencies=auth)
+    def patch_room(room_id: int, body: RoomPatchBody) -> dict[str, Any]:
+        try:
+            return {"room": container.workspace_service.update_room(room_id, body.model_dump(exclude_unset=True))}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.post("/api/rooms/{room_id}/members", dependencies=auth)
+    def add_room_member(room_id: int, body: RoomMemberBody) -> dict[str, Any]:
+        try:
+            room = container.workspace_service.add_member(room_id, body.bot_id, revision=body.revision, role=body.role)
+            return {"room": room}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.delete("/api/rooms/{room_id}/members/{bot_id}", dependencies=auth)
+    def remove_room_member(room_id: int, bot_id: str, revision: int | None = None) -> dict[str, Any]:
+        try:
+            room = container.workspace_service.remove_member(room_id, bot_id, revision=revision)
+            return {"room": room}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.get("/api/rooms/{room_id}/messages", dependencies=auth)
+    def list_room_messages(room_id: int, limit: int = 100, after_id: int | None = None) -> dict[str, Any]:
+        try:
+            container.workspace_service.get_room(room_id)
+            return {"messages": container.memory.list_room_messages(room_id, limit=limit, after_id=after_id)}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.post("/api/rooms/{room_id}/messages", dependencies=auth)
+    async def post_room_message(room_id: int, body: RoomMessageBody) -> dict[str, Any]:
+        try:
+            return await container.workspace_service.post_room_message(
+                room_id, body.text, sender_type=body.sender_type, sender_id=body.sender_id,
+            )
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.get("/api/rooms/{room_id}/stream", dependencies=auth)
+    async def stream_room(room_id: int, once: bool = False, timeout: float = 30.0) -> Any:
+        try:
+            container.workspace_service.get_room(room_id)
+        except Exception as exc:
+            raise _workspace_error(exc)
+        return StreamingResponse(
+            container.workspace_service.stream_room_events(room_id, once=once, timeout=timeout),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/rooms/{room_id}/memory", dependencies=auth)
+    def list_room_memory(room_id: int) -> dict[str, Any]:
+        try:
+            container.workspace_service.get_room(room_id)
+            return {"memory": container.memory.list_room_memory(room_id)}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.post("/api/rooms/{room_id}/memory", dependencies=auth)
+    def add_room_memory(room_id: int, body: RoomMemoryBody) -> dict[str, Any]:
+        if body.confirm is not True:
+            raise HTTPException(status_code=400, detail="confirm=true is required to add shared room memory")
+        try:
+            item = container.workspace_service.add_room_memory(
+                room_id, body.content, kind=body.kind, tags=body.tags, created_by=body.created_by,
+            )
+            return {"memory": item}
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    @app.delete("/api/rooms/{room_id}/memory/{memory_id}", dependencies=auth)
+    def delete_room_memory(room_id: int, memory_id: int, confirm: bool = False) -> dict[str, Any]:
+        if confirm is not True:
+            raise HTTPException(status_code=400, detail="confirm=true is required to delete shared room memory")
+        try:
+            if not container.workspace_service.delete_room_memory(room_id, memory_id):
+                raise HTTPException(status_code=404, detail="room memory not found")
+            return {"deleted": True, "id": memory_id}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _workspace_error(exc)
+
+    # ---------------- terminals ----------------
+    def _terminal_error(exc: Exception) -> HTTPException:
+        from kai_api.terminals import TerminalError, TerminalNotFound
+        if isinstance(exc, TerminalNotFound):
+            return HTTPException(status_code=404, detail="terminal session not found")
+        if isinstance(exc, TerminalError):
+            return HTTPException(status_code=400, detail=str(exc) or "invalid terminal operation")
+        return HTTPException(status_code=400, detail="terminal operation failed")
+
+    @app.get("/api/terminals/tree", dependencies=auth)
+    def terminals_tree() -> dict[str, Any]:
+        return container.terminals.tree()
+
+    @app.post("/api/terminals", dependencies=auth)
+    async def create_terminal(body: TerminalCreateBody) -> dict[str, Any]:
+        try:
+            terminal = await container.terminals.create(
+                device=body.device, folder=body.folder, command=body.command,
+                cols=body.cols, rows=body.rows, title=body.title,
+            )
+            return {"terminal": terminal}
+        except Exception as exc:
+            raise _terminal_error(exc)
+
+    @app.get("/api/terminals/{terminal_id}", dependencies=auth)
+    def get_terminal(terminal_id: str) -> dict[str, Any]:
+        try:
+            return {"terminal": container.terminals.get(terminal_id)}
+        except Exception as exc:
+            raise _terminal_error(exc)
+
+    @app.delete("/api/terminals/{terminal_id}", dependencies=auth)
+    async def delete_terminal(terminal_id: str) -> dict[str, Any]:
+        try:
+            await container.terminals.delete(terminal_id)
+            return {"deleted": True, "id": terminal_id}
+        except Exception as exc:
+            raise _terminal_error(exc)
+
+    @app.post("/api/terminals/{terminal_id}/input", dependencies=auth)
+    async def terminal_input(terminal_id: str, body: TerminalInputBody) -> dict[str, Any]:
+        try:
+            return await container.terminals.send_input(terminal_id, body.data)
+        except Exception as exc:
+            raise _terminal_error(exc)
+
+    @app.post("/api/terminals/{terminal_id}/resize", dependencies=auth)
+    async def terminal_resize(terminal_id: str, body: TerminalResizeBody) -> dict[str, Any]:
+        try:
+            return await container.terminals.resize(terminal_id, body.cols, body.rows)
+        except Exception as exc:
+            raise _terminal_error(exc)
+
+    @app.get("/api/terminals/{terminal_id}/output", dependencies=auth)
+    def terminal_output(terminal_id: str) -> dict[str, Any]:
+        try:
+            sess = container.terminals.get_session(terminal_id)
+            return {"terminal": sess.status(detail=True), "output": sess.output}
+        except Exception as exc:
+            raise _terminal_error(exc)
+
+    @app.websocket("/api/terminals/{terminal_id}/stream")
+    async def terminal_ws(ws: WebSocket, terminal_id: str) -> None:
+        token = ws.query_params.get("token") or ""
+        auth_header = ws.headers.get("authorization") or ""
+        if not token and auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+        if not check_token(token):
+            await ws.close(code=4401)
+            return
+        try:
+            sess = container.terminals.get_session(terminal_id)
+        except Exception:
+            await ws.close(code=4404)
+            return
+        await ws.accept()
+        queue, snapshot = await container.terminals.stream_events(terminal_id)
+        await ws.send_json({"type": "snapshot", "output": snapshot, "terminal": sess.status()})
+
+        async def sender() -> None:
+            try:
+                while True:
+                    chunk = await queue.get()
+                    await ws.send_json({"type": "output", "data": chunk})
+            except (WebSocketDisconnect, Exception):
+                return
+
+        sender_task = asyncio.create_task(sender())
+        try:
+            while True:
+                text = await ws.receive_text()
+                try:
+                    payload = json.loads(text) if text.lstrip().startswith("{") else {"type": "input", "data": text}
+                except Exception:
+                    payload = {"type": "input", "data": text}
+                kind = str(payload.get("type") or "input")
+                if kind == "input":
+                    data = payload.get("data")
+                    if not isinstance(data, str):
+                        await ws.send_json({"type": "error", "error": "data must be a string"})
+                        continue
+                    try:
+                        await sess.send(data)
+                    except Exception as exc:
+                        await ws.send_json({"type": "error", "error": str(exc)})
+                elif kind == "resize":
+                    try:
+                        sess.resize(int(payload.get("cols")), int(payload.get("rows")))
+                        await ws.send_json({"type": "resized", "cols": sess.cols, "rows": sess.rows})
+                    except Exception as exc:
+                        await ws.send_json({"type": "error", "error": str(exc)})
+                elif kind == "ping":
+                    await ws.send_json({"type": "pong"})
+        except WebSocketDisconnect:
+            pass
+        except Exception:
+            pass
+        finally:
+            sess.unsubscribe(queue)
+            sender_task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await sender_task
+
     # ---------------- models & providers ----------------
     @app.get("/api/models", dependencies=auth)
     async def models() -> dict[str, Any]:
@@ -996,14 +1371,15 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     def add_memory(body: MemoryBody) -> dict[str, Any]:
         reason = (body.reason or "").strip() or "manual"
         try:
-            mid = container.memory.add_memory(
+            result = container.memory.add_memory_smart(
                 body.content, body.kind, body.tags,
                 scope=body.scope or "global", reason=reason,
                 project_path=body.project_path, session_id=body.session_id,
             )
         except ValueError as e:
             raise _memory_error(e)
-        return {"memory": container.memory.get_memory(mid)}
+        return {"memory": result.get("memory"), "action": result.get("action"),
+                "deduplicated": bool(result.get("deduplicated")), "conflict": result.get("conflict")}
 
     @app.put("/api/memories/{memory_id}", dependencies=auth)
     def update_memory(memory_id: int, body: MemoryUpdateBody) -> dict[str, Any]:
@@ -1018,6 +1394,241 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     @app.delete("/api/memories/{memory_id}", dependencies=auth)
     def delete_memory(memory_id: int) -> dict[str, Any]:
         return {"deleted": container.memory.delete_memory(memory_id)}
+
+    # ---------------- memory intelligence (Wave E) ----------------
+    @app.get("/api/memories/embeddings/status", dependencies=auth)
+    def memory_embeddings_status() -> dict[str, Any]:
+        return container.memory.memory_embedding_status()
+
+    @app.post("/api/memories/embeddings/backfill", dependencies=auth)
+    def memory_embeddings_backfill(body: dict[str, Any] | None = None) -> dict[str, Any]:
+        limit = 50
+        if isinstance(body, dict):
+            try:
+                limit = max(1, min(500, int(body.get("limit", 50))))
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="limit must be an integer")
+        return container.memory.backfill_memory_embeddings(limit=limit)
+
+    @app.get("/api/memories/conflicts", dependencies=auth)
+    def memory_conflicts(status: str = "pending") -> dict[str, Any]:
+        return {"conflicts": container.memory.list_memory_conflicts(status)}
+
+    @app.post("/api/memories/conflicts/{conflict_id}/resolve", dependencies=auth)
+    def resolve_memory_conflict(conflict_id: int, body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict) or body.get("confirm") is not True:
+            raise HTTPException(status_code=400, detail="confirm=true is required to resolve a conflict")
+        action = body.get("action")
+        merged = body.get("merged_content") if isinstance(body.get("merged_content"), str) else ""
+        reviewer = body.get("reviewer") if isinstance(body.get("reviewer"), str) and body.get("reviewer").strip() else "user"
+        try:
+            return container.memory.resolve_memory_conflict(int(conflict_id), str(action or ""), merged_content=merged, reviewer=reviewer)
+        except Exception as exc:
+            raise _memory_error(exc)
+
+    @app.post("/api/memories/reflect", dependencies=auth)
+    async def memory_reflect(body: dict[str, Any] | None = None) -> dict[str, Any]:
+        from kai_api.memory_intel import reflect_memories
+        days = body.get("days") if isinstance(body, dict) else None
+        limit = body.get("limit") if isinstance(body, dict) else None
+        try:
+            return await reflect_memories(container, days=days, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"reflect failed ({type(exc).__name__})")
+
+    @app.get("/api/memories/graph", dependencies=auth)
+    def memory_graph(query: str | None = None, valid_at: float | None = None, limit: int = 100) -> dict[str, Any]:
+        return container.memory.get_memory_graph(query, valid_at=valid_at, limit=limit)
+
+    @app.post("/api/memories/graph/extract", dependencies=auth)
+    async def memory_graph_extract(body: dict[str, Any]) -> dict[str, Any]:
+        from kai_api.memory_intel import extract_graph
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="body must be an object")
+        mid = body.get("memory_id")
+        try:
+            mid_int = int(mid) if mid is not None else None
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="memory_id must be an integer")
+        try:
+            return await extract_graph(container, memory_id=mid_int,
+                                       text=body.get("text") if isinstance(body.get("text"), str) else None)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"graph extract failed ({type(exc).__name__})")
+
+    @app.get("/api/memories/graph/entities", dependencies=auth)
+    def memory_graph_entities(limit: int = 200) -> dict[str, Any]:
+        return {"entities": container.memory.list_entities(limit=limit)}
+
+    @app.post("/api/memories/graph/entities", dependencies=auth)
+    def memory_graph_add_entity(body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            ent = container.memory.upsert_entity(str((body or {}).get("name") or ""), str((body or {}).get("kind") or "thing"))
+            return {"entity": ent}
+        except Exception as exc:
+            raise _memory_error(exc)
+
+    @app.delete("/api/memories/graph/entities/{entity_id}", dependencies=auth)
+    def memory_graph_delete_entity(entity_id: int) -> dict[str, Any]:
+        return {"deleted": container.memory.delete_entity(entity_id)}
+
+    @app.post("/api/memories/graph/relations", dependencies=auth)
+    def memory_graph_add_relation(body: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="body must be an object")
+        try:
+            src = body.get("source_entity_id"); dst = body.get("target_entity_id")
+            if src is not None and dst is not None:
+                src = int(src); dst = int(dst)
+            else:
+                src = str(body.get("source") or ""); dst = str(body.get("target") or "")
+            vf = body.get("valid_from"); vt = body.get("valid_to")
+            rel = container.memory.add_memory_relation(
+                src, dst, str(body.get("relation_type") or "related_to"),
+                source_memory_id=int(body["source_memory_id"]) if body.get("source_memory_id") is not None else None,
+                valid_from=float(vf) if isinstance(vf, (int, float)) else None,
+                valid_to=float(vt) if isinstance(vt, (int, float)) else None,
+            )
+            return {"relation": rel}
+        except Exception as exc:
+            raise _memory_error(exc)
+
+    @app.delete("/api/memories/graph/relations/{relation_id}", dependencies=auth)
+    def memory_graph_delete_relation(relation_id: int) -> dict[str, Any]:
+        return {"deleted": container.memory.delete_memory_relation(relation_id)}
+
+    @app.get("/api/memory-blocks", dependencies=auth)
+    def list_memory_blocks() -> dict[str, Any]:
+        return {"blocks": container.memory.list_memory_blocks()}
+
+    @app.post("/api/memory-blocks", dependencies=auth)
+    def create_memory_block(body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            block = container.memory.create_memory_block(
+                str((body or {}).get("kind") or "project"), str((body or {}).get("title") or ""),
+                str((body or {}).get("content") or ""),
+            )
+            return {"block": block}
+        except Exception as exc:
+            raise _memory_error(exc)
+
+    @app.get("/api/memory-blocks/{block_id}", dependencies=auth)
+    def get_memory_block(block_id: int) -> dict[str, Any]:
+        block = container.memory.get_memory_block(block_id)
+        if block is None:
+            raise HTTPException(status_code=404, detail="memory block not found")
+        return {"block": block}
+
+    @app.patch("/api/memory-blocks/{block_id}", dependencies=auth)
+    def patch_memory_block(block_id: int, body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            block = container.memory.update_memory_block(
+                block_id, kind=(body or {}).get("kind"), title=(body or {}).get("title"),
+                content=(body or {}).get("content"),
+            )
+            if block is None:
+                raise HTTPException(status_code=404, detail="memory block not found")
+            return {"block": block}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _memory_error(exc)
+
+    @app.delete("/api/memory-blocks/{block_id}", dependencies=auth)
+    def delete_memory_block(block_id: int) -> dict[str, Any]:
+        if not container.memory.delete_memory_block(block_id):
+            raise HTTPException(status_code=404, detail="memory block not found")
+        return {"deleted": True, "id": block_id}
+
+    @app.get("/api/instincts", dependencies=auth)
+    def list_instincts(status: str | None = None) -> dict[str, Any]:
+        return {"instincts": container.memory.list_instincts(status)}
+
+    @app.post("/api/instincts", dependencies=auth)
+    def create_instinct(body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            item = container.memory.create_instinct(
+                str((body or {}).get("text") or ""), tags=(body or {}).get("tags") or "",
+                scope=str((body or {}).get("scope") or "global"),
+                status=str((body or {}).get("status") or "pending"),
+                confidence=(body or {}).get("confidence", 0.5),
+                evidence=(body or {}).get("evidence") if isinstance((body or {}).get("evidence"), list) else [],
+            )
+            return {"instinct": item}
+        except Exception as exc:
+            raise _memory_error(exc)
+
+    @app.post("/api/instincts/extract", dependencies=auth)
+    async def extract_instincts_route(body: dict[str, Any] | None = None) -> dict[str, Any]:
+        from kai_api.memory_intel import extract_instincts
+        limit = body.get("limit") if isinstance(body, dict) else None
+        try:
+            return await extract_instincts(container, limit=limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"instinct extraction failed ({type(exc).__name__})")
+
+    @app.patch("/api/instincts/{instinct_id}", dependencies=auth)
+    def patch_instinct(instinct_id: int, body: dict[str, Any]) -> dict[str, Any]:
+        try:
+            item = container.memory.update_instinct(
+                instinct_id, text=(body or {}).get("text"), tags=(body or {}).get("tags"),
+                scope=(body or {}).get("scope"), confidence=(body or {}).get("confidence"),
+            )
+            if item is None:
+                raise HTTPException(status_code=404, detail="instinct not found")
+            return {"instinct": item}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _memory_error(exc)
+
+    @app.post("/api/instincts/{instinct_id}/review", dependencies=auth)
+    def review_instinct(instinct_id: int, body: dict[str, Any]) -> dict[str, Any]:
+        decision = str((body or {}).get("decision") or (body or {}).get("status") or "").strip().lower()
+        try:
+            item = container.memory.review_instinct(instinct_id, decision)
+            if item is None:
+                raise HTTPException(status_code=404, detail="instinct not found")
+            return {"instinct": item}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _memory_error(exc)
+
+    @app.delete("/api/instincts/{instinct_id}", dependencies=auth)
+    def delete_instinct(instinct_id: int) -> dict[str, Any]:
+        if not container.memory.delete_instinct(instinct_id):
+            raise HTTPException(status_code=404, detail="instinct not found")
+        return {"deleted": True, "id": instinct_id}
+
+    # ---------------- bench ----------------
+    @app.get("/api/bench/suites", dependencies=auth)
+    def bench_suites() -> dict[str, Any]:
+        from kai_api.bench import suite_public
+        return {"suites": suite_public()}
+
+    @app.post("/api/bench/run", dependencies=auth)
+    async def bench_run(body: dict[str, Any] | None = None) -> dict[str, Any]:
+        from kai_api.bench import run_bench
+        payload = body if isinstance(body, dict) else {}
+        try:
+            return await run_bench(container, suite=str(payload.get("suite") or "local"),
+                                   limit=payload.get("limit"), mock=bool(payload.get("mock", True)),
+                                   model_ref=payload.get("model") if isinstance(payload.get("model"), str) else None)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"bench failed ({type(exc).__name__})")
+
+    @app.get("/api/bench/runs", dependencies=auth)
+    def bench_runs(limit: int = 20, suite: str | None = None) -> dict[str, Any]:
+        return {"runs": container.memory.list_bench_runs(limit=limit, suite=suite)}
 
     # ---------------- priced cost telemetry ----------------
     @app.get("/api/cost/summary", dependencies=auth)
@@ -1097,6 +1708,30 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             return {"drafts": rows, "skill_drafts": rows}
         except Exception as exc:
             raise _skill_draft_error(exc)
+
+    @app.post("/api/skills/{name}/improve", dependencies=auth)
+    async def improve_skill(name: str) -> dict[str, Any]:
+        from kai_api.curator import propose_skill_improvement
+        try:
+            return await propose_skill_improvement(container, name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"skill improvement failed ({type(exc).__name__})")
+
+    @app.get("/api/skills/{name}/versions", dependencies=auth)
+    def skill_versions(name: str) -> dict[str, Any]:
+        if container.skills.get(name) is None:
+            raise HTTPException(status_code=404, detail=f"skill '{name}' not found")
+        return {"versions": container.memory.list_skill_versions(name)}
+
+    @app.post("/api/skills/{name}/rollback", dependencies=auth)
+    def rollback_skill_route(name: str) -> dict[str, Any]:
+        from kai_api.curator import rollback_skill
+        try:
+            return rollback_skill(container, name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     @app.get("/api/skills/{name}", dependencies=auth)
     def get_skill(name: str) -> dict[str, Any]:
@@ -2006,20 +2641,9 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         if draft is None:
             raise HTTPException(status_code=404, detail="skill draft not found")
         activation = None
-        if decision == "approved" and str(draft.get("kind") or "") == "new":
-            name = str(draft.get("name") or "").strip()
-            try:
-                existing = container.skills.get(name) if name else None
-                if existing is None and name:
-                    skill = container.skills.create(
-                        name, str(draft.get("description") or "Skill draft approved from review queue"),
-                        str(draft.get("instructions") or "") or "Follow the reviewed workflow.",
-                    )
-                    activation = {"ok": True, "skill": skill.to_dict()}
-                else:
-                    activation = {"ok": False, "error": "a skill with this name already exists"}
-            except Exception as exc:
-                activation = {"ok": False, "error": type(exc).__name__}
+        if decision == "approved":
+            from kai_api.curator import apply_skill_draft
+            activation = apply_skill_draft(container, draft, reason=reason, reviewer=reviewer)
         return {"draft": draft, "activation": activation}
 
     # ---------------- subagent runs (inspection / resume) ----------------
@@ -2443,6 +3067,50 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         if body.get("language"):
             args["language"] = str(body["language"])
         return await asyncio.to_thread(_run_media_tool, "transcribe_audio", args)
+
+    @app.get("/api/usage/summary", dependencies=auth)
+    def usage_summary(days: str = "7") -> dict[str, Any]:
+        try:
+            value = int(days)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="days must be 7, 30 or 90")
+        if value not in (7, 30, 90):
+            raise HTTPException(status_code=400, detail="days must be 7, 30 or 90")
+        from kai_memory.insights import compute_insights
+        try:
+            return compute_insights(container.memory, value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception:
+            raise HTTPException(status_code=500, detail="usage summary failed")
+
+    @app.get("/api/backup/preview", dependencies=auth)
+    def backup_preview() -> dict[str, Any]:
+        from kai_api.backup import preview_backup
+        return preview_backup(container.data_dir)
+
+    @app.get("/api/commands/shortcuts", dependencies=auth)
+    def command_shortcuts() -> dict[str, Any]:
+        return {"shortcuts": [
+            {"id": "quick_switch", "keys": "Ctrl+P", "keys_mac": "Cmd+P", "scope": "global",
+             "description": "فتح الموجه السريع بين البوتات والمواضيع والغرف · Open quick switcher"},
+            {"id": "toggle_terminal", "keys": "Ctrl+`", "keys_mac": "Cmd+`", "scope": "global",
+             "description": "فتح/إغلاق لوحة الطرفية · Toggle terminal panel"},
+            {"id": "send", "keys": "Enter", "keys_mac": "Enter", "scope": "composer",
+             "description": "إرسال الرسالة · Send message"},
+            {"id": "newline", "keys": "Shift+Enter", "keys_mac": "Shift+Enter", "scope": "composer",
+             "description": "سطر جديد · Insert newline"},
+            {"id": "complete", "keys": "Tab", "keys_mac": "Tab", "scope": "composer",
+             "description": "إكمال الأوامر والإشارات · Complete commands and mentions"},
+            {"id": "cancel", "keys": "Esc", "keys_mac": "Esc", "scope": "global",
+             "description": "إلغاء/رجوع/إغلاق اللوحة · Cancel, go back or close panel"},
+            {"id": "stop_run", "keys": "Ctrl+C", "keys_mac": "Cmd+C", "scope": "run",
+             "description": "إيقاف الدور الجاري دون إغلاق الجلسة · Stop the active run"},
+            {"id": "history", "keys": "Up/Down", "keys_mac": "Up/Down", "scope": "composer",
+             "description": "استعراض سجل الرسائل · Browse input history"},
+            {"id": "help", "keys": "?", "keys_mac": "?", "scope": "composer",
+             "description": "عرض المساعدة عند فراغ الإدخال · Show help when input is empty"},
+        ]}
 
     # ---------------- files ----------------
     @app.post("/api/upload", dependencies=auth)

@@ -138,7 +138,7 @@ def test_cli_backup_roundtrip_excludes_secrets_and_restores(tmp_path, capsys):
         assert "session_evidence" in {
             r[0] for r in restored_mem._conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
-        assert {int(r[0]) for r in restored_mem._conn.execute("SELECT version FROM schema_migrations")} == {1, 2, 3, 4, 5}
+        assert {int(r[0]) for r in restored_mem._conn.execute("SELECT version FROM schema_migrations")} == {1, 2, 3, 4, 5, 6, 7}
     finally:
         restored_mem.close()
     assert json.loads((fresh / "settings.json").read_text(encoding="utf-8"))["theme"] == "light"

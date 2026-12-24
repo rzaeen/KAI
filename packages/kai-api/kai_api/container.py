@@ -47,6 +47,8 @@ from kai_core.feature_settings import (
 )
 from kai_core.effect_fence import fence_from_json
 from .plugins import PluginManager
+from .workspace import WorkspaceService
+from .terminals import TerminalManager
 from kai_models import ProviderStore, build_provider, build_providers
 from kai_scheduler import Scheduler, SchedulerStore
 from kai_skills import (
@@ -95,6 +97,18 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "routing_enabled": False,
     "routing_chains": default_routing_chains(),
     "memory_recall_tokens": 600,
+    "memory_embedding_model": "nomic-embed-text",
+    "memory_hybrid_search": True,
+    "memory_vector_weight": 0.55,
+    "memory_conflict_threshold": 0.86,
+    "memory_embedding_base_url": "",
+    "memory_reflect_enabled": False,
+    "memory_reflect_days": 7,
+    "memory_reflect_limit": 5,
+    "memory_graph_enabled": False,
+    "memory_blocks_enabled": False,
+    "instincts_enabled": False,
+    "instincts_max_tokens": 500,
     "http_allow_private": False,
     "model_prices": {},
     "context_compression": True,
@@ -215,10 +229,17 @@ EDITABLE_SETTINGS = {
     "auto_approve", "allowed_roots", "max_steps", "max_seconds",
     "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
     "revoked_skills_file", "skills_auto_route", "routing_enabled", "routing_chains",
-    "memory_recall_tokens", "http_allow_private", "model_prices",
+    "memory_recall_tokens", "memory_embedding_model", "memory_hybrid_search", "memory_vector_weight",
+    "memory_conflict_threshold", "memory_embedding_base_url", "memory_reflect_enabled",
+    "memory_reflect_days", "memory_reflect_limit", "memory_graph_enabled", "memory_blocks_enabled",
+    "instincts_enabled", "instincts_max_tokens",
+    "http_allow_private", "model_prices",
     "context_compression", "context_compression_ratio", "context_keep_recent",
     "prompt_cache", "browser_screenshots",
     "model_fallback", "subagent_profiles", "subagent_auto_resume",
+    "memory_embedding_model", "memory_hybrid_search", "memory_vector_weight", "memory_conflict_threshold",
+    "memory_embedding_base_url", "memory_reflect_enabled", "memory_reflect_days", "memory_reflect_limit",
+    "memory_graph_enabled", "memory_blocks_enabled", "instincts_enabled", "instincts_max_tokens",
     "learning_loop_enabled", "memory_nudges", "memory_nudge_interval",
     "session_summaries", "user_profile_provider", "terminal_backend", "terminal_backends", "media_providers",
     "computer_use", "cloud_browser",
@@ -343,6 +364,10 @@ class AppContainer:
         self.task_router = TaskRouter()
 
         self.memory = MemoryStore(self.data_dir / "kai.db")
+        try:
+            self.memory.configure_memory_settings(self.settings)
+        except Exception:
+            pass
         self._approval_leases: ApprovalLeaseStore | None = None
         self._subagent_tasks: set[asyncio.Task[Any]] = set()
         self.provider_store = ProviderStore(self.data_dir / "providers.json")
@@ -401,6 +426,8 @@ class AppContainer:
         self._bot_context_var: contextvars.ContextVar[Any] = contextvars.ContextVar("kai_bot_context", default=None)
         self.bots = BotService(self)
         self.bot_dispatcher = BotDispatcher(self, self.bots)
+        self.workspace_service = WorkspaceService(self)
+        self.terminals = TerminalManager(self)
 
         # TaskGraph plan runs and persistent goals share plans.db, each with a background runner.
         self.plans = PlanStore(self.data_dir / "plans.db")
@@ -756,6 +783,11 @@ class AppContainer:
                 pass
         if "revoked_skills_file" in patch and getattr(self, "skills", None) is not None:
             self.reload_skills()
+        try:
+            if getattr(self, "memory", None) is not None:
+                self.memory.configure_memory_settings(self.settings)
+        except Exception:
+            pass
         return self.public_settings()
 
     def preview_route(self, text: str) -> dict[str, Any]:
@@ -904,6 +936,10 @@ class AppContainer:
         return self.plans.get_subagent_run(child_session_id)
 
     async def shutdown(self) -> None:
+        try:
+            await self.terminals.shutdown()
+        except Exception:
+            pass
         active_subagents = [t for t in list(self._subagent_tasks) if not t.done()]
         for task in active_subagents:
             task.cancel()
@@ -1009,16 +1045,29 @@ class AppContainer:
         tool_allowlist: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
         retry: bool = False,
         submission_id: str | None = None,
+        channel: str = "chat",
+        chat_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         token = self._approval_cb_var.set(approval_callback)
         auto_token = self._auto_approve_var.set(auto_approve)
+        had_error = False
         try:
             async for ev in self.bot_dispatcher.chat(
                 bot_id=bot_id, session_key=session_id, text=text,
                 approval_callback=approval_callback, model=model, agent_mode=agent_mode,
                 cancel_event=cancel_event, skill_names=skill_names, auto_approve=auto_approve,
                 tool_allowlist=tool_allowlist, retry=retry, submission_id=submission_id,
+                channel=channel, chat_id=chat_id,
             ):
+                kind = ev.get("type") if isinstance(ev, dict) else ""
+                if kind == "error":
+                    had_error = True
+                try:
+                    ws = getattr(self, "workspace_service", None)
+                    if ws is not None:
+                        ws.observe_session_event(session_id, ev, had_error=had_error)
+                except Exception:
+                    pass
                 yield ev
         finally:
             self._auto_approve_var.reset(auto_token)

@@ -139,7 +139,9 @@ def build_recall_pack_for_store(
     query_text = str(query or "").strip()
     matched_ids: set[int] = set()
     if query_text and all_memories:
-        matched = store.search_memories(query_text, limit=max(1, len(all_memories)))
+        explained = getattr(store, "search_memories_explained", None)
+        matched = (explained(query_text, limit=max(1, len(all_memories)))
+                   if callable(explained) else store.search_memories(query_text, limit=max(1, len(all_memories))))
         for item in matched:
             try:
                 mid = int(item["id"])
@@ -147,6 +149,10 @@ def build_recall_pack_for_store(
                 continue
             if mid in all_by_id:
                 matched_ids.add(mid)
+                if isinstance(item.get("scores"), dict):
+                    all_by_id[mid]["scores"] = dict(item["scores"])
+                    all_by_id[mid]["score"] = item.get("score", 0.0)
+                    all_by_id[mid]["match_type"] = item.get("match_type", "keyword")
 
     discarded: list[dict[str, Any]] = []
     # Non-matching active memories are reported as no_match for the explainer.
@@ -234,6 +240,9 @@ def build_recall_pack_for_store(
         # preference > fact > other, then newer/earlier in the sorted list.
         recency_part = 1.0 - (index / (total + 1))
         score = round(float(_kind_priority(mem.get("kind"))) + recency_part, 4)
+        vec_score = float((mem.get("scores") or {}).get("vector") or 0.0) if isinstance(mem.get("scores"), dict) else 0.0
+        if isinstance(mem.get("score"), (int, float)) and (vec_score > 0.0 or mem.get("match_type") == "vector"):
+            score = round(float(mem["score"]), 4)
         is_summary = bool(mem.get("_summary"))
         item_payload = {
             "id": mem.get("summary_id") and f"summary:{mem.get('summary_id')}" if is_summary else int(mem["id"]),
@@ -243,6 +252,12 @@ def build_recall_pack_for_store(
             "tags": mem.get("tags") or "",
             "score": score,
         }
+        if isinstance(mem.get("scores"), dict) and vec_score > 0.0:
+            sc = dict(mem["scores"])
+            if vec_score <= 0.0 and "combined" in sc:
+                sc["combined"] = score
+            item_payload["scores"] = sc
+            item_payload["match_type"] = mem.get("match_type", "keyword")
         if is_summary:
             item_payload["summary_id"] = mem.get("summary_id")
             item_payload["session_id"] = mem.get("session_id")
@@ -258,12 +273,27 @@ def build_recall_pack_for_store(
             touch(used_ids)
 
     discarded.sort(key=lambda d: (int(d.get("id") or 0), str(d.get("reason") or "")))
-    return {
+    graph_relations: list[dict[str, Any]] = []
+    if getattr(store, "memory_graph_enabled", False) and used_ids:
+        fn = getattr(store, "graph_relations_for_memories", None)
+        if callable(fn):
+            try:
+                graph_relations = list(fn(used_ids) or [])
+            except Exception:
+                graph_relations = []
+    hybrid_used = any(isinstance(i.get("scores"), dict) and float((i.get("scores") or {}).get("vector") or 0.0) > 0 for i in items)
+    result = {
         "items": items,
         "used_tokens": used_tokens,
         "budget": budget,
         "discarded": discarded,
     }
+    if hybrid_used:
+        result["search_mode"] = "hybrid"
+        result["vector_weight"] = float(getattr(store, "vector_weight", 0.55) or 0.55)
+    if getattr(store, "memory_graph_enabled", False):
+        result["graph_relations"] = graph_relations
+    return result
 
 
 def build_recall_pack(

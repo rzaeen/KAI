@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  AlertCircle, AlertTriangle, ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronUp, Copy, CornerDownRight,
-  FileText, FolderTree, GitBranch, GraduationCap, Images, Info, Loader2, Paperclip, Play, RotateCcw, Send, ShieldAlert,
-  ShieldCheck, Sparkles, Square, Trash2, WifiOff, Wrench, X, XCircle, Code2,
+  AlertCircle, AlertTriangle, Archive, ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronUp, Copy, CornerDownRight,
+  FileText, FolderTree, GitBranch, GraduationCap, Images, Info, Loader2, PanelRight, Paperclip, Play, RotateCcw, Send,
+  ShieldAlert, ShieldCheck, Sparkles, Square, Trash2, WifiOff, Wrench, X, XCircle, Code2,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type {
-  ApprovalRequest, EvidenceState, LiveTool, RouteChangedNotice, SessionExportFormat, UIMessage, UsageInfo,
+  ApprovalRequest, EvidenceState, LiveTool, RouteChangedNotice, SessionExportFormat, TurnReceipt, UIMessage, UsageInfo,
 } from "../types";
 import { routeClassLabel } from "../lib/routing";
 import {
@@ -66,6 +66,13 @@ interface Props {
   composerTop?: ReactNode;
   /** فتح لوحة معاينات الجلسة النشطة. */
   onOpenPreviews?: () => void;
+  /** فتح/إغلاق لوحة تفاصيل الجلسة. */
+  onToggleDetails?: () => void;
+  detailsOpen?: boolean;
+  /** موضوع مؤرشف: يبقى العرض للقراءة فقط ويُعطَّل الإرسال. */
+  readOnly?: boolean;
+  /** إيصالات المحاولات الحقيقية للجلسة/الموضوع. */
+  receipts?: TurnReceipt[];
 }
 
 /** نص التكلفة عند وصول حقول التكلفة فقط؛ لا يخترع صفراً ولا يعرض شيئاً للرسائل القديمة. */
@@ -277,6 +284,7 @@ export default function ChatView(props: Props) {
   const { t } = useI18n();
   const { messages, live, running, approvals, agentMode } = props;
   const offline = Boolean(props.offline);
+  const readOnly = Boolean(props.readOnly);
   const [text, setText] = useState(() => props.draft ?? "");
   const [attaching, setAttaching] = useState(false);
   const [exporting, setExporting] = useState<SessionExportFormat | null>(null);
@@ -356,7 +364,7 @@ export default function ChatView(props: Props) {
   const submit = () => {
     const value = text.trim();
     if (!value) return;
-    if (offline) return;
+    if (offline || readOnly) return;
     // حالة الانشغال معروفة: لا نُسقط الكلمات، بل نصطفّها للدور التالي
     if (running) {
       if (props.connected && props.onEnqueue) {
@@ -382,7 +390,7 @@ export default function ChatView(props: Props) {
   useEffect(() => {
     const held = heldEnterRef.current;
     if (!held) return;
-    if (offline) { heldEnterRef.current = null; return; }
+    if (offline || readOnly) { heldEnterRef.current = null; return; }
     const stillMeant = held.scope === scope && held.text === textRef.current.trim();
     if (!stillMeant) {
       heldEnterRef.current = null;
@@ -473,6 +481,18 @@ export default function ChatView(props: Props) {
       {showExportBar && (
         <div className="chat-export-bar">
           <div className="chat-export-actions" role="group" aria-label={t("exportActionsLabel")}>
+            {props.onToggleDetails && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={props.onToggleDetails}
+                aria-label={props.detailsOpen ? t("detailsClose") : t("detailsOpen")}
+                aria-pressed={Boolean(props.detailsOpen)}
+                title={t("detailsPanel")}
+              >
+                <PanelRight size={16} aria-hidden="true" /> {t("detailsPanel")}
+              </button>
+            )}
             {props.onOpenPreviews && (
               <button
                 type="button"
@@ -536,7 +556,7 @@ export default function ChatView(props: Props) {
             <p className="welcome-sub">{t("welcomeSubtitle")}</p>
             <div className="suggestion-grid">
               {suggestions.map((s) => (
-                <button key={s.label} type="button" className="suggestion" disabled={!props.connected || offline || running} onClick={() => props.onSuggestion(s.label)}>
+                <button key={s.label} type="button" className="suggestion" disabled={!props.connected || offline || readOnly || running} onClick={() => props.onSuggestion(s.label)}>
                   {s.icon}
                   <span>{s.label}</span>
                 </button>
@@ -548,6 +568,20 @@ export default function ChatView(props: Props) {
           </div>
         ) : (
           <div className="chat-inner" role="log" aria-label={t("sessionTitle")} aria-live="off">
+            {(props.receipts || []).length > 0 && (
+              <section className="activity-receipts" aria-label={t("detailsReceipts")}>
+                <div className="activity-section-label"><FileText size={13} aria-hidden="true" /> {t("detailsReceipts")}</div>
+                <ul>
+                  {(props.receipts || []).slice(-5).map((receipt) => (
+                    <li key={`${receipt.id}-${receipt.attempt ?? "x"}`} className={`activity-receipt status-${String(receipt.status || "unknown").toLowerCase()}`}>
+                      <span className="badge mono" dir="ltr">{t("activityReceiptAttempt")} #{receipt.attempt ?? receipt.id}</span>
+                      <span className="badge">{receipt.status || "—"}</span>
+                      {receipt.error && <span className="activity-receipt-error" dir="auto">{receipt.error}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {messages.map((m) => (
               <div key={m.id} className={`msg-row ${m.role === "user" ? "user" : ""}`}>
                 {m.role === "user" ? (
@@ -563,20 +597,25 @@ export default function ChatView(props: Props) {
                   <>
                     <div className="msg-assistant">
                       {(m.toolCalls?.length ?? 0) > 0 && (
-                        <div style={{ marginBottom: "0.55rem" }}>
-                          {m.toolCalls!.map((tc) => {
-                            const res = m.toolResults?.find((r) => r.id === tc.id);
-                            return (
-                              <ToolChip
-                                key={tc.id}
-                                name={tc.name}
-                                args={tc.arguments}
-                                status={res ? (res.ok ? "ok" : "error") : "ok"}
-                                output={res?.output}
-                                error={res?.error}
-                              />
-                            );
-                          })}
+                        <div className="activity-timeline" role="region" aria-label={t("activityTimeline")}>
+                          <div className="activity-line">
+                            <Wrench size={13} aria-hidden="true" /> {t("activityToolCall")}
+                          </div>
+                          <div className="activity-items">
+                            {m.toolCalls!.map((tc) => {
+                              const res = m.toolResults?.find((r) => r.id === tc.id);
+                              return (
+                                <ToolChip
+                                  key={tc.id}
+                                  name={tc.name}
+                                  args={tc.arguments}
+                                  status={res ? (res.ok ? "ok" : "error") : "ok"}
+                                  output={res?.output}
+                                  error={res?.error}
+                                />
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
                       {m.content && <Markdown content={m.content} />}
@@ -612,9 +651,21 @@ export default function ChatView(props: Props) {
             {showLive && (
               <div className="msg-row">
                 <div className="msg-assistant">
-                  {live.tools.map((tool) => (
-                    <ToolChip key={tool.id} name={tool.name} args={tool.arguments} status={tool.status} output={tool.output} error={tool.error} />
-                  ))}
+                  {(running || live.tools.length > 0 || live.content) && (
+                    <div className="activity-progress-label" role="status">
+                      <Sparkles size={13} aria-hidden="true" /> {t("activityProgress")}
+                    </div>
+                  )}
+                  {live.tools.length > 0 && (
+                    <div className="activity-timeline live-activity" role="region" aria-label={t("activityTimeline")}>
+                      <div className="activity-line"><Wrench size={13} aria-hidden="true" /> {t("activityToolCall")}</div>
+                      <div className="activity-items">
+                        {live.tools.map((tool) => (
+                          <ToolChip key={tool.id} name={tool.name} args={tool.arguments} status={tool.status} output={tool.output} error={tool.error} />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {live.content && <Markdown content={live.content} />}
                   {running && live.content && (
                     <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", color: "var(--text-faint)", fontSize: "0.76rem", marginTop: "0.3rem" }} aria-live="polite">
@@ -650,7 +701,7 @@ export default function ChatView(props: Props) {
                         <div style={{ fontWeight: 700 }}>{t("errorOccurred")}</div>
                         <div style={{ color: "var(--text-muted)", overflowWrap: "anywhere" }}>{live.error}</div>
                       </div>
-                      <button type="button" className="btn btn-sm" onClick={props.onRetry} disabled={!props.connected || offline || running}>
+                      <button type="button" className="btn btn-sm" onClick={props.onRetry} disabled={!props.connected || offline || readOnly || running}>
                         <RotateCcw size={13} aria-hidden="true" /> {t("retry")}
                       </button>
                     </div>
@@ -660,9 +711,14 @@ export default function ChatView(props: Props) {
               </div>
             )}
 
-            {approvals.map((req) => (
-              <ApprovalCard key={req.id} req={req} onApproval={props.onApproval} />
-            ))}
+            {approvals.length > 0 && (
+              <section className="activity-approvals" aria-label={t("activityApproval")}>
+                <div className="activity-line"><ShieldAlert size={13} aria-hidden="true" /> {t("activityApproval")}</div>
+                {approvals.map((req) => (
+                  <ApprovalCard key={req.id} req={req} onApproval={props.onApproval} />
+                ))}
+              </section>
+            )}
             <div ref={endRef} />
           </div>
         )}
@@ -718,7 +774,7 @@ export default function ChatView(props: Props) {
                     <span className="queue-text" dir="auto" title={item.text}>{item.text}</span>
                     {item.automatic && <span className="queue-auto">{t("queueAutomaticNote")}</span>}
                   </div>
-                  {!running && props.connected && !offline && props.onSendQueued && (
+                  {!running && props.connected && !offline && !readOnly && props.onSendQueued && (
                     <button type="button" className="btn btn-ghost btn-icon btn-xs" onClick={() => props.onSendQueued?.(item.id)} aria-label={t("sendQueuedNow")} title={t("sendQueuedNow")}>
                       <Send size={13} aria-hidden="true" />
                     </button>
@@ -754,7 +810,8 @@ export default function ChatView(props: Props) {
             onKeyDown={onKeyDown}
             placeholder={t("inputPlaceholder")}
             aria-label={t("inputPlaceholder")}
-            disabled={!props.connected}
+            disabled={!props.connected || readOnly}
+            readOnly={readOnly}
           />
           <div className="composer-bar">
             <input
@@ -769,7 +826,7 @@ export default function ChatView(props: Props) {
               title={t("attachHint")}
               aria-label={t("attach")}
               aria-busy={attaching}
-              disabled={attaching || !props.connected || offline}
+              disabled={attaching || !props.connected || offline || readOnly}
               onClick={() => fileRef.current?.click()}
             >
               {attaching ? <Loader2 size={17} className="spin" aria-hidden="true" /> : <Paperclip size={17} aria-hidden="true" />}
@@ -785,15 +842,19 @@ export default function ChatView(props: Props) {
                 type="button"
                 className="btn btn-primary btn-sm composer-send"
                 onClick={submit}
-                disabled={!text.trim() || !props.connected || offline}
-                title={offline ? t("pwaOfflineSendBlocked") : undefined}
+                disabled={!text.trim() || !props.connected || offline || readOnly}
+                title={readOnly ? t("threadArchivedHint") : offline ? t("pwaOfflineSendBlocked") : undefined}
               >
                 <Send size={15} aria-hidden="true" /> {t("send")}
               </button>
             )}
           </div>
         </div>
-        {offline ? (
+        {readOnly ? (
+          <p className="composer-hint archived-composer-hint" role="status">
+            <Archive size={13} aria-hidden="true" /> {t("threadArchivedHint")}
+          </p>
+        ) : offline ? (
           <p className="composer-hint offline-composer-hint" role="status">
             <WifiOff size={13} aria-hidden="true" /> {t("pwaOfflineSendBlocked")}
           </p>

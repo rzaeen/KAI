@@ -312,6 +312,12 @@ def _sidebar_lines(controller: TuiController, inner_width: int, max_lines: int) 
     lines.append(_context_bar_text(controller, max(5, min(12, width - 5))))
     add_pair("المشروع · Workspace", dash.workspace, "tui.silver", mode="middle")
     add_pair("الجلسة · Session", dash.session_id, "tui.accent")
+    if controller.active_thread_id is not None:
+        lines.append(Text(_clip(f"الموضوع · Thread  #{controller.active_thread_id}", width), style="tui.accent"))
+    if controller.active_room_id is not None:
+        lines.append(Text(_clip(f"الغرفة · Room  #{controller.active_room_id}", width), style="tui.accent"))
+    if controller.active_terminal_id:
+        lines.append(Text(_clip(f"الطرفية · Terminal  {str(controller.active_terminal_id)[:8]}", width), style="tui.accent"))
     if controller.bot_id or controller.profile_name != "default":
         lines.append(Text(_clip(f"البوت · Profile  {controller.profile_name}", width), style="tui.silver"))
     lines.append(Text(_clip("الاتصال · Ollama", width), style="tui.dim"))
@@ -420,8 +426,28 @@ def _status_bar(controller: TuiController, width: int) -> Text:
         mark_style = "tui.ok"
     tool_text = f"أدوات {controller.enabled_tool_count}/{len(controller.all_tool_names)}"
     ctx_text = f"سياق {used}/{limit} [{bar}]"
+    cost_text = ""
+    if width >= 96:
+        try:
+            memory = controller._memory()
+            if memory is not None and hasattr(memory, "cost_summary"):
+                cp = memory.cost_summary(session_id=controller.session_id) or {}
+                cost_text = f"${float(cp.get('total_known_usd', 0.0) or 0.0):.4f}"
+        except Exception:
+            cost_text = ""
+    active_bits = []
+    if controller.bot_id:
+        active_bits.append(f"بوت {str(controller.bot_id)[:12]}")
+    if controller.active_thread_id is not None:
+        active_bits.append(f"موضوع #{controller.active_thread_id}")
+    if controller.active_room_id is not None:
+        active_bits.append(f"غرفة #{controller.active_room_id}")
+    if controller.active_terminal_id:
+        active_bits.append(f"طرفية {str(controller.active_terminal_id)[:8]}")
+    active_text = " · ".join(active_bits)
+    cost_part = f" │ {cost_text}" if cost_text else ""
     # Fit model into remaining room to keep every metric visible at 80 columns.
-    fixed_text = f"  ● v{version} │  │ {ctx_text} │ {duration} │ {state_text} │ {tool_text} "
+    fixed_text = f"  ● v{version} │  │ {ctx_text} │ {duration}{cost_part} │ {state_text} │ {tool_text} "
     model_budget = max(8, width - cell_len(fixed_text))
     model_short = _clip(model, model_budget)
     line = Text()
@@ -435,8 +461,16 @@ def _status_bar(controller: TuiController, width: int) -> Text:
     line.append("░" * (bar_len - filled), style="tui.muted")
     line.append(" │ ", style="tui.muted")
     line.append(duration, style="tui.silver")
+    if cost_text:
+        line.append(" ", style="tui.dim")
+        line.append(cost_text, style="tui.silver")
     line.append(" │ ", style="tui.muted")
+    if active_text and cell_len(line.plain) + cell_len(state_text) + 4 > width - 18:
+        active_text = ""
     line.append(f"● {state_text}", style=state_style)
+    if active_text:
+        line.append(" · ", style="tui.muted")
+        line.append(active_text, style="tui.accent")
     line.append(" │ ", style="tui.muted")
     line.append(tool_text, style="tui.silver")
     line.no_wrap = True
@@ -644,6 +678,170 @@ def _chat_transcript_lines(controller: TuiController, width: int, max_lines: int
 
 
 # ── screens ──────────────────────────────────────────────────────────────────
+def _board_lines(controller: TuiController, width: int, max_lines: int) -> list[Text]:
+    rows = controller.board_rows(include_archived=True)
+    if not rows:
+        return [Text(_clip("لا توجد مواضيع بعد — /thread new <عنوان> · No threads yet", width), style="tui.dim")]
+    marks = {"running": ("●", "tui.accent"), "needs": ("!", "tui.warn"), "done": ("✓", "tui.ok"),
+             "failed": ("×", "tui.err"), "archived": ("▸", "tui.dim")}
+    order = {"running": 0, "needs": 1, "done": 2, "failed": 3, "archived": 4}
+    rows = sorted(rows, key=lambda r: (order.get(str(r.get("state")), 9), -float(r.get("last_activity_at") or 0)))[:max_lines]
+    lines: list[Text] = []
+    for r in rows:
+        mark, style = marks.get(str(r.get("state")), ("·", "tui.dim"))
+        line = Text()
+        line.append(f"{mark} ", style=style)
+        line.append(f"#{r.get('id')} ", style="tui.accent")
+        line.append(_clip(str(r.get("title") or ""), max(8, width - 32)), style="tui.silver")
+        line.append(f" · {r.get('state')} · {str(r.get('bot_id') or '')[:14]}", style="tui.dim")
+        line.no_wrap = True
+        line.truncate(width, overflow="ellipsis")
+        lines.append(line)
+    return lines
+
+
+def _footer_hint(controller: TuiController, width: int, height: int, hint_text: str, *,
+                 mode_label: str, body_builder: Any) -> Layout:
+    header_h = 5
+    input_h = 4
+    footer_h = 1
+    status_h = 1
+    body_h = max(4, height - header_h - input_h - footer_h - status_h)
+    root = Layout()
+    root.split_column(
+        Layout(name="header", size=header_h),
+        Layout(name="body", ratio=1),
+        Layout(name="input", size=input_h),
+        Layout(name="footer", size=footer_h),
+        Layout(name="status", size=status_h),
+    )
+    root["header"].update(_brand_header(controller, width, header_h, full=False, mode_label=mode_label))
+    body_builder(root, width, body_h)
+    root["input"].update(_input_panel(controller, width, input_h))
+    footer = Text()
+    footer.append(hint_text, style="tui.dim")
+    footer.no_wrap = True
+    footer.truncate(width, overflow="ellipsis")
+    root["footer"].update(footer)
+    root["status"].update(_status_bar(controller, width))
+    return root
+
+
+def _threads_screen(controller: TuiController, width: int, height: int) -> Layout:
+    def build(root: Layout, w: int, body_h: int) -> None:
+        board = _board_lines(controller, max(20, w - 4), max(1, body_h - 2))
+        summary = Text()
+        counts = {"running": 0, "needs": 0, "done": 0, "failed": 0}
+        for r in controller.board_rows(include_archived=False):
+            if r.get("state") in counts:
+                counts[r["state"]] += 1
+        summary.append(f"● تشغيل {counts['running']}  ! يحتاجك {counts['needs']}  ✓ تم {counts['done']}  × فشل {counts['failed']}",
+                       style="tui.dim")
+        root["body"].update(Panel(Group(summary, Text(""), _join_lines(board)),
+                                  title=Text("مواضيع · Threads", style="tui.heading"), title_align="left",
+                                  border_style="tui.border", box=box.ROUNDED, padding=(0, 1)))
+    return _footer_hint(controller, width, height,
+                        "؟ مساعدة · Esc رجوع · Enter فتح/إرسال · Tab إكمال · /thread <id|new> · /rooms · /terminal",
+                        mode_label="Threads · المواضيع", body_builder=build)
+
+
+def _rooms_screen(controller: TuiController, width: int, height: int) -> Layout:
+    def build(root: Layout, w: int, body_h: int) -> None:
+        body = Layout()
+        left_w = max(30, min(44, w // 3))
+        body.split_row(Layout(name="list", size=left_w), Layout(name="detail", ratio=1))
+        root["body"].update(body)
+        rooms = controller.workspace_rooms()
+        list_lines: list[Text] = []
+        if not rooms:
+            list_lines.append(Text("لا توجد غرف — /room new <عنوان> · No rooms", style="tui.dim"))
+        for r in rooms:
+            selected = controller.active_room_id == r.get("id")
+            line = Text()
+            line.append("# " if selected else "  ", style="tui.accent")
+            line.append(f"#{r.get('id')} {r.get('title')}", style="tui.selected" if selected else "tui.silver")
+            line.append(f" · {len(r.get('members') or [])}", style="tui.dim")
+            line.truncate(max(8, left_w - 4), overflow="ellipsis")
+            list_lines.append(line)
+        body["list"].update(Panel(_join_lines(list_lines[:max(1, body_h - 2)]),
+                                  title=Text("الغرف · Rooms", style="tui.heading"), title_align="left",
+                                  border_style="tui.border", box=box.ROUNDED, padding=(0, 1)))
+        room = controller.active_room()
+        detail_lines: list[Text] = []
+        inner_w = max(12, w - left_w - 4)
+        if room is None:
+            detail_lines.append(Text("اختر غرفة عبر /room <id> أو /room new · Select or create a room", style="tui.dim"))
+        else:
+            detail_lines.append(Text(_clip(f"#{room.get('id')} {room.get('title')} · rev {room.get('revision')}", inner_w), style="tui.accent"))
+            detail_lines.append(Text(_clip("الأعضاء · Members: " + (", ".join(room.get("members") or []) or "—"), inner_w), style="tui.silver"))
+            mem = room.get("memory") or []
+            if mem:
+                detail_lines.append(Text(_clip("الذاكرة المشتركة · Memory: " + " | ".join(str(m.get("content") or "")[:40] for m in mem[:3]), inner_w), style="tui.dim"))
+            detail_lines.append(Text("─" * min(inner_w, 40), style="tui.muted"))
+            msgs = (room.get("messages") or [])[-max(2, body_h - 8):]
+            for m in msgs:
+                who = "أنت" if m.get("sender_type") == "user" else (f"@{m.get('sender_id')}" if m.get("sender_type") == "bot" else "نظام")
+                line = Text()
+                line.append(f"{who}: ", style="tui.accent")
+                line.append(_clip(str(m.get("content") or "").replace("\n", " "), max(8, inner_w - len(who) - 3)), style="tui.silver")
+                line.no_wrap = True
+                line.truncate(inner_w, overflow="ellipsis")
+                detail_lines.append(line)
+        body["detail"].update(Panel(_join_lines(detail_lines[:max(1, body_h - 2)]),
+                                    title=Text("تفاصيل الغرفة · Room detail", style="tui.heading"), title_align="left",
+                                    border_style="tui.border", box=box.ROUNDED, padding=(0, 1)))
+    return _footer_hint(controller, width, height,
+                        "؟ مساعدة · Esc رجوع · Enter إرسال · Tab إكمال · @bot-id للإشارة · /room <id|new>",
+                        mode_label="Rooms · الغرف", body_builder=build)
+
+
+def _terminal_screen(controller: TuiController, width: int, height: int) -> Layout:
+    def build(root: Layout, w: int, body_h: int) -> None:
+        body = Layout()
+        left_w = max(30, min(46, w // 3))
+        body.split_row(Layout(name="tree", size=left_w), Layout(name="term", ratio=1))
+        root["body"].update(body)
+        tree = controller.workspace_terminals_tree()
+        tree_lines: list[Text] = []
+        for dev in tree.get("devices") or []:
+            tree_lines.append(Text(_clip(f"▸ {dev.get('name')} [{dev.get('kind')}]", left_w - 4), style="tui.heading"))
+            for folder in dev.get("folders") or []:
+                tree_lines.append(Text(_clip(f"  ▸ {folder.get('path')}", left_w - 4), style="tui.dim"))
+                for sess in folder.get("sessions") or []:
+                    selected = controller.active_terminal_id == sess.get("id")
+                    line = Text("    ")
+                    line.append(_clip(f"{sess.get('id')} {sess.get('title')} ({sess.get('state')})", left_w - 8),
+                                style="tui.selected" if selected else "tui.silver")
+                    tree_lines.append(line)
+        if not tree_lines:
+            tree_lines.append(Text("لا توجد أجهزة/جلسات · No devices", style="tui.dim"))
+        body["tree"].update(Panel(_join_lines(tree_lines[:max(1, body_h - 2)]),
+                                  title=Text("الأجهزة · Devices", style="tui.heading"), title_align="left",
+                                  border_style="tui.border", box=box.ROUNDED, padding=(0, 1)))
+        info = controller.active_terminal()
+        lines: list[Text] = []
+        inner_w = max(12, w - left_w - 4)
+        if info is None:
+            lines.append(Text("اختر جلسة عبر /terminal <id> أو /terminal new local · Select or create a session", style="tui.dim"))
+            if controller.active_terminal_id:
+                lines.append(Text(f"الجلسة {controller.active_terminal_id} غير متاحة · unavailable", style="tui.warn"))
+        else:
+            lines.append(Text(_clip(f"{info.get('id')} · {info.get('title')} · {info.get('state')} · mode {info.get('mode')}", inner_w), style="tui.accent"))
+            lines.append(Text(_clip(f"device {info.get('device')} · folder {info.get('folder')} · {info.get('cols')}x{info.get('rows')}", inner_w), style="tui.dim"))
+            lines.append(Text("─" * min(inner_w, 40), style="tui.muted"))
+            out_lines = str(info.get("output") or "").splitlines()[-max(2, body_h - 8):]
+            if not out_lines:
+                out_lines = ["(no output yet)"]
+            for raw in out_lines:
+                lines.append(Text(_clip(raw, inner_w), style="tui.silver"))
+        body["term"].update(Panel(_join_lines(lines[:max(1, body_h - 2)]),
+                                  title=Text("الطرفية · Terminal", style="tui.heading"), title_align="left",
+                                  border_style="tui.border", box=box.ROUNDED, padding=(0, 1)))
+    return _footer_hint(controller, width, height,
+                        "؟ مساعدة · Esc رجوع · Enter إرسال · Tab إكمال · /terminal <id> · /terminal new local",
+                        mode_label="Terminal · الطرفية", body_builder=build)
+
+
 def _dashboard_screen(controller: TuiController, width: int, height: int) -> Layout:
     header_h = 8 if height >= 28 else 5
     input_h = 4
@@ -656,7 +854,15 @@ def _dashboard_screen(controller: TuiController, width: int, height: int) -> Lay
         Layout(name="input", size=input_h),
         Layout(name="status", size=status_h),
     )
-    root["header"].update(_brand_header(controller, width, header_h, full=(height >= 28), mode_label="Dashboard · لوحة الافتتاح"))
+    active = ""
+    if controller.active_thread_id is not None:
+        active = f" · موضوع #{controller.active_thread_id}"
+    elif controller.active_room_id is not None:
+        active = f" · غرفة #{controller.active_room_id}"
+    elif controller.active_terminal_id:
+        active = f" · طرفية {str(controller.active_terminal_id)[:8]}"
+    root["header"].update(_brand_header(controller, width, header_h, full=(height >= 28),
+                                       mode_label="Dashboard · لوحة الافتتاح" + active))
     body = Layout()
     side_w = 26 if width >= 92 else 22
     if width < 70:
@@ -675,8 +881,21 @@ def _dashboard_screen(controller: TuiController, width: int, height: int) -> Lay
     dash = controller.dashboard()
     main_layout = Layout()
     main_layout.split_row(Layout(name="tools", ratio=1), Layout(name="skills", ratio=1))
-    body["main"].update(main_layout)
-    panel_h_inner = max(1, body_h - 2)
+    show_board = bool(height >= 28 and controller.workspace_threads(include_archived=True))
+    if show_board:
+        board_h = max(3, min(6, body_h // 3))
+        body["main"].update(Layout())
+        body["main"].split_column(Layout(name="board", size=board_h), Layout(name="panels", ratio=1))
+        board_lines = _board_lines(controller, max(20, main_w - 4), max(1, board_h - 2))
+        body["main"]["board"].update(Panel(
+            _join_lines(board_lines),
+            title=Text("مواضيع · Threads", style="tui.heading"), title_align="left",
+            border_style="tui.border2", box=box.ROUNDED, padding=(0, 1),
+        ))
+        body["main"]["panels"].update(main_layout)
+    else:
+        body["main"].update(main_layout)
+    panel_h_inner = max(1, body_h - 2 - (max(3, min(6, body_h // 3)) if show_board else 0))
     half_w = main_w // 2
     tools_inner_w = max(8, half_w - 4)
     skills_inner_w = max(8, (main_w - half_w) - 4)
@@ -993,6 +1212,12 @@ def build_screen(controller: TuiController, *, width: int = 100, height: int = 3
         return _confirmation_screen(controller, width, height)
     if chosen == "tools" or (controller.selector is not None and chosen == "tools"):
         return _tools_selector_screen(controller, width, height)
+    if chosen == "threads":
+        return _threads_screen(controller, width, height)
+    if chosen == "rooms":
+        return _rooms_screen(controller, width, height)
+    if chosen == "terminal":
+        return _terminal_screen(controller, width, height)
     if chosen == "chat":
         return _chat_screen(controller, width, height)
     return _dashboard_screen(controller, width, height)

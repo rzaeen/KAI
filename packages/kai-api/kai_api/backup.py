@@ -554,3 +554,47 @@ __all__ = [
     "BACKUP_SCHEMA", "MANIFEST_NAME", "BackupError", "RestoreConfirmationRequired",
     "create_backup", "restore_backup", "inspect_backup",
 ]
+
+
+def preview_backup(data_dir: str | Path) -> dict[str, Any]:
+    """Read-only inventory of what create_backup would include (no writes)."""
+    source = Path(data_dir).expanduser()
+    included: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    total = 0
+    for name, kind, sanitized in (
+        ("kai.db", "database", False),
+        ("plans.db", "database", False),
+        ("scheduler.db", "database", False),
+        ("tasks.db", "database", False),
+        ("settings.json", "config", True),
+        ("mcp.json", "config_sanitized", True),
+    ):
+        path = source / name
+        exists = bool(path.exists() and path.is_file() and not path.is_symlink())
+        size = int(path.stat().st_size) if exists else 0
+        if exists:
+            total += size
+        if name == "tasks.db" and not exists:
+            continue
+        included.append({
+            "name": name, "kind": kind, "exists": exists, "size": size,
+            "sanitized": bool(sanitized),
+            "will_be_created": bool(name in ("settings.json", "mcp.json") and not exists),
+        })
+    warnings.append(
+        "Archive databases may contain sensitive conversations/memories; config secrets are excluded "
+        "(Telegram tokens, provider API keys, MCP headers/env, user-profile API key)."
+    )
+    return {
+        "schema": "kai.backup.preview.v1",
+        "data_dir": str(source),
+        "included": included,
+        "excluded": list(_EXCLUDED_NOTE),
+        "warnings": warnings,
+        "total_bytes": total,
+    }
+
+
+__all__ = ["BACKUP_SCHEMA", "BackupError", "RestoreConfirmationRequired", "create_backup",
+           "inspect_backup", "restore_backup", "preview_backup"]

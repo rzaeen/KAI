@@ -324,6 +324,47 @@ def validate_learning_settings(patch: dict[str, Any]) -> dict[str, Any]:
         v = validate_media_providers(patch["media_providers"])
         if v is not None:
             out["media_providers"] = v
+    for key in ("memory_hybrid_search", "memory_reflect_enabled", "memory_graph_enabled",
+                "memory_blocks_enabled", "instincts_enabled"):
+        if key in patch:
+            v = parse_bool(patch[key])
+            if v is not None:
+                out[key] = v
+    if "memory_embedding_model" in patch:
+        val = patch["memory_embedding_model"]
+        if val is None:
+            val = ""
+        if isinstance(val, str) and len(val) <= 120 and re.match(r"^[A-Za-z0-9._:/-]*$", val.strip()):
+            out["memory_embedding_model"] = val.strip()
+    if "memory_embedding_base_url" in patch:
+        val = patch["memory_embedding_base_url"]
+        if val is None:
+            val = ""
+        if isinstance(val, str) and len(val) <= 300 and (not val.strip() or val.strip().startswith(("http://", "https://"))):
+            out["memory_embedding_base_url"] = val.strip().rstrip("/")
+    for key, low, high in (("memory_vector_weight", 0.0, 1.0), ("memory_conflict_threshold", 0.5, 0.99)):
+        if key in patch:
+            val = patch[key]
+            if isinstance(val, bool):
+                continue
+            try:
+                num = float(val)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if num == num and low <= num <= high:
+                out[key] = round(num, 4)
+    for key, low, high in (("memory_reflect_days", 1, 365), ("memory_reflect_limit", 1, 20),
+                           ("instincts_max_tokens", 50, 4000)):
+        if key in patch:
+            val = patch[key]
+            if isinstance(val, bool):
+                continue
+            try:
+                num = int(val)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if low <= num <= high:
+                out[key] = num
     return out
 
 
@@ -350,6 +391,9 @@ def agent_feature_kwargs(settings: Any) -> dict[str, Any]:
         "memory_nudge_interval": 86400 if interval is None else interval,
         "session_summaries": False if summaries is None else summaries,
         "user_profile_provider": profile or {"enabled": False},
+        "memory_blocks_enabled": bool(parse_bool(settings.get("memory_blocks_enabled", False))),
+        "instincts_enabled": bool(parse_bool(settings.get("instincts_enabled", False))),
+        "instincts_max_tokens": int(settings.get("instincts_max_tokens", 500)) if isinstance(settings.get("instincts_max_tokens", 500), int) and 50 <= int(settings.get("instincts_max_tokens", 500)) <= 4000 else 500,
     }
 
 

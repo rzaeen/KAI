@@ -672,6 +672,94 @@ def cmd_rpc(args: argparse.Namespace) -> int:
     return 0 if result.get("ok") else 1
 
 
+def cmd_instincts(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+    data_dir = _data_dir(args); workspace = _workspace(args, data_dir)
+    want_json = bool(getattr(args, "instincts_json", False))
+    action = str(getattr(args, "instincts_action", None) or "list")
+    container = None
+    try:
+        container = AppContainer(data_dir, workspace, start_scheduler=False, recover_state="running_only")
+        if action == "list":
+            status = getattr(args, "target", None) or None
+            rows = container.memory.list_instincts(status)
+            result = {"ok": True, "instincts": rows}
+        elif action == "review":
+            try:
+                iid = int(getattr(args, "target", "") or 0)
+            except (TypeError, ValueError):
+                raise ValueError("instinct id is required")
+            decision = str(getattr(args, "decision", None) or "active").lower()
+            item = container.memory.review_instinct(iid, decision)
+            if item is None:
+                raise ValueError("instinct not found")
+            result = {"ok": True, "instinct": item}
+        else:
+            raise ValueError("unknown instincts action")
+    except Exception as exc:
+        if want_json:
+            print_json({"ok": False, "error": str(exc) or type(exc).__name__})
+        else:
+            print_error(f"instincts: {exc}", args)
+        return 1
+    finally:
+        if container is not None:
+            for closer in (lambda: container.plans.close(), container.bots.close, container.memory.close,
+                           container.scheduler_store.close):
+                try: closer()
+                except Exception: pass
+            if getattr(container, "_approval_leases", None) is not None:
+                try: container._approval_leases.close()
+                except Exception: pass
+    if want_json:
+        print_json(result)
+    else:
+        if action == "list":
+            for i in result.get("instincts") or []:
+                print(f"#{i.get('id')} [{i.get('status')}] {i.get('text')} · tags={','.join(i.get('tags') or [])}")
+        else:
+            print(f"instinct #{result['instinct']['id']} -> {result['instinct']['status']}")
+    return 0
+
+
+def cmd_bench(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+    from .bench import run_bench
+    data_dir = _data_dir(args); workspace = _workspace(args, data_dir)
+    want_json = bool(getattr(args, "bench_json", False))
+    mock = not bool(getattr(args, "live", False))
+    container = None
+    try:
+        container = AppContainer(data_dir, workspace, start_scheduler=False, recover_state="running_only")
+        result = asyncio.run(run_bench(container, suite=str(getattr(args, "suite", "local") or "local"),
+                                       limit=getattr(args, "limit", None), mock=mock))
+    except Exception as exc:
+        if want_json:
+            print_json({"ok": False, "error": str(exc) or type(exc).__name__})
+        else:
+            print_error(f"bench: {exc}", args)
+        return 1
+    finally:
+        if container is not None:
+            for closer in (lambda: container.plans.close(), container.bots.close, container.memory.close,
+                           container.scheduler_store.close):
+                try: closer()
+                except Exception: pass
+            if getattr(container, "_approval_leases", None) is not None:
+                try: container._approval_leases.close()
+                except Exception: pass
+    if want_json:
+        print_json(result)
+    else:
+        print(f"KAI bench [{result.get('suite')}] mode={result.get('model')} score={result.get('score')} ({result.get('passed')}/{result.get('total')}) {result.get('duration_ms')}ms")
+        for r in result.get("results") or []:
+            print(f"  [{'PASS' if r.get('passed') else 'FAIL'}] {r.get('id')} — {r.get('category')}")
+        comp = result.get("comparison")
+        if comp:
+            print(f"prev={comp.get('previous_score')} delta={comp.get('delta')} regression={comp.get('regression')}")
+    return 0
+
+
 def cmd_plugins(args: argparse.Namespace) -> int:
     from .plugins import PluginError, PluginManager, PluginNotFound
     data_dir = _data_dir(args)
@@ -797,6 +885,45 @@ def cmd_memory(args: argparse.Namespace) -> int:
     action = getattr(args, "memory_action", None) or "stats"
     want_json = bool(getattr(args, "memory_json", False))
     store = None
+    if action in ("reflect", "backfill"):
+        from .container import AppContainer
+        data_dir = _data_dir(args)
+        workspace = _workspace(args, data_dir)
+        container = None
+        try:
+            container = AppContainer(data_dir, workspace, start_scheduler=False, recover_state="running_only")
+            if action == "backfill":
+                result = asyncio.run(asyncio.to_thread(container.memory.backfill_memory_embeddings,
+                                                       limit=int(getattr(args, "limit", 50) or 50)))
+            else:
+                from .memory_intel import reflect_memories
+                result = asyncio.run(reflect_memories(container))
+            if want_json:
+                print_json(result)
+            else:
+                console = get_console(args)
+                if action == "backfill":
+                    console.print(Text(f"backfill embeddings: model={result.get('model')} embedded={result.get('embedded')} failed={result.get('failed')}", style="kai.value"))
+                else:
+                    console.print(Text(f"reflect: created={result.get('count', 0)} skipped={result.get('skipped', 0)}", style="kai.value"))
+                    for r in result.get("created") or []:
+                        console.print(Text(f"#{r.get('id')} [{r.get('decision')}] {str(r.get('candidate') or '')[:100]}", style="kai.silver"))
+            return 0
+        except Exception as exc:
+            if want_json:
+                print_json({"ok": False, "error": str(exc) or type(exc).__name__})
+            else:
+                print_error(f"memory {action}: {exc}", args)
+            return 1
+        finally:
+            if container is not None:
+                for closer in (lambda: container.plans.close(), container.bots.close, container.memory.close,
+                               container.scheduler_store.close):
+                    try: closer()
+                    except Exception: pass
+                if getattr(container, "_approval_leases", None) is not None:
+                    try: container._approval_leases.close()
+                    except Exception: pass
     try:
         store, data_dir = _open_memory_for_cli(args)
         if action == "stats":
@@ -1327,7 +1454,9 @@ def _coerce_setting(key: str, raw: Any) -> Any:
             raise ValueError("model_prices must map model names to valid non-negative input/output prices")
         return normalized
     if key in ("context_compression", "subagent_auto_resume", "learning_loop_enabled",
-               "memory_nudges", "session_summaries", "prompt_cache", "browser_screenshots"):
+               "memory_nudges", "session_summaries", "prompt_cache", "browser_screenshots",
+               "memory_hybrid_search", "memory_reflect_enabled", "memory_graph_enabled",
+               "memory_blocks_enabled", "instincts_enabled"):
         return as_bool(text)
     if key == "context_compression_ratio":
         return as_float(text, 0.3, 0.8)
@@ -2073,7 +2202,7 @@ def _help_path(parser: argparse.ArgumentParser, prefix: list[str]) -> str:
 
 __all__ = [
     "cmd_status", "cmd_setup", "cmd_tools", "cmd_memory", "cmd_tasks", "cmd_schedule",
-    "cmd_connections", "cmd_gateway", "cmd_config", "cmd_logs", "cmd_update", "cmd_plugins", "cmd_rpc", "cmd_retry",
+    "cmd_connections", "cmd_gateway", "cmd_config", "cmd_logs", "cmd_update", "cmd_plugins", "cmd_rpc", "cmd_retry", "cmd_instincts", "cmd_bench",
     "cmd_completion", "cmd_help", "collect_status", "collect_connections",
     "collect_gateway", "fetch_latest_release",
 ]
