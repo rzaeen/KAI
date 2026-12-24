@@ -379,3 +379,51 @@ describe("Wave C plugin, catalog and overwrite API contracts", () => {
     }
   });
 });
+
+describe("Wave D session previews and authenticated media file API", () => {
+  it("calls session previews with encoded id and fetches media blobs with bearer auth", async () => {
+    localStorage.clear();
+    setToken("tok-preview");
+    const calls: { url: string; init: RequestInit }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init || {} });
+      if (String(input).includes("missing.png")) {
+        return new Response(JSON.stringify({ detail: "media file not found" }), {
+          status: 404, headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (String(input).includes("/previews")) {
+        return new Response(JSON.stringify({ previews: [{ id: "p1", url: "/api/media/files/a.png", title: "A", kind: "screenshot", created_at: 1 }] }), {
+          status: 200, headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200, headers: { "Content-Type": "image/png" },
+      });
+    }) as typeof fetch;
+    try {
+      const previews = await api.sessionPreviews("s/1");
+      expect(previews.previews).toHaveLength(1);
+      expect(calls[0].url).toBe("/api/sessions/s%2F1/previews");
+      expect((calls[0].init.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok-preview");
+
+      const blob = await api.mediaFileBlob("/api/media/files/a.png");
+      expect(blob.size).toBe(3);
+      expect(calls[1].url).toBe("/api/media/files/a.png");
+      expect(calls[1].init.method).toBe("GET");
+      expect((calls[1].init.headers as Record<string, string>)["Authorization"]).toBe("Bearer tok-preview");
+
+      await api.mediaFileBlob("photo one.png");
+      expect(calls[2].url).toBe("/api/media/files/photo%20one.png");
+
+      await expect(api.mediaFileBlob("/api/media/files/missing.png")).rejects.toMatchObject({
+        message: "media file not found", status: 404,
+      });
+      await expect(api.mediaFileBlob("")).rejects.toMatchObject({ status: 400 });
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+});

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertCircle, AlertTriangle, ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronUp, Copy, CornerDownRight,
-  FileText, FolderTree, GitBranch, GraduationCap, Info, Loader2, Paperclip, Play, RotateCcw, Send, ShieldAlert,
+  FileText, FolderTree, GitBranch, GraduationCap, Images, Info, Loader2, Paperclip, Play, RotateCcw, Send, ShieldAlert,
   ShieldCheck, Sparkles, Square, Trash2, WifiOff, Wrench, X, XCircle, Code2,
 } from "lucide-react";
 import { useI18n } from "../i18n";
@@ -64,6 +64,8 @@ interface Props {
   sessionId?: string | null;
   /** صف أدوات الإدخال العلوي: البوت/النموذج/وضع الوكيل (يوفّره App). */
   composerTop?: ReactNode;
+  /** فتح لوحة معاينات الجلسة النشطة. */
+  onOpenPreviews?: () => void;
 }
 
 /** نص التكلفة عند وصول حقول التكلفة فقط؛ لا يخترع صفراً ولا يعرض شيئاً للرسائل القديمة. */
@@ -471,6 +473,17 @@ export default function ChatView(props: Props) {
       {showExportBar && (
         <div className="chat-export-bar">
           <div className="chat-export-actions" role="group" aria-label={t("exportActionsLabel")}>
+            {props.onOpenPreviews && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={props.onOpenPreviews}
+                aria-label={t("previews")}
+                title={t("previews")}
+              >
+                <Images size={16} aria-hidden="true" /> {t("previews")}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-sm"

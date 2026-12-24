@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  BarChart3, Blocks, Brain, BookOpen, Bot, CalendarClock, Cpu, GraduationCap, History, Image as ImageIcon, Languages, Link2,
+  BarChart3, Blocks, Brain, BookOpen, Bot, CalendarClock, Cpu, GraduationCap, History, Image as ImageIcon, Images, Languages, Link2,
   MessageSquare, MessageSquarePlus, Moon, Pin, Search, Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Trash2,
   Workflow, Wrench, X,
 } from "lucide-react";
@@ -8,7 +8,7 @@ import { useI18n } from "../i18n";
 import type { SessionInfo } from "../types";
 import { KaiMark } from "./Brand";
 
-export type View = "chat" | "history" | "insights" | "plugins" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "learning" | "access" | "models" | "tools" | "media" | "settings" | "design";
+export type View = "chat" | "history" | "previews" | "insights" | "plugins" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "learning" | "access" | "models" | "tools" | "media" | "settings" | "design";
 
 interface Props {
   open: boolean;
@@ -56,6 +56,7 @@ export default function Sidebar(props: Props) {
   const navItems: { id: View; icon: ReactNode; label: string }[] = [
     { id: "chat", icon: <MessageSquare size={19} aria-hidden="true" />, label: t("navChat") },
     { id: "history", icon: <History size={19} aria-hidden="true" />, label: t("navHistory") },
+    { id: "previews", icon: <Images size={19} aria-hidden="true" />, label: t("previews") },
     { id: "insights", icon: <BarChart3 size={19} aria-hidden="true" />, label: t("insights") },
     { id: "plans", icon: <Workflow size={19} aria-hidden="true" />, label: t("plans") },
     { id: "tasks", icon: <CalendarClock size={19} aria-hidden="true" />, label: t("tasks") },

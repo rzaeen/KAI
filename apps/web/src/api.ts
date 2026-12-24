@@ -20,6 +20,7 @@ import type {
   PairingIssuePayload, PairingIssued, PairingCodesResponse,
   ChannelsResponse, ChannelResponse, ChannelTestResult, ChannelSendResponse,
   MediaConfigPayload, MediaConfigResponse, MediaOperationResult, MediaFilesResponse,
+  SessionPreviewsResponse,
 } from "./types";
 
 const isTauri = typeof location !== "undefined" && (location.protocol === "tauri:" || location.hostname === "tauri.localhost");
@@ -267,6 +268,18 @@ export const api = {
     body: JSON.stringify(payload),
   }),
   mediaFiles: () => request<MediaFilesResponse>("/api/media/files"),
+  sessionPreviews: (sessionId: string) => request<SessionPreviewsResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/previews`),
+  mediaFileBlob: async (pathOrName: string, signal?: AbortSignal): Promise<Blob> => {
+    const raw = String(pathOrName || "").trim();
+    if (!raw) throw new ApiError("media file path is required", 400);
+    const path = raw.startsWith("/api/media/files/") ? raw : `/api/media/files/${encodeURIComponent(raw)}`;
+    const headers: Record<string, string> = {};
+    const token = getToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const resp = await fetch(`${API_BASE}${path}`, { method: "GET", headers, signal });
+    if (!resp.ok) throw await responseError(resp);
+    return resp.blob();
+  },
   generateMediaImage: (payload: { prompt: string; size?: string }) => request<MediaOperationResult>("/api/media/image", {
     method: "POST",
     body: JSON.stringify(payload),

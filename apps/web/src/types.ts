@@ -1178,3 +1178,17 @@ export interface MediaFileInfo {
 export interface MediaFilesResponse {
   files: MediaFileInfo[];
 }
+
+export interface SessionPreview {
+  id: string | number;
+  url: string;
+  title?: string;
+  kind?: string;
+  created_at?: number | string | null;
+  /** Optional filename when served by the backend's session preview API. */
+  filename?: string;
+}
+
+export interface SessionPreviewsResponse {
+  previews: SessionPreview[];
+}

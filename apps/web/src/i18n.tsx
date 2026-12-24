@@ -1644,6 +1644,24 @@ export const ar = {
   pluginInstallFileTooLarge: "الملف كبير جداً (الحد 20 ميغابايت).",
   pluginInstallUploading: "جارٍ رفع الملف…",
 
+  previews: "المعاينة",
+  previewsSub: "لقطات شاشة المتصفح والكمبيوتر المرتبطة بهذه الجلسة.",
+  previewsLoading: "جارٍ تحميل المعاينات…",
+  previewsNoSessionTitle: "لا توجد جلسة نشطة",
+  previewsNoSessionHint: "ابدأ محادثة أو افتح جلسة من السجل لعرض المعاينات.",
+  previewsEmptyTitle: "لا توجد معاينات لهذه الجلسة",
+  previewsEmptyHint: "ستظهر هنا اللقطات التي يلتقطها المتصفح أو الكمبيوتر أثناء الجلسة.",
+  previewsListLabel: "قائمة المعاينات",
+  previewKindScreenshot: "لقطة شاشة",
+  previewOpen: "فتح المعاينة",
+  previewClose: "إغلاق المعاينة",
+  previewUntitled: "معاينة بلا عنوان",
+  previewUnsafeTitle: "رابط المعاينة غير آمن",
+  previewUnsafeHint: "لا تُعرض إلا ملفات الوسائط الآمنة من نفس الخادم عبر /api/media/files/.",
+  previewImageLoading: "جارٍ تحميل الصورة…",
+  previewImageError: "تعذّر تحميل الصورة",
+  previewCapturedAt: "وقت الالتقاط",
+
 } as const;
 
 export type Key = keyof typeof ar;
@@ -3289,6 +3307,24 @@ export const en: Record<Key, string> = {
   pluginInstallFileInvalid: "Choose a valid .zip file.",
   pluginInstallFileTooLarge: "File is too large (max 20 MB).",
   pluginInstallUploading: "Uploading file…",
+
+  previews: "Previews",
+  previewsSub: "Browser and computer screenshots attached to this session.",
+  previewsLoading: "Loading previews…",
+  previewsNoSessionTitle: "No active session",
+  previewsNoSessionHint: "Start a chat or open a session from history to view previews.",
+  previewsEmptyTitle: "No previews for this session",
+  previewsEmptyHint: "Screenshots captured by the browser or computer tool during the session will appear here.",
+  previewsListLabel: "Previews list",
+  previewKindScreenshot: "Screenshot",
+  previewOpen: "Open preview",
+  previewClose: "Close preview",
+  previewUntitled: "Untitled preview",
+  previewUnsafeTitle: "Unsafe preview URL",
+  previewUnsafeHint: "Only safe same-server media files under /api/media/files/ are displayed.",
+  previewImageLoading: "Loading image…",
+  previewImageError: "Could not load image",
+  previewCapturedAt: "Captured at",
 
 };
 

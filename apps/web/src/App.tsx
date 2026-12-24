@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, BarChart3, Blocks, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, FolderInput, GraduationCap, History, Image as ImageIcon, Keyboard, Languages, Link2, Menu,
+  AlertTriangle, BarChart3, Blocks, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, FolderInput, GraduationCap, History, Image as ImageIcon, Images, Keyboard, Languages, Link2, Menu,
   MessageSquarePlus, MessagesSquare, Moon, Palette, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
   Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Upload, WifiOff, Workflow, Wrench, X,
 } from "lucide-react";
@@ -41,6 +41,7 @@ import ImportWizard from "./panels/ImportWizard";
 import LearningPanel from "./panels/LearningPanel";
 import AccessPanel from "./panels/AccessPanel";
 import MediaPanel from "./panels/MediaPanel";
+import PreviewsPanel from "./panels/PreviewsPanel";
 import PwaInstallControl, { OfflineBadge } from "./components/PwaInstallControl";
 import { useOnlineStatus } from "./lib/pwa";
 
@@ -88,6 +89,7 @@ export default function App() {
   const [importWizardOpen, setImportWizardOpen] = useState(false);
   const [routeNotice, setRouteNotice] = useState<RouteChangedNotice | null>(null);
   const [evidence, setEvidence] = useState<EvidenceState | null>(null);
+  const [previewRefresh, setPreviewRefresh] = useState(0);
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
   const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
@@ -399,6 +401,7 @@ export default function App() {
           const finishedEvidence = parseEvidenceState(ev.evidence_status, ev.evidence);
           if (finishedEvidence) setEvidence(finishedEvidence);
           setRunning(false);
+          setPreviewRefresh((value) => value + 1);
           setApprovals([]);
           if (sid) {
             api.getSession(sid).then((data) => {
@@ -841,6 +844,12 @@ export default function App() {
       onRun: () => navigateToPanel("history"),
     },
     {
+      id: "view-previews", group: t("commandGroupPanels"), icon: Images,
+      label: `${t("cmdOpen")} ${t("previews")}`,
+      keywords: "previews screenshots captures browser المعاينة لقطات شاشة متصفح",
+      onRun: () => navigateToPanel("previews"),
+    },
+    {
       id: "view-insights", group: t("commandGroupPanels"), icon: BarChart3,
       label: `${t("cmdOpen")} ${t("insights")}`,
       keywords: "insights analytics usage cost التحليلات تحليلات إحصاءات تكلفة",
@@ -1154,6 +1163,7 @@ export default function App() {
             onSendQueued={sendQueuedNow} onResumeQueue={resumeQueue}
             routeNotice={routeNotice} evidence={evidence} sessionId={sessionId}
             composerTop={composerTop}
+            onOpenPreviews={() => { navigateToPanel("previews"); }}
           />
         )}
         {view === "history" && (
@@ -1266,6 +1276,7 @@ export default function App() {
             onBotsChanged={syncBots}
           />
         )}
+        {view === "previews" && <PreviewsPanel sessionId={sessionId} refreshKey={previewRefresh} />}
         {view === "insights" && <InsightsPanel />}
         {view === "plugins" && <PluginsPanel notify={notify} />}
         {view === "connections" && <ConnectionsPanel notify={notify} />}
