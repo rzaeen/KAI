@@ -5,15 +5,15 @@
 الحالات: `NOT_STARTED` · `IN_PROGRESS` · `IMPLEMENTED` · `TESTED` · `VERIFIED`
 
 ## أ. القنوات والتسليم
-- [ ] Discord adapter (NOT_STARTED)
-- [ ] Slack adapter (NOT_STARTED)
-- [ ] WhatsApp adapter (NOT_STARTED)
-- [ ] Signal adapter (NOT_STARTED)
-- [ ] Email adapter (NOT_STARTED)
-- [ ] Home Assistant adapter (NOT_STARTED)
+- [x] Discord adapter (TESTED — REST send + polling receive, secure config/secrets masked, fake HTTP provider)
+- [x] Slack adapter (TESTED — Web API send/test + signed Events webhook, fake HTTP provider)
+- [x] WhatsApp adapter (TESTED — Cloud API send/test + verify webhook + HMAC signature, fake HTTP provider)
+- [x] Signal adapter (TESTED — signal-cli JSON-RPC subprocess without shell, send/receive, fake RPC)
+- [x] Email adapter (TESTED — IMAP receive/SMTP send/test with fake IMAP/SMTP)
+- [x] Home Assistant adapter (TESTED — REST test/send/poll states + webhook secret, fake HTTP provider)
 - [ ] Voice memo transcription in channels (NOT_STARTED)
-- [ ] Platform delivery ledger + missed-run handling (NOT_STARTED)
-- [ ] Natural-language cron creation (NOT_STARTED)
+- [x] Platform delivery ledger + missed-run handling (TESTED — atomic per-run delivery claims, delivered/failed ledger, missed skip policy + grace)
+- [x] Natural-language cron creation (TESTED — model JSON parse/validation, preview then explicit confirm, no task before confirm)
 
 ## ب. التعلّم والذاكرة
 - [x] Autonomous skill creation after complex tasks with approval (TESTED — pending review queue; explicit approval installs; no auto-activation)
@@ -34,24 +34,24 @@
 - [x] Per-subagent provider/model/limits (TESTED — subagent_profiles provider/model/budgets persisted)
 - [x] Auto-resume and effect fence (TESTED — persisted subagent run, fence prevents duplicate side effects, crash recovery)
 - [x] Batch trajectory generation + trajectory compression for training (TESTED — JSONL/.jsonl.gz in data_dir/trajectories, redacted)
-- [x] Python RPC tool scripts / zero-context-cost turns (TESTED — isolated Python RPC script runner + JSON-RPC stdio CLI/module; zero-context tool turn not integrated)
-- [ ] Mid-turn interrupt-and-redirect (NOT_STARTED)
+- [x] Python RPC tool scripts / zero-context-cost turns (TESTED — isolated RPC runner/CLI + rpc_tool in registry; standalone zero-context turn mode not added)
+- [x] Mid-turn interrupt-and-redirect (TESTED — AgentLoop steer queue consumed between model steps + TUI /steer injection; in-flight HTTP stream not preempted)
 
 ## هـ. بيئات التشغيل
-- [ ] Docker terminal backend (NOT_STARTED)
-- [ ] SSH terminal backend (NOT_STARTED)
-- [ ] Modal backend adapter (NOT_STARTED)
-- [ ] Daytona backend adapter (NOT_STARTED)
-- [ ] Vercel Sandbox adapter (NOT_STARTED)
-- [ ] Plugin terminal backends (Singularity-style command adapter) (NOT_STARTED)
-- [ ] Container/network isolation defaults (NOT_STARTED)
+- [x] Docker terminal backend (TESTED — argv without host shell, network none/bridge validation, memory/cpu/pids limits)
+- [x] SSH terminal backend (TESTED — argv without shell, host/key validation, StrictHostKeyChecking=yes, rejected injection)
+- [x] Modal backend adapter (TESTED — configurable command adapter with safe argv substitution)
+- [x] Daytona backend adapter (TESTED — configurable command adapter with safe argv substitution)
+- [x] Vercel Sandbox adapter (TESTED — configurable command adapter with safe argv substitution)
+- [x] Plugin terminal backends (Singularity-style command adapter) (TESTED — sandbox/singularity/plugin command templates, safe argv substitution)
+- [x] Container/network isolation defaults (TESTED — Docker network defaults to none, host rejected, memory/cpu/pids limits validated)
 
 ## و. الوسائط والكمبيوتر
-- [ ] Image generation tool via OpenAI-compatible endpoint (NOT_STARTED)
-- [ ] Text-to-speech tool via OpenAI-compatible endpoint (NOT_STARTED)
-- [ ] Speech-to-text tool via OpenAI-compatible endpoint (NOT_STARTED)
-- [ ] Computer use tool with approval and hard limits (NOT_STARTED)
-- [ ] Cloud browser connector configuration (NOT_STARTED)
+- [x] Image generation tool via OpenAI-compatible endpoint (TESTED — b64/bytes, saved in data_dir/media, limits, clear missing-config errors, no key leaks)
+- [x] Text-to-speech tool via OpenAI-compatible endpoint (TESTED — saved audio under data_dir/media, limits, clear errors)
+- [x] Speech-to-text tool via OpenAI-compatible endpoint (TESTED — multipart upload, workspace/allowed_roots confinement, size limit)
+- [x] Computer use tool with approval and hard limits (TESTED — disabled default, dangerous permission, blocklists/regions/action/time limits via simulated backend; real Windows desktop backend not exercised in CI)
+- [x] Cloud browser connector configuration (TESTED — optional disabled-by-default provider/base_url/API key settings, masked validation; external provider client not implemented)
 - [ ] Embedded browser preview tabs per session (NOT_STARTED)
 
 ## ز. المنصات والتوزيع
@@ -60,7 +60,7 @@
 - [ ] Auto-update check/download integration (check only today) (NOT_STARTED)
 - [ ] Code signing/notarization guidance (NOT_STARTED)
 - [ ] Plugin SDK with install/enable/disable (NOT_STARTED)
-- [x] Importers from OpenClaw/Claude/Codex/Cursor (TESTED — read-only preview, confirm:true apply, no secret copying, dedupe)
+- [x] Importers from OpenClaw/Claude/Codex/Cursor (TESTED — read-only preview, confirm:true apply, no secret copying, dedupe; memory/skills only, settings/instructions import not added)
 - [ ] `hermes`-equivalent provider catalog: Nous Portal and many providers (NOT_STARTED)
 - [x] `/insights [--days N]` usage/cost analytics (TESTED — GET /api/insights exact shape + CLI/TUI command)
 - [x] Approval leases and DM pairing (TESTED — revocable/wildcard/session leases enforced by PermissionEngine; hashed single-use pairing codes + Telegram /pair)

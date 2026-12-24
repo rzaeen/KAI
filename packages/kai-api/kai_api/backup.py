@@ -117,12 +117,22 @@ def _sanitize_settings(raw: bytes) -> bytes:
         raise BackupError("settings.json is not valid JSON") from None
     if not isinstance(parsed, dict):
         raise BackupError("settings.json must contain a JSON object")
-    data = dict(parsed)
-    profile = data.get("user_profile_provider")
-    if isinstance(profile, dict):
-        cleaned = dict(profile)
-        cleaned["api_key"] = ""
-        data["user_profile_provider"] = cleaned
+    def _strip_secrets(obj: Any) -> Any:
+        secret_names = {"api_key", "token", "secret", "password", "passwd", "pwd",
+                        "authorization", "cookie", "credentials", "credential"}
+        if isinstance(obj, dict):
+            out = {}
+            for key, value in obj.items():
+                low = str(key).lower()
+                if low in secret_names or low.endswith(("_api_key", "_secret", "_token", "_password", "_passwd")):
+                    out[key] = ""
+                else:
+                    out[key] = _strip_secrets(value)
+            return out
+        if isinstance(obj, list):
+            return [_strip_secrets(item) for item in obj]
+        return obj
+    data = _strip_secrets(parsed)
     return json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
 
 

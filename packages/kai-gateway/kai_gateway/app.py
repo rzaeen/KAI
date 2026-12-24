@@ -182,6 +182,11 @@ class ConnectionAllowBody(BaseModel):
     chat_id: int | None = None
 
 
+class ChannelSendBody(BaseModel):
+    to: str = Field(min_length=1, max_length=200)
+    text: str = Field(min_length=1, max_length=12000)
+
+
 class TelegramBotCreateBody(BaseModel):
     id: str | None = None
     name: str | None = None
@@ -255,6 +260,10 @@ class TaskBody(BaseModel):
     notify: bool = True
     webhook_enabled: bool = False
     webhook: bool | None = None
+    delivery_channel: str | None = None
+    delivery_target: str | None = None
+    missed_policy: str | None = None
+    missed_grace_seconds: int | None = None
 
 
 class TaskUpdateBody(BaseModel):
@@ -265,6 +274,10 @@ class TaskUpdateBody(BaseModel):
     notify: bool | None = None
     webhook_enabled: bool | None = None
     webhook: bool | None = None
+    delivery_channel: str | None = None
+    delivery_target: str | None = None
+    missed_policy: str | None = None
+    missed_grace_seconds: int | None = None
 
 
 class SettingsBody(BaseModel):
@@ -302,6 +315,10 @@ class SettingsBody(BaseModel):
     session_summaries: bool | None = None
     user_profile_provider: Any = None
     terminal_backend: str | None = None
+    terminal_backends: Any = None
+    media_providers: Any = None
+    computer_use: Any = None
+    cloud_browser: Any = None
 
 
 class ApprovalLeaseBody(BaseModel):
@@ -325,6 +342,14 @@ class ImportPreviewBody(BaseModel):
 class ImportApplyBody(BaseModel):
     source: str
     confirm: Any = False
+
+
+class NLTextBody(BaseModel):
+    text: str = Field(min_length=1)
+
+
+class NLConfirmBody(BaseModel):
+    preview_id: str = Field(min_length=1)
 
 
 class TrajectoryExportBody(BaseModel):
@@ -1071,18 +1096,186 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             raise _skill_error(e)
         return {"deleted": deleted}
 
+    # ---------------- unified channels REST (Batch B) ----------------
+    @app.get("/api/channels", dependencies=auth)
+    def list_channels() -> dict[str, Any]:
+        channels = _require_channels()
+        return {"channels": channels.list_connections()}
+
+    @app.get("/api/channels/{channel}", dependencies=auth)
+    def get_channel(channel: str) -> dict[str, Any]:
+        channels = _require_channels()
+        try:
+            return {"channel": channels.connection(channel)}
+        except Exception as exc:
+            raise _channel_error(exc)
+
+    @app.put("/api/channels/{channel}", dependencies=auth)
+    async def put_channel(channel: str, request: Request) -> dict[str, Any]:
+        channels = _require_channels()
+        try:
+            raw = await request.body()
+            if len(raw) > 256 * 1024:
+                raise HTTPException(status_code=413, detail="config body too large")
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=400, detail="config body must be valid JSON")
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="config body must be a JSON object")
+        if isinstance(body.get("config"), dict) and len(body) == 1:
+            body = body["config"]
+        try:
+            status = await channels.update_connection(channel, body)
+        except Exception as exc:
+            raise _channel_error(exc)
+        return {"channel": status}
+
+    @app.delete("/api/channels/{channel}", dependencies=auth)
+    async def delete_channel(channel: str) -> dict[str, Any]:
+        channels = _require_channels()
+        try:
+            status = await channels.delete_connection(channel)
+        except Exception as exc:
+            raise _channel_error(exc)
+        return {"deleted": True, "channel": status}
+
+    @app.post("/api/channels/{channel}/test", dependencies=auth)
+    async def test_channel(channel: str, request: Request) -> dict[str, Any]:
+        channels = _require_channels()
+        token = None
+        try:
+            raw = await request.body()
+            if raw:
+                body = json.loads(raw.decode("utf-8"))
+                if isinstance(body, dict):
+                    token = body.get("token") or body.get("bot_token") or body.get("access_token") or body.get("key")
+        except Exception:
+            token = None
+        try:
+            result = await channels.test_connection(channel, token)
+        except Exception as exc:
+            raise _channel_error(exc)
+        details = result.get("details") if isinstance(result.get("details"), dict) else {}
+        return {
+            "ok": bool(result.get("ok")), "id": channel,
+            "message": result.get("message") or ("connected" if result.get("ok") else (result.get("error") or "connection failed")),
+            "error": result.get("error"), "latency_ms": result.get("latency_ms"),
+            "details": details,
+        }
+
+    @app.post("/api/channels/{channel}/send", dependencies=auth)
+    async def send_channel_message(channel: str, body: ChannelSendBody) -> dict[str, Any]:
+        channels = _require_channels()
+        try:
+            result = await channels.send(channel, body.to, body.text)
+            return {"ok": True, "message_id": (result or {}).get("message_id")}
+        except Exception as exc:
+            raise _channel_error(exc)
+
+    @app.post("/api/channels/{channel}/allow", dependencies=auth)
+    async def allow_channel(channel: str, body: ConnectionAllowBody | None = None) -> dict[str, Any]:
+        channels = _require_channels()
+        try:
+            status = await channels.allow(channel, user_id=body.user_id if body else None,
+                                          chat_id=body.chat_id if body else None)
+        except Exception as exc:
+            raise _channel_error(exc)
+        return {"channel": status}
+
+    # Public webhook receivers (signature / token verified inside each adapter).
+    @app.post("/api/channels/slack/webhook")
+    async def slack_webhook(request: Request) -> dict[str, Any]:
+        channels = container.channels
+        if channels is None:
+            raise HTTPException(status_code=404, detail="channel layer is not available")
+        try:
+            raw = await request.body()
+            if len(raw) > 512 * 1024:
+                raise HTTPException(status_code=413, detail="webhook body too large")
+            adapter = channels.registry.require("slack")
+            return await adapter.handle_webhook(dict(request.headers), raw)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            from kai_channels import ChannelConfigError
+            if isinstance(exc, ChannelConfigError):
+                raise HTTPException(status_code=400, detail=getattr(exc, "message", "invalid webhook"))
+            raise HTTPException(status_code=401, detail="webhook rejected")
+
+    @app.get("/api/channels/whatsapp/webhook")
+    async def whatsapp_verify(request: Request) -> Any:
+        channels = container.channels
+        if channels is None:
+            raise HTTPException(status_code=404, detail="channel layer is not available")
+        adapter = channels.registry.require("whatsapp")
+        params = dict(request.query_params)
+        ok, challenge = adapter.verify_webhook_query(params)
+        if not ok:
+            raise HTTPException(status_code=403, detail="verification failed")
+        from fastapi.responses import PlainTextResponse
+        return PlainTextResponse(challenge)
+
+    @app.post("/api/channels/whatsapp/webhook")
+    async def whatsapp_webhook(request: Request) -> dict[str, Any]:
+        channels = container.channels
+        if channels is None:
+            raise HTTPException(status_code=404, detail="channel layer is not available")
+        raw = await request.body()
+        if len(raw) > 512 * 1024:
+            raise HTTPException(status_code=413, detail="webhook body too large")
+        adapter = channels.registry.require("whatsapp")
+        try:
+            return await adapter.handle_webhook(dict(request.headers), raw)
+        except Exception as exc:
+            from kai_channels import ChannelConfigError, ChannelError
+            if isinstance(exc, ChannelConfigError):
+                raise HTTPException(status_code=400, detail=getattr(exc, "message", "invalid webhook"))
+            if isinstance(exc, ChannelError):
+                raise HTTPException(status_code=401, detail=getattr(exc, "message", "webhook rejected"))
+            raise HTTPException(status_code=400, detail="webhook failed")
+
+    @app.post("/api/channels/homeassistant/webhook")
+    async def homeassistant_webhook(request: Request) -> dict[str, Any]:
+        channels = container.channels
+        if channels is None:
+            raise HTTPException(status_code=404, detail="channel layer is not available")
+        raw = await request.body()
+        if len(raw) > 256 * 1024:
+            raise HTTPException(status_code=413, detail="webhook body too large")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except Exception:
+            raise HTTPException(status_code=400, detail="invalid webhook JSON")
+        adapter = channels.registry.require("homeassistant")
+        secret = request.query_params.get("secret") or request.headers.get("x-kai-webhook-secret")
+        try:
+            return await adapter.handle_webhook(payload, secret=secret, headers=dict(request.headers))
+        except Exception as exc:
+            from kai_channels import ChannelConfigError, ChannelError
+            if isinstance(exc, ChannelConfigError):
+                raise HTTPException(status_code=400, detail=getattr(exc, "message", "invalid webhook"))
+            if isinstance(exc, ChannelError):
+                raise HTTPException(status_code=401, detail=getattr(exc, "message", "webhook rejected"))
+            raise HTTPException(status_code=400, detail="webhook failed")
+
     # ---------------- connections (channels) ----------------
     def _channel_error(exc: Exception) -> HTTPException:
         status = 400
         message = getattr(exc, "message", None)
         try:
-            from kai_channels import ChannelConfigError, ChannelNotFoundError, ChannelUnavailableError
+            from kai_channels import ChannelConfigError, ChannelError, ChannelNotFoundError, ChannelUnavailableError
             if isinstance(exc, ChannelNotFoundError):
                 status = 404
             elif isinstance(exc, (ChannelUnavailableError, ChannelConfigError)):
                 status = 400
-            if not isinstance(exc, (ChannelNotFoundError, ChannelUnavailableError, ChannelConfigError)):
+            elif isinstance(exc, ChannelError):
+                status = 502
+            else:
                 message = "channel operation failed"
+            if isinstance(exc, ChannelError):
+                message = str(message or "channel operation failed")
         except Exception:
             message = "channel operation failed"
         return HTTPException(status_code=status, detail=message or "channel operation failed")
@@ -1121,6 +1314,18 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             raise
         except Exception as exc:
             raise _channel_error(exc)
+        if channel != "telegram":
+            details = result.get("details") if isinstance(result.get("details"), dict) else {}
+            return {
+                "ok": bool(result.get("ok")),
+                "bot_username": result.get("bot_username") or details.get("bot_username"),
+                "bot_name": result.get("bot_name") or details.get("bot_name"),
+                "bot_id": result.get("bot_id") or details.get("bot_id"),
+                "error": result.get("error"),
+                "message": result.get("message"),
+                "latency_ms": result.get("latency_ms"),
+                "details": details,
+            }
         return {
             "ok": bool(result.get("ok")),
             "bot_username": result.get("bot_username"),
@@ -1429,6 +1634,35 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             raise _goal_error(exc)
 
     # ---------------- tasks ----------------
+    # ---------------- natural-language scheduling (preview + explicit confirm) ----------------
+    @app.post("/api/schedule/preview", dependencies=auth)
+    @app.post("/api/schedule/natural/preview", dependencies=auth)
+    @app.post("/api/tasks/nl/preview", dependencies=auth)
+    async def schedule_preview(body: NLTextBody) -> dict[str, Any]:
+        try:
+            result = await container.preview_natural_schedule(body.text)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"schedule preview failed ({type(exc).__name__})")
+        if not result.get("ok"):
+            raise HTTPException(status_code=400, detail=str(result.get("error") or "could not parse schedule"))
+        return result
+
+    @app.post("/api/schedule/confirm", dependencies=auth)
+    @app.post("/api/schedule/natural/confirm", dependencies=auth)
+    @app.post("/api/tasks/nl/confirm", dependencies=auth)
+    def schedule_confirm(body: NLConfirmBody) -> dict[str, Any]:
+        try:
+            task = container.confirm_natural_schedule(body.preview_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"task": task}
+
+    @app.get("/api/tasks/{task_id}/deliveries", dependencies=auth)
+    def task_deliveries(task_id: int) -> dict[str, Any]:
+        if container.scheduler_store.get_task(task_id) is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        return {"deliveries": container.scheduler_store.list_deliveries(task_id=task_id)}
+
     @app.get("/api/tasks", dependencies=auth)
     def list_tasks() -> dict[str, Any]:
         return {
@@ -1443,6 +1677,10 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             task = container.scheduler_store.create_task(
                 body.name, body.prompt, body.schedule_type, body.schedule_expr or "",
                 notify=body.notify, webhook_enabled=want_webhook,
+                delivery_channel=body.delivery_channel or "",
+                delivery_target=body.delivery_target or "",
+                missed_policy=body.missed_policy or "run_once",
+                missed_grace_seconds=body.missed_grace_seconds if body.missed_grace_seconds is not None else 60,
             )
             token: str | None = None
             if want_webhook:
@@ -1952,6 +2190,87 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             return await UserProfileClient(cfg if isinstance(cfg, dict) else {}).fetch_profile_async()
         except Exception as exc:
             return {"ok": False, "error": f"profile request failed ({type(exc).__name__})"}
+
+    # ---------------- media tools (image / tts / stt) ----------------
+    @app.get("/api/media/config", dependencies=auth)
+    def media_config_get() -> dict[str, Any]:
+        from kai_tools.media import media_public
+        return {"media": media_public(container.settings)}
+
+    @app.put("/api/media/config", dependencies=auth)
+    def media_config_put(payload: dict[str, Any]) -> dict[str, Any]:
+        from kai_core.feature_settings import validate_media_providers
+        patch = payload.get("media") if isinstance(payload.get("media"), dict) else payload
+        if not isinstance(patch, dict):
+            raise HTTPException(status_code=400, detail="media config must be an object")
+        current = container.settings.get("media_providers") if isinstance(container.settings.get("media_providers"), dict) else {}
+        merged = {}
+        for cap in ("image", "tts", "stt"):
+            base = dict((current.get(cap) if isinstance(current.get(cap), dict) else {}))
+            incoming = patch.get(cap)
+            if incoming is not None:
+                if not isinstance(incoming, dict):
+                    raise HTTPException(status_code=400, detail="capability config must be an object")
+                for key, value in incoming.items():
+                    if key == "api_key" and value in ("", None):
+                        continue
+                    if key == "api_key" and isinstance(value, str) and value == "[REDACTED]":
+                        continue
+                    base[key] = value
+            merged[cap] = base
+        normalized = validate_media_providers(merged)
+        if normalized is None:
+            raise HTTPException(status_code=400, detail="invalid media provider configuration")
+        container.update_settings({"media_providers": normalized})
+        from kai_tools.media import media_public
+        return {"media": media_public(container.settings)}
+
+    @app.get("/api/media/files", dependencies=auth)
+    def media_files_list() -> dict[str, Any]:
+        base = container.data_dir / "media"
+        files: list[dict[str, Any]] = []
+        if base.is_dir() and not base.is_symlink():
+            for path in sorted(base.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)[:200]:
+                if path.is_file() and not path.is_symlink():
+                    files.append({"name": path.name, "relative_path": f"media/{path.name}",
+                                  "size": path.stat().st_size, "modified_at": path.stat().st_mtime,
+                                  "mime": __import__("mimetypes").guess_type(path.name)[0] or "application/octet-stream"})
+        return {"files": files}
+
+    def _run_media_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+        from kai_core.tools import ToolContext
+        tool = container.tools.get(name)
+        try:
+            result = asyncio.run(tool.execute(args, ToolContext(workspace=str(container.workspace), allowed_roots=[str(r) for r in (container.settings.get("allowed_roots") or [])])))
+        except Exception:
+            return {"ok": False, "error": f"{name} failed"}
+        out = {"ok": bool(result.ok), "error": result.error or None, "metadata": dict(result.metadata or {})}
+        if result.ok:
+            try:
+                out.update(json.loads(result.output))
+            except Exception:
+                out["output"] = result.output
+        return out
+
+    @app.post("/api/media/image", dependencies=auth)
+    async def media_image(body: dict[str, Any]) -> dict[str, Any]:
+        return await asyncio.to_thread(_run_media_tool, "generate_image", {"prompt": body.get("prompt") or "", **({"size": body["size"]} if body.get("size") else {})})
+
+    @app.post("/api/media/tts", dependencies=auth)
+    async def media_tts(body: dict[str, Any]) -> dict[str, Any]:
+        args = {"text": body.get("text") or ""}
+        if body.get("voice"):
+            args["voice"] = str(body["voice"])
+        if body.get("format"):
+            args["format"] = str(body["format"])
+        return await asyncio.to_thread(_run_media_tool, "text_to_speech", args)
+
+    @app.post("/api/media/stt", dependencies=auth)
+    async def media_stt(body: dict[str, Any]) -> dict[str, Any]:
+        args = {"path": body.get("path") or ""}
+        if body.get("language"):
+            args["language"] = str(body["language"])
+        return await asyncio.to_thread(_run_media_tool, "transcribe_audio", args)
 
     # ---------------- files ----------------
     @app.post("/api/upload", dependencies=auth)

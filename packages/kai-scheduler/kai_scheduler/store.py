@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,6 +90,10 @@ class TaskRow:
     webhook_enabled: int = 0
     webhook_token_hash: str = ""
     webhook_token_last4: str = ""
+    delivery_channel: str = ""
+    delivery_target: str = ""
+    missed_policy: str = "run_once"
+    missed_grace_seconds: int = 60
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -99,6 +104,10 @@ class TaskRow:
             "run_count": self.run_count, "notify": bool(self.notify),
             "webhook_enabled": bool(self.webhook_enabled),
             "has_webhook": bool(self.webhook_token_hash),
+            "delivery_channel": self.delivery_channel,
+            "delivery_target": self.delivery_target,
+            "missed_policy": self.missed_policy,
+            "missed_grace_seconds": int(self.missed_grace_seconds),
         }
 
 
@@ -157,11 +166,41 @@ class SchedulerStore:
                 if col not in task_cols:
                     conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {ddl}")
 
+        def delivery_columns(conn: sqlite3.Connection) -> None:
+            task_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+            for col, ddl in (
+                ("delivery_channel", "TEXT NOT NULL DEFAULT ''"),
+                ("delivery_target", "TEXT NOT NULL DEFAULT ''"),
+                ("missed_policy", "TEXT NOT NULL DEFAULT 'run_once'"),
+                ("missed_grace_seconds", "INTEGER NOT NULL DEFAULT 60"),
+            ):
+                if col not in task_cols:
+                    conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {ddl}")
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS deliveries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id INTEGER NOT NULL,
+                    task_id INTEGER NOT NULL,
+                    channel TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 1,
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    finished_at REAL,
+                    UNIQUE(run_id, channel, target)
+                );
+                CREATE INDEX IF NOT EXISTS idx_deliveries_task ON deliveries(task_id);
+                """
+            )
+
         apply_migrations(
             self._conn,
             [
                 Migration(1, "baseline_schema", baseline),
                 Migration(2, "webhook_columns", legacy_webhook_columns),
+                Migration(3, "delivery_ledger", delivery_columns),
             ],
         )
 
@@ -173,7 +212,9 @@ class SchedulerStore:
     def create_task(self, name: str, prompt: str, schedule_type: str, schedule_expr: str, *,
                     notify: bool = True, now: float | None = None,
                     webhook_enabled: bool = False, webhook_token_hash: str = "",
-                    webhook_token_last4: str = "") -> TaskRow:
+                    webhook_token_last4: str = "", delivery_channel: str = "",
+                    delivery_target: str = "", missed_policy: str = "run_once",
+                    missed_grace_seconds: int = 60) -> TaskRow:
         err = validate_schedule(schedule_type, schedule_expr)
         if err:
             raise ValueError(err)
@@ -190,13 +231,27 @@ class SchedulerStore:
         hook_enabled = bool(webhook_enabled) or schedule_type == "webhook"
         hook_hash = str(webhook_token_hash or "") if hook_enabled else ""
         hook_last4 = str(webhook_token_last4 or "") if hook_hash else ""
+        delivery_channel = str(delivery_channel or "").strip().lower()
+        if delivery_channel and not re.match(r"^[a-z0-9_-]{1,32}$", delivery_channel):
+            raise ValueError("invalid delivery_channel")
+        delivery_target = str(delivery_target or "").strip()
+        if delivery_channel and not delivery_target:
+            raise ValueError("delivery_target is required when delivery_channel is set")
+        if len(delivery_target) > 200:
+            raise ValueError("delivery_target is too long")
+        if missed_policy not in ("run_once", "skip"):
+            raise ValueError("missed_policy must be run_once or skip")
+        if isinstance(missed_grace_seconds, bool) or not isinstance(missed_grace_seconds, int) or not (0 <= missed_grace_seconds <= 86400):
+            raise ValueError("missed_grace_seconds must be between 0 and 86400")
         with self._lock:
             cur = self._conn.execute(
                 """INSERT INTO tasks(name, prompt, schedule_type, schedule_expr, next_run_at, status,
-                                     created_at, notify, webhook_enabled, webhook_token_hash, webhook_token_last4)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                                     created_at, notify, webhook_enabled, webhook_token_hash, webhook_token_last4,
+                                     delivery_channel, delivery_target, missed_policy, missed_grace_seconds)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (name.strip() or "Task", prompt.strip(), schedule_type, str(schedule_expr or ""), next_run,
-                 "active", now, int(notify), int(hook_enabled), hook_hash, hook_last4),
+                 "active", now, int(notify), int(hook_enabled), hook_hash, hook_last4,
+                 delivery_channel, delivery_target, missed_policy, missed_grace_seconds),
             )
             self._conn.commit()
             return self.get_task(int(cur.lastrowid))  # type: ignore[return-value]
@@ -228,6 +283,10 @@ class SchedulerStore:
         webhook_enabled = int(task.webhook_enabled)
         token_hash = task.webhook_token_hash
         token_last4 = task.webhook_token_last4
+        delivery_channel = task.delivery_channel
+        delivery_target = task.delivery_target
+        missed_policy = task.missed_policy
+        missed_grace = task.missed_grace_seconds
         recompute = False
         if "name" in fields and fields["name"] is not None:
             if not isinstance(fields["name"], str):
@@ -271,6 +330,29 @@ class SchedulerStore:
             token_last4 = str(fields.get("webhook_token_last4") or "")
             if token_hash:
                 webhook_enabled = 1
+        if "delivery_channel" in fields and fields["delivery_channel"] is not None:
+            if not isinstance(fields["delivery_channel"], str):
+                raise ValueError("delivery_channel must be a string")
+            delivery_channel = fields["delivery_channel"].strip().lower()
+            if delivery_channel and not re.match(r"^[a-z0-9_-]{1,32}$", delivery_channel):
+                raise ValueError("invalid delivery_channel")
+        if "delivery_target" in fields and fields["delivery_target"] is not None:
+            if not isinstance(fields["delivery_target"], str):
+                raise ValueError("delivery_target must be a string")
+            delivery_target = fields["delivery_target"].strip()
+            if len(delivery_target) > 200:
+                raise ValueError("delivery_target is too long")
+        if delivery_channel and not delivery_target:
+            raise ValueError("delivery_target is required when delivery_channel is set")
+        if "missed_policy" in fields and fields["missed_policy"] is not None:
+            if fields["missed_policy"] not in ("run_once", "skip"):
+                raise ValueError("missed_policy must be run_once or skip")
+            missed_policy = str(fields["missed_policy"])
+        if "missed_grace_seconds" in fields and fields["missed_grace_seconds"] is not None:
+            val = fields["missed_grace_seconds"]
+            if isinstance(val, bool) or not isinstance(val, int) or not (0 <= val <= 86400):
+                raise ValueError("missed_grace_seconds must be between 0 and 86400")
+            missed_grace = val
         err = validate_schedule(schedule_type, schedule_expr)
         if err:
             raise ValueError(err)
@@ -285,10 +367,11 @@ class SchedulerStore:
         with self._lock:
             self._conn.execute(
                 """UPDATE tasks SET name=?, prompt=?, schedule_type=?, schedule_expr=?, next_run_at=?,
-                                    notify=?, webhook_enabled=?, webhook_token_hash=?, webhook_token_last4=?
+                                    notify=?, webhook_enabled=?, webhook_token_hash=?, webhook_token_last4=?,
+                                    delivery_channel=?, delivery_target=?, missed_policy=?, missed_grace_seconds=?
                    WHERE id=?""",
                 (name, prompt, schedule_type, schedule_expr, next_run, int(notify), int(webhook_enabled),
-                 token_hash, token_last4, task_id),
+                 token_hash, token_last4, delivery_channel, delivery_target, missed_policy, missed_grace, task_id),
             )
             self._conn.commit()
         return self.get_task(task_id)
@@ -438,6 +521,47 @@ class SchedulerStore:
                 (next_run_at, status, run_at, task_id),
             )
             self._conn.commit()
+
+    # -- delivery ledger -----------------------------------------------------
+    def claim_delivery(self, run_id: int, task_id: int, channel: str, target: str) -> int | None:
+        """Atomically claim one delivery per (run, channel, target); None if already claimed."""
+        now = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                """INSERT OR IGNORE INTO deliveries(run_id, task_id, channel, target, status, attempts, created_at)
+                   VALUES (?,?,?,?,'pending',1,?)""",
+                (int(run_id), int(task_id), str(channel or ""), str(target or ""), now),
+            )
+            self._conn.commit()
+            if cur.rowcount != 1:
+                return None
+            return int(cur.lastrowid)
+
+    def finish_delivery(self, delivery_id: int, ok: bool, error: str = "") -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE deliveries SET status=?, error=?, finished_at=? WHERE id=?",
+                ("delivered" if ok else "failed", str(error or "")[:500], time.time(), int(delivery_id)),
+            )
+            self._conn.commit()
+
+    def list_deliveries(self, *, task_id: int | None = None, run_id: int | None = None,
+                        limit: int = 100) -> list[dict[str, Any]]:
+        clauses = []
+        params: list[Any] = []
+        if task_id is not None:
+            clauses.append("task_id=?")
+            params.append(int(task_id))
+        if run_id is not None:
+            clauses.append("run_id=?")
+            params.append(int(run_id))
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.append(max(1, min(500, int(limit or 100))))
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM deliveries {where} ORDER BY id DESC LIMIT ?", params
+            ).fetchall()
+            return [dict(r) for r in rows]
 
     # -- runs ----------------------------------------------------------------
     def add_run(self, task_id: int, started_at: float, finished_at: float, status: str, output: str, error: str = "") -> int:

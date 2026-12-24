@@ -112,7 +112,101 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "api_key_env": "KAI_USER_PROFILE_API_KEY", "user_id": "default", "timeout": 5.0,
     },
     "terminal_backend": "local",
+    "computer_use": {
+        "enabled": False, "max_width": 1920, "max_height": 1080,
+        "max_actions": 5, "max_seconds": 60.0,
+        "blocked_keys": ["alt+f4", "win+r", "ctrl+alt+del", "alt+tab", "win+l"],
+        "blocked_regions": [], "blocked_text": [], "save_screenshots": True,
+    },
+    "cloud_browser": {"enabled": False, "provider": "", "base_url": "", "api_key": ""},
+    "terminal_backends": {
+        "docker": {"image": "python:3.12-slim", "network": "none", "memory": "512m", "cpus": "1.0", "read_only": False},
+        "ssh": {"host": "", "port": 22, "user": "", "key_path": "", "remote_dir": "", "known_hosts": ""},
+        "commands": {},
+    },
+    "media_providers": {
+        "image": {"base_url": "", "api_key": "", "model": "gpt-image-1", "mime": "image/png",
+                  "size": "1024x1024", "timeout": 120.0},
+        "tts": {"base_url": "", "api_key": "", "model": "tts-1", "mime": "audio/mpeg",
+                "voice": "alloy", "timeout": 60.0},
+        "stt": {"base_url": "", "api_key": "", "model": "whisper-1", "mime": "",
+                "language": "", "timeout": 60.0},
+    },
 }
+
+def validate_computer_use(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    defaults = {"enabled": False, "max_width": 1920, "max_height": 1080, "max_actions": 5,
+                "max_seconds": 60.0, "blocked_keys": [], "blocked_regions": [], "blocked_text": [],
+                "save_screenshots": True}
+    if any(k not in defaults for k in value):
+        return None
+    out = dict(defaults)
+    if "enabled" in value:
+        if not isinstance(value["enabled"], bool):
+            return None
+        out["enabled"] = value["enabled"]
+    for key, low, high in (("max_width", 320, 8192), ("max_height", 240, 8192), ("max_actions", 1, 20)):
+        if key in value:
+            v = value[key]
+            if isinstance(v, bool) or not isinstance(v, int) or not (low <= v <= high):
+                return None
+            out[key] = v
+    if "max_seconds" in value:
+        v = value["max_seconds"]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not (1 <= float(v) <= 300):
+            return None
+        out["max_seconds"] = float(v)
+    for key, max_len in (("blocked_keys", 64), ("blocked_text", 128)):
+        if key in value:
+            v = value[key]
+            if not isinstance(v, list) or len(v) > 100 or any(not isinstance(x, str) or len(x) > max_len for x in v):
+                return None
+            out[key] = list(v)
+    if "blocked_regions" in value:
+        v = value["blocked_regions"]
+        if not isinstance(v, list) or len(v) > 50:
+            return None
+        regions = []
+        for item in v:
+            if not isinstance(item, (list, tuple)) or len(item) != 4 or any(isinstance(x, bool) or not isinstance(x, int) for x in item):
+                return None
+            regions.append(list(item))
+        out["blocked_regions"] = regions
+    if "save_screenshots" in value:
+        if not isinstance(value["save_screenshots"], bool):
+            return None
+        out["save_screenshots"] = value["save_screenshots"]
+    return out
+
+
+def validate_cloud_browser(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    defaults = {"enabled": False, "provider": "", "base_url": "", "api_key": ""}
+    if any(k not in defaults for k in value):
+        return None
+    out = dict(defaults)
+    if "enabled" in value:
+        if not isinstance(value["enabled"], bool):
+            return None
+        out["enabled"] = value["enabled"]
+    for key in ("provider", "base_url"):
+        if key in value:
+            if not isinstance(value[key], str) or len(value[key]) > 500 or any(ord(c) < 32 for c in value[key]):
+                return None
+            out[key] = value[key].strip().rstrip("/") if key == "base_url" else value[key].strip()
+    if out["base_url"] and not out["base_url"].startswith(("http://", "https://")):
+        return None
+    if "api_key" in value:
+        if value["api_key"] is None:
+            value = {**value, "api_key": ""}
+        if not isinstance(value["api_key"], str) or len(value["api_key"]) > 500:
+            return None
+        out["api_key"] = value["api_key"].strip()
+    return out
+
 
 EDITABLE_SETTINGS = {
     "language", "theme", "accent", "font_scale", "sidebar_density", "reduce_motion",
@@ -123,16 +217,78 @@ EDITABLE_SETTINGS = {
     "context_compression", "context_compression_ratio", "context_keep_recent",
     "model_fallback", "subagent_profiles", "subagent_auto_resume",
     "learning_loop_enabled", "memory_nudges", "memory_nudge_interval",
-    "session_summaries", "user_profile_provider", "terminal_backend",
+    "session_summaries", "user_profile_provider", "terminal_backend", "terminal_backends", "media_providers",
+    "computer_use", "cloud_browser",
 }
 
 FEATURE_SETTING_KEYS = {
     "context_compression", "context_compression_ratio", "context_keep_recent",
     "model_fallback", "subagent_profiles", "subagent_auto_resume",
     "learning_loop_enabled", "memory_nudges", "memory_nudge_interval",
-    "session_summaries", "user_profile_provider",
+    "session_summaries", "user_profile_provider", "media_providers",
 }
-TERMINAL_BACKENDS = ("local", "docker", "ssh", "modal", "daytona", "vercel", "plugin")
+TERMINAL_BACKENDS = ("local", "docker", "ssh", "modal", "daytona", "vercel", "sandbox", "singularity", "plugin")
+
+
+def validate_terminal_backends(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    defaults = {"docker": {"image": "python:3.12-slim", "network": "none", "memory": "512m",
+                           "cpus": "1.0", "read_only": False},
+                "ssh": {"host": "", "port": 22, "user": "", "key_path": "", "remote_dir": "", "known_hosts": ""},
+                "commands": {}}
+    if any(k not in defaults for k in value):
+        return None
+    out: dict[str, Any] = {}
+    docker_in = value.get("docker") if isinstance(value.get("docker"), dict) else {}
+    docker = dict(defaults["docker"])
+    for key in ("image", "network", "memory", "cpus", "binary"):
+        if key in docker_in:
+            if not isinstance(docker_in[key], str) or len(docker_in[key]) > 200:
+                return None
+            docker[key] = docker_in[key].strip()
+    if "read_only" in docker_in:
+        if not isinstance(docker_in["read_only"], bool):
+            return None
+        docker["read_only"] = docker_in["read_only"]
+    if docker["network"].lower() not in ("none", "bridge"):
+        return None
+    if docker["image"].startswith("-") or any(ord(c) < 32 for c in docker["image"]):
+        return None
+    out["docker"] = docker
+    ssh_in = value.get("ssh") if isinstance(value.get("ssh"), dict) else {}
+    ssh = dict(defaults["ssh"])
+    for key in ("host", "user", "key_path", "remote_dir", "known_hosts"):
+        if key in ssh_in:
+            if not isinstance(ssh_in[key], str) or len(ssh_in[key]) > 400 or any(ord(c) < 32 for c in ssh_in[key]):
+                return None
+            ssh[key] = ssh_in[key].strip()
+    if "port" in ssh_in:
+        if isinstance(ssh_in["port"], bool) or not isinstance(ssh_in["port"], int) or not (1 <= ssh_in["port"] <= 65535):
+            return None
+        ssh["port"] = ssh_in["port"]
+    if "strict_host_key" in ssh_in:
+        if not isinstance(ssh_in["strict_host_key"], (bool, str)):
+            return None
+        ssh["strict_host_key"] = ssh_in["strict_host_key"]
+    out["ssh"] = ssh
+    cmds_in = value.get("commands") if isinstance(value.get("commands"), dict) else {}
+    if len(cmds_in) > 20:
+        return None
+    cmds: dict[str, Any] = {}
+    for name, tpl in cmds_in.items():
+        if str(name) not in TERMINAL_BACKENDS or name == "local":
+            return None
+        if isinstance(tpl, str):
+            if len(tpl) > 1000 or any(ord(c) < 32 for c in tpl):
+                return None
+            cmds[str(name)] = tpl
+        elif isinstance(tpl, list) and 1 <= len(tpl) <= 50 and all(isinstance(x, str) and len(x) <= 500 for x in tpl):
+            cmds[str(name)] = list(tpl)
+        else:
+            return None
+    out["commands"] = cmds
+    return out
 
 
 def _parse_bool_setting(value: Any) -> bool | None:
@@ -196,6 +352,8 @@ class AppContainer:
         self.tools = create_default_registry(
             str(self.workspace),
             http_allow_private=bool(self.settings.get("http_allow_private", False)),
+            settings_getter=lambda: self.settings,
+            data_dir=self.data_dir,
         )
         self._approval_cb_var: contextvars.ContextVar[Any] = contextvars.ContextVar("kai_approval_cb", default=None)
         self._auto_approve_var: contextvars.ContextVar[Any] = contextvars.ContextVar(
@@ -261,6 +419,8 @@ class AppContainer:
         self.scheduler_store = SchedulerStore(self.data_dir / "scheduler.db")
         self.scheduler = Scheduler(self.scheduler_store, self._scheduler_executor)
         self.scheduler.on_run = self._on_scheduled_run
+        self.scheduler.on_deliver = self._deliver_scheduled_output
+        self._nl_schedule_previews: dict[str, dict[str, Any]] = {}
         self.notify_queues: set[asyncio.Queue[dict[str, Any]]] = set()
         self._start_scheduler = start_scheduler
         self._scheduler_started = False
@@ -392,6 +552,18 @@ class AppContainer:
                         elif k == "terminal_backend":
                             if str(v).strip().lower() in TERMINAL_BACKENDS:
                                 self.settings[k] = str(v).strip().lower()
+                        elif k == "terminal_backends":
+                            normalized_backends = validate_terminal_backends(v)
+                            if normalized_backends is not None:
+                                self.settings[k] = normalized_backends
+                        elif k == "computer_use":
+                            normalized_cu = validate_computer_use(v)
+                            if normalized_cu is not None:
+                                self.settings[k] = normalized_cu
+                        elif k == "cloud_browser":
+                            normalized_cb = validate_cloud_browser(v)
+                            if normalized_cb is not None:
+                                self.settings[k] = normalized_cb
                         else:
                             self.settings[k] = v
             except Exception:
@@ -441,6 +613,28 @@ class AppContainer:
         validated_features = validate_learning_settings(patch)
         patch = dict(patch)
         for k in list(patch):
+            if k == "computer_use":
+                normalized_cu = validate_computer_use(patch[k])
+                if normalized_cu is None:
+                    patch.pop(k, None)
+                else:
+                    patch[k] = normalized_cu
+                continue
+            if k == "cloud_browser":
+                current_cb = self.settings.get("cloud_browser") if isinstance(self.settings.get("cloud_browser"), dict) else {}
+                incoming = patch[k] if isinstance(patch[k], dict) else {}
+                merged_cb = dict(current_cb)
+                if isinstance(incoming, dict):
+                    for key, val in incoming.items():
+                        if key == "api_key" and val in ("", None, "[REDACTED]"):
+                            continue
+                        merged_cb[key] = val
+                normalized_cb = validate_cloud_browser(merged_cb)
+                if normalized_cb is None:
+                    patch.pop(k, None)
+                else:
+                    patch[k] = normalized_cb
+                continue
             if k in FEATURE_SETTING_KEYS:
                 if k in validated_features:
                     patch[k] = validated_features[k]
@@ -452,6 +646,12 @@ class AppContainer:
                     patch[k] = val
                 else:
                     patch.pop(k, None)
+            elif k == "terminal_backends":
+                normalized = validate_terminal_backends(patch[k])
+                if normalized is None:
+                    patch.pop(k, None)
+                else:
+                    patch[k] = normalized
         for k, v in patch.items():
             if k not in EDITABLE_SETTINGS:
                 continue
@@ -805,6 +1005,12 @@ class AppContainer:
             self._auto_approve_var.reset(auto_token)
             self._approval_cb_var.reset(token)
 
+    def steer_active(self, session_id: str, text: str) -> bool:
+        try:
+            return bool(self.bot_dispatcher.steer_active(session_id, text))
+        except Exception:
+            return False
+
     async def chat_once(self, session_id: str, text: str, *, model: str | None = None, agent_mode: bool = True,
                         skill_names: list[str] | None = None,
                         bot_id: str | None = None,
@@ -1113,6 +1319,62 @@ class AppContainer:
         if not content and errors:
             raise RuntimeError("; ".join(errors))
         return content or "(no output)"
+
+    async def _deliver_scheduled_output(self, task: Any, record: dict[str, Any]) -> dict[str, Any]:
+        channel = str(getattr(task, "delivery_channel", "") or "").strip().lower()
+        target = str(getattr(task, "delivery_target", "") or "").strip()
+        output = str(record.get("output") or "").strip()
+        if not channel:
+            return {"ok": True}
+        if self.channels is None:
+            return {"ok": False, "error": "channel layer is not available"}
+        adapter = self.channels.get(channel)
+        if adapter is None or not getattr(adapter, "available", False):
+            return {"ok": False, "error": f"channel '{channel}' is not available"}
+        try:
+            if not bool(getattr(adapter, "enabled", False)):
+                return {"ok": False, "error": f"channel '{channel}' is disabled"}
+            if not output:
+                output = "(no output)"
+            result = await self.channels.send(channel, target, output)
+            return {"ok": bool(result.get("ok", True)) if isinstance(result, dict) else True}
+        except Exception as exc:
+            msg = getattr(exc, "message", None) or type(exc).__name__
+            return {"ok": False, "error": str(msg)[:300]}
+
+    async def preview_natural_schedule(self, text: str, *, now: float | None = None) -> dict[str, Any]:
+        from kai_scheduler.nl_schedule import parse_natural_schedule
+        model_ref = self._model_ref(None)
+        parsed = await parse_natural_schedule(text, router=self.router, model_ref=model_ref, now=now)
+        if not parsed.get("ok"):
+            return parsed
+        preview_id = uuid.uuid4().hex
+        item = {"id": preview_id, "created_at": time.time(), "text": str(text or ""), "task": parsed["task"],
+                "explanation": parsed.get("explanation", "")}
+        self._nl_schedule_previews = {k: v for k, v in self._nl_schedule_previews.items()
+                                      if time.time() - float(v.get("created_at") or 0) < 900}
+        if len(self._nl_schedule_previews) >= 50:
+            oldest = min(self._nl_schedule_previews, key=lambda k: self._nl_schedule_previews[k]["created_at"])
+            self._nl_schedule_previews.pop(oldest, None)
+        self._nl_schedule_previews[preview_id] = item
+        return {"ok": True, "preview_id": preview_id, "task": parsed["task"],
+                "explanation": parsed.get("explanation", ""), "expires_in": 900}
+
+    def confirm_natural_schedule(self, preview_id: str) -> dict[str, Any]:
+        item = self._nl_schedule_previews.pop(str(preview_id or ""), None)
+        if item is None:
+            raise ValueError("schedule preview not found or expired")
+        t = item.get("task") if isinstance(item.get("task"), dict) else {}
+        task = self.scheduler_store.create_task(
+            str(t.get("name") or "Task"), str(t.get("prompt") or ""),
+            str(t.get("schedule_type") or "once"), str(t.get("schedule_expr") or ""),
+            notify=bool(t.get("notify", True)),
+            delivery_channel=str(t.get("delivery_channel") or ""),
+            delivery_target=str(t.get("delivery_target") or ""),
+            missed_policy=str(t.get("missed_policy") or "run_once"),
+            missed_grace_seconds=int(t.get("missed_grace_seconds") or 60),
+        )
+        return task.to_dict()
 
     async def _on_scheduled_run(self, record: dict[str, Any]) -> None:
         for q in list(self.notify_queues):

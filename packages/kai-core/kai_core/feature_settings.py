@@ -227,6 +227,67 @@ def validate_nudge_interval(value: Any) -> int | None:
     return n
 
 
+def validate_media_providers(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    defaults = {
+        "image": {"base_url": "", "api_key": "", "model": "gpt-image-1", "mime": "image/png",
+                  "size": "1024x1024", "timeout": 120.0},
+        "tts": {"base_url": "", "api_key": "", "model": "tts-1", "mime": "audio/mpeg",
+                "voice": "alloy", "timeout": 60.0},
+        "stt": {"base_url": "", "api_key": "", "model": "whisper-1", "mime": "",
+                "language": "", "timeout": 60.0},
+    }
+    if len(value) > 3 or any(k not in defaults for k in value):
+        return None
+    out: dict[str, Any] = {}
+    for cap, base in defaults.items():
+        raw = value.get(cap)
+        if raw is None:
+            raw = {}
+        if not isinstance(raw, dict):
+            return None
+        cfg = dict(base)
+        for key, val in raw.items():
+            if key not in base:
+                return None
+            if key in ("base_url",):
+                if val is None:
+                    val = ""
+                if not isinstance(val, str) or len(val) > 500 or any(ord(c) < 32 for c in val):
+                    return None
+                val = val.strip().rstrip("/")
+                if val and not val.startswith(("http://", "https://")):
+                    return None
+                cfg[key] = val
+            elif key == "api_key":
+                if val is None:
+                    val = ""
+                if not isinstance(val, str) or len(val) > 500:
+                    return None
+                cfg[key] = val.strip()
+            elif key == "timeout":
+                if isinstance(val, bool):
+                    return None
+                try:
+                    num = float(val)
+                except (TypeError, ValueError, OverflowError):
+                    return None
+                if not (1.0 <= num <= 600.0):
+                    return None
+                cfg[key] = num
+            elif key in ("model", "mime", "voice", "language", "size"):
+                if val is None:
+                    val = ""
+                if not isinstance(val, str) or len(val) > 120 or any(ord(c) < 32 for c in val):
+                    return None
+                if key == "model" and not val.strip():
+                    return None
+                cfg[key] = val.strip().lower() if key == "mime" else val.strip()
+        out[cap] = cfg
+    return out
+
+
 def validate_learning_settings(patch: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key in ("learning_loop_enabled", "memory_nudges", "session_summaries",
@@ -259,6 +320,10 @@ def validate_learning_settings(patch: dict[str, Any]) -> dict[str, Any]:
         v = validate_nudge_interval(patch["memory_nudge_interval"])
         if v is not None:
             out["memory_nudge_interval"] = v
+    if "media_providers" in patch:
+        v = validate_media_providers(patch["media_providers"])
+        if v is not None:
+            out["media_providers"] = v
     return out
 
 
@@ -291,5 +356,5 @@ __all__ = [
     "MAX_FALLBACK", "MAX_SUBAGENT_PROFILES", "parse_bool", "parse_model_ref",
     "validate_compression_ratio", "validate_keep_recent", "validate_model_fallback",
     "validate_subagent_profiles", "validate_user_profile_provider",
-    "validate_nudge_interval", "validate_learning_settings", "agent_feature_kwargs",
+    "validate_nudge_interval", "validate_media_providers", "validate_learning_settings", "agent_feature_kwargs",
 ]

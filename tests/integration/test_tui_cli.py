@@ -56,7 +56,7 @@ def test_tui_snapshot_plain_is_ansi_free_sized_and_contains_real_ui(tmp_path, mo
     assert "Dashboard" in out
     assert "Available Tools" in out and "Available Skills" in out
     assert "file_manager" in out and "terminal" in out and "file-management" in out
-    assert "23 skills" in out and "11 tools" in out
+    assert "23 skills" in out and "16 tools" in out
     assert "ollama:qwen2.5:3b" in out
     assert "Workspace" in out and "المشروع" in out
     assert "● متصل" in out
@@ -65,7 +65,7 @@ def test_tui_snapshot_plain_is_ansi_free_sized_and_contains_real_ui(tmp_path, mo
     assert "/skills" in out and "/tools" in out and "/sessions" in out and "/stop" in out and "/quit" in out
     assert "Welcome" in out or "أهلاً بك" in out
     assert "جاهز · ready" in out
-    assert "أدوات 11/11" in out
+    assert "أدوات 16/16" in out
     # Snapshot must not start the interactive services/MCP startup loop.
     from kai_api.container import AppContainer
 

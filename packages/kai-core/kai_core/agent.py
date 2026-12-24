@@ -91,6 +91,7 @@ class AgentLoop:
         memory_nudge_interval: int = 86400,
         session_summaries: bool = False,
         user_profile_provider: dict[str, Any] | None = None,
+        steer_queue: Any | None = None,
     ) -> None:
         self.router = router
         self.tools = tools
@@ -141,6 +142,8 @@ class AgentLoop:
         summaries = parse_bool(session_summaries)
         self.session_summaries = False if summaries is None else summaries
         self.user_profile = UserProfileClient(user_profile_provider if user_profile_provider is not None else {"enabled": False})
+        self._steer_queue = steer_queue
+        self._steer_pending: list[str] = []
 
     # -- helpers -----------------------------------------------------------
     def _ensure_session(self, session_id: str, user_text: str, source: str = "chat") -> None:
@@ -335,6 +338,57 @@ class AgentLoop:
             if pair not in candidates:
                 candidates.append(pair)
         return candidates[:6]
+
+    def steer(self, text: str) -> bool:
+        """Queue a mid-turn redirect; consumed between model/tool steps in run()."""
+        clean = str(text or "").strip()
+        if not clean:
+            return False
+        q = self._steer_queue
+        if q is not None and hasattr(q, "put_nowait") and not isinstance(q, (list, tuple, set)):
+            try:
+                q.put_nowait(clean[:8000])
+                return True
+            except Exception:
+                pass
+        self._steer_pending.append(clean[:8000])
+        return True
+
+    def _drain_steer(self) -> list[str]:
+        out: list[str] = []
+        q = self._steer_queue
+        if q is not None and hasattr(q, "get_nowait") and not isinstance(q, (list, tuple, set)):
+            while True:
+                try:
+                    item = q.get_nowait()
+                except Exception:
+                    break
+                text = str(item or "").strip()
+                if text:
+                    out.append(text[:8000])
+        elif isinstance(q, list):
+            while q:
+                text = str(q.pop(0) or "").strip()
+                if text:
+                    out.append(text[:8000])
+        while self._steer_pending:
+            text = str(self._steer_pending.pop(0) or "").strip()
+            if text:
+                out.append(text[:8000])
+        return out
+
+    def _has_steer(self) -> bool:
+        q = self._steer_queue
+        if self._steer_pending:
+            return True
+        if isinstance(q, list) and q:
+            return True
+        if q is not None and hasattr(q, "empty"):
+            try:
+                return not bool(q.empty())
+            except Exception:
+                return False
+        return False
 
     def _fence_lookup(self, call_id: str, name: str) -> dict[str, Any] | None:
         fence = self.effect_fence
@@ -675,6 +729,12 @@ class AgentLoop:
             if cancelled():
                 yield {"type": "cancelled", "session_id": session_id}
                 break
+            for steer_text in self._drain_steer():
+                steer_msg = Message(role="user", content="توجيه المستخدم أثناء الدور · Mid-turn steer:\n" + steer_text)
+                history.append(steer_msg)
+                if self.memory:
+                    self.memory.add_message(session_id, steer_msg)
+                yield {"type": "steer", "text": steer_text, "session_id": session_id}
             ok, reason = budget.can_step(time.monotonic())
             if not ok:
                 yield {"type": "error", "code": "budget_exceeded", "message": reason}
@@ -813,6 +873,19 @@ class AgentLoop:
                    "cost_usd": usage_cost["amount_usd"], "cost_known": usage_cost["known"]}
 
             if not response.tool_calls or not agent_mode:
+                late_steers = self._drain_steer()
+                if late_steers and not cancelled():
+                    if response.content:
+                        history.append(Message(role="assistant", content=response.content))
+                        if self.memory:
+                            self.memory.add_message(session_id, Message(role="assistant", content=response.content))
+                    for steer_text in late_steers:
+                        steer_msg = Message(role="user", content="توجيه المستخدم أثناء الدور · Mid-turn steer:\n" + steer_text)
+                        history.append(steer_msg)
+                        if self.memory:
+                            self.memory.add_message(session_id, steer_msg)
+                        yield {"type": "steer", "text": steer_text, "session_id": session_id}
+                    continue
                 final_content = response.content
                 break
 

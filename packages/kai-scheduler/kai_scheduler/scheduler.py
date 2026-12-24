@@ -22,6 +22,7 @@ class Scheduler:
         self._running_ids: set[int] = set()
         self._stopping = False
         self.on_run: Callable[[dict[str, Any]], Awaitable[None] | None] | None = None
+        self.on_deliver: Callable[[TaskRow, dict[str, Any]], Awaitable[Any]] | None = None
 
     @property
     def running(self) -> bool:
@@ -65,6 +66,32 @@ class Scheduler:
         count = 0
         for task in self.store.due_tasks(now):
             if task.id in self._running_ids:
+                continue
+            # Declared missed-run policy: "skip" records a missed run and reschedules
+            # without executing when the task is overdue beyond its grace window.
+            if (getattr(task, "missed_policy", "run_once") == "skip"
+                    and task.next_run_at is not None
+                    and now - float(task.next_run_at) > int(getattr(task, "missed_grace_seconds", 60) or 0)):
+                if not self.store.claim_task(task.id):
+                    continue
+                finished = time.time()
+                next_run = None if task.schedule_type == "webhook" else compute_next(
+                    task.schedule_type, task.schedule_expr, after=finished)
+                self.store.mark_finished(task.id, next_run_at=next_run, status="active", run_at=finished)
+                run_id = self.store.add_run(
+                    task.id, float(task.next_run_at), finished, "missed", "",
+                    "missed run skipped by policy 'skip' (grace window exceeded)",
+                )
+                record = {"id": run_id, "task_id": task.id, "task_name": task.name,
+                          "status": "missed", "output": "", "error": "missed run skipped by policy 'skip'",
+                          "started_at": float(task.next_run_at), "finished_at": finished}
+                if self.on_run is not None:
+                    try:
+                        res = self.on_run(record)
+                        if asyncio.iscoroutine(res):
+                            await res
+                    except Exception:
+                        logger.exception("scheduler on_run callback failed")
                 continue
             # At-most-once: the claim clears next_run_at and flips status to 'running'
             # BEFORE any side effect. A crash mid-run never re-fires the task.
@@ -127,6 +154,23 @@ class Scheduler:
                     await res
             except Exception:
                 logger.exception("scheduler on_run callback failed")
+        channel = str(getattr(task, "delivery_channel", "") or "").strip()
+        if channel and status == "success" and self.on_deliver is not None:
+            target = str(getattr(task, "delivery_target", "") or "").strip()
+            delivery_id = self.store.claim_delivery(run_id, task.id, channel, target)
+            if delivery_id is not None:
+                ok, err = False, ""
+                try:
+                    res = await self.on_deliver(task, record)
+                    if isinstance(res, dict):
+                        ok = bool(res.get("ok"))
+                        err = str(res.get("error") or ("delivery failed" if not ok else ""))
+                    else:
+                        ok, err = bool(res), ("" if res else "delivery failed")
+                except Exception as exc:
+                    ok, err = False, f"delivery failed ({type(exc).__name__})"
+                self.store.finish_delivery(delivery_id, ok, err)
+                record["delivery"] = {"channel": channel, "target": target, "ok": ok, "error": err or None}
         return record
 
     def _finalize(self, task: TaskRow, *, prior_status: str, finished: float, status: str) -> None:

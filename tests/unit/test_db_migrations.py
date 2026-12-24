@@ -78,10 +78,10 @@ def test_fresh_stores_create_schema_migrations_idempotently(tmp_path):
 
     sched_path = tmp_path / "scheduler.db"
     s = SchedulerStore(sched_path)
-    assert _versions(s) == [1, 2]
+    assert _versions(s) == [1, 2, 3]
     s.close()
     s2 = SchedulerStore(sched_path)
-    assert _versions(s2) == [1, 2]
+    assert _versions(s2) == [1, 2, 3]
     s2.close()
 
 
@@ -211,7 +211,7 @@ def test_old_scheduler_db_and_legacy_tasks_db_upgrade(tmp_path):
             try:
                 tables = _table_names(con)
                 assert MIGRATION_TABLE in tables
-                assert [r["version"] for r in applied_migrations(con)] == [1, 2]
+                assert [r["version"] for r in applied_migrations(con)] == [1, 2, 3]
                 cols = {r[1] for r in con.execute("PRAGMA table_info(tasks)")}
                 assert {"webhook_enabled", "webhook_token_hash", "webhook_token_last4"} <= cols
                 row = con.execute("SELECT name, prompt, status FROM tasks WHERE id=1").fetchone()

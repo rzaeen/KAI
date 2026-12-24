@@ -176,10 +176,10 @@ def test_connections_endpoints_require_auth_and_reject_placeholders(container):
         assert client.get("/api/connections", headers=h).status_code == 200
         # unavailable placeholders reject every mutating/operational call
         for method, path, body in [
-            ("put", "/api/connections/discord", {"token": TOKEN}),
-            ("post", "/api/connections/whatsapp/test", {}),
-            ("post", "/api/connections/slack/allow", {"user_id": 1}),
-            ("delete", "/api/connections/email", None),
+            ("put", "/api/connections/sms", {"token": TOKEN}),
+            ("post", "/api/connections/matrix/test", {}),
+            ("post", "/api/connections/teams/allow", {"user_id": 1}),
+            ("delete", "/api/connections/sms", None),
         ]:
             r = getattr(client, method)(path, json=body, headers=h) if body is not None else getattr(client, method)(path, headers=h)
             assert r.status_code == 400 and "not available" in r.json()["detail"], path

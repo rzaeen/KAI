@@ -20,6 +20,7 @@ class BotDispatcher:
     def __init__(self, container: Any, service: Any) -> None:
         self.container = container
         self.service = service
+        self._active_loops: dict[str, Any] = {}
 
     # ------------------------------------------------------------ resolution helpers
     def _resolve_profile(self, bot_id: BotProfile | str | None) -> BotProfile:
@@ -219,6 +220,9 @@ class BotDispatcher:
         }
         ctx_var = getattr(self.container, "_bot_context_var", None)
         token = ctx_var.set(bot_ctx) if ctx_var is not None else None
+        active_key = str(session_key or sid)
+        self._active_loops[active_key] = loop
+        self._active_loops[str(sid)] = loop
         try:
             async for ev in loop.run(
                 sid, text, model_ref=model_ref, agent_mode=agent_mode,
@@ -227,8 +231,23 @@ class BotDispatcher:
             ):
                 yield ev
         finally:
+            for k in (active_key, str(sid)):
+                if self._active_loops.get(k) is loop:
+                    self._active_loops.pop(k, None)
             if ctx_var is not None and token is not None:
                 ctx_var.reset(token)
+
+    def steer_active(self, session_key: str, text: str) -> bool:
+        key = str(session_key or "")
+        loop = self._active_loops.get(key)
+        if loop is None:
+            # fallback: if exactly one active loop, steer it
+            vals = list({id(v): v for v in self._active_loops.values()}.values())
+            if len(vals) == 1:
+                loop = vals[0]
+        if loop is None:
+            return False
+        return bool(loop.steer(text))
 
     async def chat_once(
         self, bot_id: BotProfile | str | None, session_key: str, text: str, *,

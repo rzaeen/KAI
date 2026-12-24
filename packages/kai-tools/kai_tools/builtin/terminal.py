@@ -183,7 +183,7 @@ async def run_process(cmd: list[str] | str, *, cwd: str, timeout: float, shell: 
 
 class TerminalTool(Tool):
     name = "terminal"
-    description = "Run a shell command inside the workspace. Requires user approval; destructive commands are blocked."
+    description = "Run a command inside the workspace via the configured terminal backend. Requires user approval; destructive commands are blocked."
     permission = "execute"
     timeout = 60.0
     parameters = {
@@ -196,6 +196,16 @@ class TerminalTool(Tool):
         "required": ["command"],
         "additionalProperties": False,
     }
+
+    def __init__(self, settings_getter: Any = None) -> None:
+        self._settings_getter = settings_getter
+
+    def _settings(self) -> dict[str, Any]:
+        try:
+            value = self._settings_getter() if callable(self._settings_getter) else {}
+            return value if isinstance(value, dict) else {}
+        except Exception:
+            return {}
 
     async def execute(self, args: dict[str, Any], ctx: ToolContext) -> ToolResult:
         command = str(args.get("command") or "").strip()
@@ -212,4 +222,10 @@ class TerminalTool(Tool):
             if not cwd.is_dir():
                 return ToolResult(ok=False, error=f"cwd not found: {args['cwd']}")
         timeout = max(1.0, min(float(args.get("timeout") or 30), 120.0))
+        settings = self._settings()
+        backend = str(settings.get("terminal_backend") or "local").strip().lower()
+        if backend and backend != "local":
+            from ..terminal_backends import run_terminal_backend
+            return await run_terminal_backend(command, cwd, timeout, settings=settings,
+                                              workspace=root, cancel_event=ctx.cancel_event)
         return await run_process(command, cwd=str(cwd), timeout=timeout, shell=True, cancel_event=ctx.cancel_event)

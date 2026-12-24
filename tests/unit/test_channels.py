@@ -145,20 +145,22 @@ def test_manager_exposes_telegram_and_planned_channels(container):
     manager = container.channels
     assert manager is not None
     ids = [c["id"] for c in manager.list_connections()]
-    assert ids == ["telegram", "discord", "whatsapp", "slack", "signal", "email", "sms", "matrix", "teams"]
+    assert ids == ["telegram", "discord", "whatsapp", "slack", "signal", "email", "homeassistant", "sms", "matrix", "teams"]
     conns = {c["id"]: c for c in manager.list_connections()}
     telegram = conns["telegram"]
     for key in ("configured", "enabled", "running", "token_set", "configured_enabled",
                 "allowed_users", "allowed_chats", "allowlist_empty", "pending_requests", "last_error"):
         assert key in telegram
     assert telegram["available"] is True and telegram["token_set"] is False
-    for cid in ("discord", "whatsapp", "slack", "signal", "email", "sms", "matrix", "teams"):
+    for cid in ("discord", "whatsapp", "slack", "signal", "email", "homeassistant"):
+        assert conns[cid]["available"] is True and "secrets" in conns[cid]
+    for cid in ("sms", "matrix", "teams"):
         assert conns[cid] == {**conns[cid], "available": False}
         assert set(conns[cid]) == {"id", "name", "description", "available"}
     adapter = manager.get("telegram")
     assert isinstance(adapter, TelegramAdapter)
     assert isinstance(adapter, ChannelAdapter)
-    assert manager.get("discord").available is False
+    assert manager.get("discord").available is True
 
 
 # ---------------------------------------------------------------- adapter

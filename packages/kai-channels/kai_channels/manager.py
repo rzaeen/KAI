@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .base import ChannelError, ChannelNotFoundError, ChannelUnavailableError
+from .extra import EXTRA_ADAPTERS
 from .registry import ChannelRegistry
 from .telegram import TelegramAdapter
 
@@ -24,6 +25,7 @@ class ChannelManager:
         registry: ChannelRegistry | None = None,
         telegram_adapter: TelegramAdapter | None = None,
         telegram_client_factory: Callable[..., Any] | None = None,
+        http_client_factory: Callable[..., Any] | None = None,
     ) -> None:
         self.container = container
         base = Path(data_dir) if data_dir is not None else Path(getattr(container, "data_dir", "."))
@@ -39,7 +41,32 @@ class ChannelManager:
         self.telegram = telegram_adapter
         if self.registry.get("telegram") is None:
             self.registry.register(telegram_adapter)
+        self.http_client_factory = http_client_factory
+        for channel_id in ("discord", "whatsapp", "slack", "signal", "email", "homeassistant"):
+            if self.registry.get(channel_id) is None:
+                cls = EXTRA_ADAPTERS[channel_id]
+                self.registry.register(cls(container, base, client_factory=http_client_factory))
         self.registry.register_planned()
+
+    def set_http_client_factory(self, factory: Callable[..., Any] | None) -> None:
+        self.http_client_factory = factory
+        for item in self.registry.all():
+            if hasattr(item, "_client_factory"):
+                item._client_factory = factory
+
+    async def send(self, channel_id: str, to: str, text: str) -> dict[str, Any]:
+        adapter = self.registry.require(channel_id)
+        sender = getattr(adapter, "send", None)
+        if not callable(sender):
+            raise ChannelUnavailableError(f"channel '{channel_id}' cannot send messages")
+        return await sender(to, text)
+
+    async def handle_webhook(self, channel_id: str, **kwargs: Any) -> dict[str, Any]:
+        adapter = self.registry.require(channel_id)
+        handler = getattr(adapter, "handle_webhook", None)
+        if not callable(handler):
+            raise ChannelUnavailableError(f"channel '{channel_id}' has no webhook receiver")
+        return await handler(**kwargs)
 
     # -- aliases ------------------------------------------------------------
     @property

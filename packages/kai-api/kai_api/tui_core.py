@@ -61,7 +61,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     # Work control
     CommandSpec("/stop", "/stop", "إلغاء حقيقي للتوليد والمهام الخلفية · Real cancel of current run/background tasks", "control"),
     CommandSpec("/queue", "/queue <prompt>", "إرسال الطلب بعد انتهاء الدور الحالي · Queue a prompt for after the current turn", "control"),
-    CommandSpec("/steer", "/steer <prompt>", "توجيه للدور التالي عند عدم دعم الحقن المباشر · Next-turn guidance (no mid-run injection yet)", "control"),
+    CommandSpec("/steer", "/steer <prompt>", "حقن توجيه داخل الدور الجاري بين الخطوات · Inject a mid-turn steer between steps", "control"),
     CommandSpec("/background", "/background <prompt>", "مهمة خلفية حقيقية via asyncio task · Real background agent task", "control"),
     CommandSpec("/agents", "/agents", "المهام الخلفية والوكلاء الفرعيون النشطون · Active background tasks and subagents", "control"),
     CommandSpec("/goal", "/goal [text]", "سرد/إنشاء هدف دائم حقيقي · List/create a real persistent goal", "control"),
@@ -2268,14 +2268,25 @@ class TuiController:
         if not prompt:
             return "الاستخدام · Usage: /steer <prompt>"
         if self.running:
+            steer_fn = getattr(self.container, "steer_active", None)
+            injected = False
+            if callable(steer_fn):
+                try:
+                    injected = bool(steer_fn(self.session_id, prompt))
+                except Exception:
+                    injected = False
+            if injected:
+                self.notice = "تم حقن التوجيه في الدور الجاري بين الخطوات · Steer injected into the active run"
+                return self.notice
             self.steer_prompts.append(prompt)
             self.notice = (
-                "حقن التوجيه أثناء التوليد غير مدعوم بعد؛ سيُستخدم كتوجيه للدور التالي · "
-                "Mid-run steer injection is not supported yet; it will be used as guidance for the next turn."
+                "تعذر الحقن البنيوي الآن؛ سيُستخدم التوجيه للدور التالي · "
+                "Could not inject into the active loop; queued as next-turn guidance."
             )
             return self.notice
-        self.start_run(prompt)
-        return "التوجيه أثناء الدور غير مدعوم بدون دور جارٍ؛ سيُنفّذ كدور تالٍ · Steer will run as a new turn"
+        self.steer_prompts.append(prompt)
+        self.start_run("توجيه المستخدم · User steer:\n" + prompt)
+        return "لا يوجد دور جارٍ؛ سيبدأ التوجيه كدور جديد · No active run; starting steer as a new turn"
 
     def _command_background(self, arg: str) -> str:
         prompt = str(arg or "").strip()

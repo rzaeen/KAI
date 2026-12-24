@@ -1146,7 +1146,7 @@ def _coerce_setting(key: str, raw: Any) -> Any:
         if value not in ("local", "docker", "ssh", "modal", "daytona", "vercel", "plugin"):
             raise ValueError("terminal_backend must be one of: local, docker, ssh, modal, daytona, vercel, plugin")
         return value
-    if key in ("model_fallback", "subagent_profiles", "user_profile_provider"):
+    if key in ("model_fallback", "subagent_profiles", "user_profile_provider", "media_providers"):
         if key == "model_fallback":
             parsed = text if isinstance(text, list) else _parse_json_value(str(text), list, key)
         else:
