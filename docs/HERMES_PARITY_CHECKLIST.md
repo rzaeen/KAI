@@ -4,7 +4,7 @@
 
 الحالات: `NOT_STARTED` · `IN_PROGRESS` · `IMPLEMENTED` · `TESTED` · `VERIFIED`
 
-> خط الأساس عند `HEAD c3d6123`: لا بند `VERIFIED` (لا جولة قبول حية). البنود المعلّمة `IN_PROGRESS` أعلاه (prompt cache، turn receipts، session previews) موجودة كتعديلات غير ملتزمة في شجرة العمل وتُستبعد من خط الأساس حتى تُلتزم وتُختبر مستقلة. اختبارات القنوات بمحاكاة فقط.
+> خط الأساس عند `HEAD 56f009c`: لا بند `VERIFIED` (لا جولة قبول حية). أُنجزت ورُفعت موجة Wave D (`76120d7` للباكند، `ff3b05f` للوحة المعاينة) مع 778 pytest ناجحاً + 3 متخطيات و273 Vitest في 31 ملفاً و9 E2E؛ لذلك بنود prompt cache planning وturn retry receipts وembedded browser preview tabs أصبحت `TESTED` ضمن الشجرة الملتزمة (وليست `VERIFIED`). اختبارات القنوات والوسائط و`computer_use` بمحاكاة فقط؛ لا صفحة متصفح حية قابلة للتفاعل لكل جلسة (المتاح لقطات محفوظة في لوحة «المعاينة»).
 
 ## أ. القنوات والتسليم
 - [x] Discord adapter (TESTED — REST send + polling receive, secure config/secrets masked, fake HTTP provider)
