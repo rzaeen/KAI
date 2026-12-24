@@ -131,7 +131,8 @@ class AppContainer:
                  skills_lock_path: str | Path | None = None,
                  github_fetcher: Any = None,
                  telegram_client_factory: Any = None,
-                 start_channels: bool = True) -> None:
+                 start_channels: bool = True,
+                 recover_state: bool | str = True) -> None:
         self.data_dir = resolve_data_dir(str(data_dir) if data_dir else None)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         default_ws = self.data_dir / "workspace"
@@ -205,12 +206,55 @@ class AppContainer:
                 self, data_dir=self.data_dir, telegram_client_factory=telegram_client_factory,
             )
 
+        # Optional legacy tasks.db (if present) gets the same migration bookkeeping
+        # without touching the primary scheduler.db.
+        legacy_tasks_db = self.data_dir / "tasks.db"
+        if legacy_tasks_db.exists() and legacy_tasks_db.is_file():
+            try:
+                legacy_store = SchedulerStore(legacy_tasks_db)
+                legacy_store.close()
+            except Exception:
+                pass
         self.scheduler_store = SchedulerStore(self.data_dir / "scheduler.db")
         self.scheduler = Scheduler(self.scheduler_store, self._scheduler_executor)
         self.scheduler.on_run = self._on_scheduled_run
         self.notify_queues: set[asyncio.Queue[dict[str, Any]]] = set()
         self._start_scheduler = start_scheduler
         self._scheduler_started = False
+        self.recovery_report: dict[str, Any] = {"plans": [], "goals": [], "scheduler_tasks": 0}
+        # Recover state left behind by a previous process before any runner starts.
+        # Read-only CLI inspection commands opt out via recover_state=False.
+        if recover_state:
+            self._recover_interrupted_state(include_queued=(recover_state is not False and recover_state != "running_only"))
+
+    def _recover_interrupted_state(self, *, include_queued: bool = True) -> dict[str, Any]:
+        """Mark orphaned running/queued runs interrupted; never auto-run them."""
+        report = {"plans": [], "goals": [], "scheduler_tasks": 0}
+        try:
+            active_plans = set(self.plan_runner.active_run_ids()) if getattr(self, "plan_runner", None) else set()
+            report["plans"] = self.plans.recover_interrupted(
+                exclude_ids=active_plans, include_queued=include_queued
+            )
+        except Exception:
+            pass
+        try:
+            active_goals = set(self.goal_runner.active_goal_ids()) if getattr(self, "goal_runner", None) else set()
+            report["goals"] = self.plans.recover_interrupted_goals(
+                exclude_ids=active_goals, include_queued=include_queued
+            )
+        except Exception:
+            pass
+        try:
+            if not self.scheduler.running:
+                report["scheduler_tasks"] = int(self.scheduler_store.recover_interrupted(include_queued=include_queued))
+        except Exception:
+            pass
+        self.recovery_report = {
+            "plans": sorted(set(self.recovery_report.get("plans") or []) | set(report["plans"])),
+            "goals": sorted(set(self.recovery_report.get("goals") or []) | set(report["goals"])),
+            "scheduler_tasks": int(self.recovery_report.get("scheduler_tasks") or 0) + int(report["scheduler_tasks"]),
+        }
+        return report
 
     # -- settings ------------------------------------------------------------
     def _resolve_revoked_skills_path(self) -> Path:
@@ -438,6 +482,7 @@ class AppContainer:
 
     async def startup(self) -> None:
         """Pick a default model from Ollama if none configured; start scheduler loop."""
+        self._recover_interrupted_state()
         if not self.settings.get("active_model"):
             try:
                 ollama = self.router.providers().get("ollama")
@@ -782,5 +827,6 @@ class AppContainer:
             "skills": len(self.skills.names()),
             "scheduler_running": self.scheduler.running,
             "bots": len(self.bots.list_bots()) if getattr(self, "bots", None) is not None else 0,
+            "recovery_report": dict(self.recovery_report),
         })
         return info

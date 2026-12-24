@@ -405,7 +405,7 @@ flowchart LR
     C --> B["kai-bots (profiles, templates, dispatcher)"]
 ```
 
-Read the full design and technical decisions in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Detailed guides: [Skills](docs/SKILLS.md) · [Bots](docs/BOTS.md) · [Connections](docs/CONNECTIONS.md).
+Read the full design and technical decisions in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Detailed guides: [Skills](docs/SKILLS.md) · [Bots](docs/BOTS.md) · [Connections](docs/CONNECTIONS.md). KAI 1.0 plan: [full engineering specification](docs/KAI_1.0_SPEC.md) · [Phase 0 baseline audit](docs/KAI_1.0_BASELINE.md).
 
 ## Project layout
 

@@ -110,7 +110,13 @@ class SchedulerStore:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
-            self._conn.executescript(
+            self._migrate()
+
+    def _migrate(self) -> None:
+        from kai_core.migrations import Migration, apply_migrations
+
+        def baseline(conn: sqlite3.Connection) -> None:
+            conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS tasks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -140,15 +146,24 @@ class SchedulerStore:
                 );
                 """
             )
-            task_cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(tasks)").fetchall()}
+
+        def legacy_webhook_columns(conn: sqlite3.Connection) -> None:
+            task_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()}
             for col, ddl in (
                 ("webhook_enabled", "INTEGER NOT NULL DEFAULT 0"),
                 ("webhook_token_hash", "TEXT NOT NULL DEFAULT ''"),
                 ("webhook_token_last4", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if col not in task_cols:
-                    self._conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {ddl}")
-            self._conn.commit()
+                    conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {ddl}")
+
+        apply_migrations(
+            self._conn,
+            [
+                Migration(1, "baseline_schema", baseline),
+                Migration(2, "webhook_columns", legacy_webhook_columns),
+            ],
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -339,7 +354,7 @@ class SchedulerStore:
             self._conn.commit()
             return cur.rowcount == 1
 
-    def recover_interrupted(self, now: float | None = None) -> int:
+    def recover_interrupted(self, now: float | None = None, *, include_queued: bool = True) -> int:
         """Resolve tasks left in 'running' by a crashed process.
 
         At-most-once: an interrupted run is recorded in the ledger but never re-run.
@@ -348,9 +363,13 @@ class SchedulerStore:
         """
         now = now if now is not None else time.time()
         with self._lock:
-            rows = self._conn.execute("SELECT * FROM tasks WHERE status='running'").fetchall()
+            states = "('running','queued')" if include_queued else "('running')"
+            rows = self._conn.execute(
+                f"SELECT * FROM tasks WHERE status IN {states} ORDER BY id ASC"
+            ).fetchall()
             for row in rows:
                 t = TaskRow(**dict(row))
+                was_queued = str(t.status) == "queued"
                 if t.schedule_type == "once":
                     self._conn.execute(
                         "UPDATE tasks SET status='failed', next_run_at=NULL, last_run_at=?, run_count=run_count+1 WHERE id=?",
@@ -362,10 +381,14 @@ class SchedulerStore:
                         "UPDATE tasks SET status='active', next_run_at=?, last_run_at=?, run_count=run_count+1 WHERE id=?",
                         (nxt, now, t.id),
                     )
+                error = (
+                    "interrupted: process stopped while queued before completion; not re-run (at-most-once)"
+                    if was_queued else
+                    "interrupted: process stopped before completion; not re-run (at-most-once)"
+                )
                 self._conn.execute(
                     "INSERT INTO runs(task_id, started_at, finished_at, status, output, error) VALUES (?,?,?,?,?,?)",
-                    (t.id, t.last_run_at or now, now, "interrupted", "",
-                     "process interrupted before completion; not re-run (at-most-once)"),
+                    (t.id, t.last_run_at or now, now, "interrupted", "", error),
                 )
             self._conn.commit()
             return len(rows)

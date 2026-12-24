@@ -212,8 +212,18 @@ class TaskGraphRunner:
             await asyncio.gather(*[task for _, task in active], return_exceptions=True)
         for rid, _ in active:
             current = self.store.get_plan(rid)
-            if current is not None and current["status"] not in TERMINAL_RUN_STATUSES:
-                self._mark_stopped(rid, "plan stopped (shutdown)")
+            if current is not None and current["status"] not in ("completed", "verified", "reported_done", "failed"):
+                now = time.time()
+                message = "interrupted: process stopped before the plan finished; manual re-run required"
+                for node in current.get("nodes") or []:
+                    if node["status"] in ("pending", "running") or (
+                        node["status"] == "skipped" and "interrupted" not in str(node.get("error") or "").lower()
+                    ):
+                        self.store.update_node(
+                            rid, node["node_id"], status="skipped", error=message,
+                            finished_at=node.get("finished_at") or now,
+                        )
+                self.store.update_run(rid, status="interrupted", error=message)
 
     async def _run_node(self, node: GraphNode, prompt: str, session_id: str) -> dict[str, Any]:
         try:

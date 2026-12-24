@@ -20,6 +20,7 @@ class Scheduler:
         self.tick_interval = tick_interval
         self._task: asyncio.Task[None] | None = None
         self._running_ids: set[int] = set()
+        self._stopping = False
         self.on_run: Callable[[dict[str, Any]], Awaitable[None] | None] | None = None
 
     @property
@@ -27,6 +28,7 @@ class Scheduler:
         return self._task is not None and not self._task.done()
 
     def start(self) -> None:
+        self._stopping = False
         if not self.running:
             # Resolve anything a dead process left 'running' before ticking again.
             try:
@@ -38,6 +40,7 @@ class Scheduler:
             self._task = asyncio.create_task(self._loop(), name="kai-scheduler")
 
     async def stop(self) -> None:
+        self._stopping = True
         if self._task is not None:
             self._task.cancel()
             try:
@@ -101,7 +104,11 @@ class Scheduler:
         try:
             output = await self.executor(task)
         except asyncio.CancelledError:
-            status, error = "cancelled", "task cancelled"
+            if self._stopping:
+                status = "interrupted"
+                error = "interrupted: process stopped before completion; not re-run (at-most-once)"
+            else:
+                status, error = "cancelled", "task cancelled"
             finished = time.time()
             self._finalize(task, prior_status=prior_status, finished=finished, status=status)
             self.store.add_run(task.id, started, finished, status, output, error)

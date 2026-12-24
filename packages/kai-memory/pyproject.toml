@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "KAI persistent memory on SQLite + FTS5"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-dependencies = []
+dependencies = ['kai-core']
 
 [tool.setuptools.packages.find]
 include = ["kai_memory*"]

@@ -324,8 +324,11 @@ class PersistentGoalRunner:
             await asyncio.gather(*[task for _, task in active], return_exceptions=True)
         for gid, _ in active:
             current = self.store.get_goal(gid)
-            if current is not None and current["status"] not in TERMINAL_GOAL_STATUSES:
-                self.store.update_goal(gid, status="stopped", error="goal stopped (shutdown)")
+            if current is not None and current["status"] not in ("completed", "completed_unverified", "failed"):
+                self.store.update_goal(
+                    gid, status="interrupted",
+                    error="interrupted: process stopped before the goal finished; resume to continue",
+                )
         for gid, _ in active:
             self._tasks.pop(gid, None)
             self._stopping.discard(gid)

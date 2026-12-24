@@ -336,6 +336,24 @@ class AgentLoop:
                 "status": ledger.compute_status(),
             }
 
+        def persist_evidence(message_id: int | None = None) -> None:
+            """Save redacted evidence without changing the live event stream."""
+            if not self.memory:
+                return
+            fn = getattr(self.memory, "record_session_evidence", None)
+            if not callable(fn):
+                return
+            try:
+                fn(
+                    session_id=session_id,
+                    status=ledger.compute_status(),
+                    entries=ledger.to_entries(),
+                    run_id=run_id,
+                    message_id=message_id,
+                )
+            except Exception:
+                pass
+
         yield {"type": "start", "session_id": session_id, "run_id": run_id, "bot_id": bot_id}
 
         def cancelled() -> bool:
@@ -376,6 +394,7 @@ class AgentLoop:
             yield evidence_event()
             early_cost = cost_payload()
             record_cost(early_cost)
+            persist_evidence(None)
             yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict(),
                    "bot_id": bot_id, "task_class": task_class,
                    "cost_usd": early_cost["amount_usd"], "cost_known": early_cost["known"],
@@ -627,10 +646,14 @@ class AgentLoop:
                 break
 
         # Persist the final assistant answer once (never an empty message from an aborted run).
+        final_message_id: int | None = None
         if final_content and not cancelled():
             final_msg = Message(role="assistant", content=final_content)
             if self.memory:
-                self.memory.add_message(session_id, final_msg)
+                added = self.memory.add_message(session_id, final_msg)
+                if isinstance(added, int):
+                    final_message_id = added
+        persist_evidence(final_message_id)
         yield evidence_event()
         final_cost = cost_payload()
         record_cost(final_cost)

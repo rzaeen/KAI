@@ -27,7 +27,7 @@ def cmd_version(args: argparse.Namespace) -> int:
 def cmd_doctor(args: argparse.Namespace) -> int:
     from .container import AppContainer
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, recover_state="running_only")
     checks: list[dict[str, Any]] = []
 
     def add(name: str, ok: bool, detail: str) -> None:
@@ -87,7 +87,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def cmd_models(args: argparse.Namespace) -> int:
     from .container import AppContainer
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, recover_state="running_only")
     rc = 0
     if args.models_action in (None, "list"):
         async def run() -> None:
@@ -228,7 +228,7 @@ def cmd_telegram_bots(args: argparse.Namespace) -> int:
     """Manage multiple Telegram bots without ever printing stored tokens."""
     from .container import AppContainer
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, start_channels=False)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, start_channels=False, recover_state="running_only")
     action = getattr(args, "telegram_bots_action", None) or "list"
     want_json = bool(getattr(args, "telegram_bots_json", False))
     rc = 0
@@ -446,7 +446,7 @@ def cmd_skills(args: argparse.Namespace) -> int:
     from .container import AppContainer
     from kai_core.errors import SkillError
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, recover_state="running_only")
     rc = 0
     action = getattr(args, "skills_action", None) or "list"
     want_json = bool(getattr(args, "skills_json", False))
@@ -593,7 +593,7 @@ def cmd_bots(args: argparse.Namespace) -> int:
     from .container import AppContainer
     from kai_bots import BotError
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, recover_state="running_only")
     rc = 0
     action = getattr(args, "bots_action", None) or "list"
     want_json = bool(getattr(args, "bots_json", False))
@@ -687,7 +687,7 @@ def cmd_bots(args: argparse.Namespace) -> int:
 def cmd_route(args: argparse.Namespace) -> int:
     from .container import AppContainer
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, recover_state="running_only")
     rc = 0
     try:
         action = getattr(args, "route_action", None) or "preview"
@@ -722,7 +722,7 @@ def cmd_route(args: argparse.Namespace) -> int:
 def cmd_plan(args: argparse.Namespace) -> int:
     from .container import AppContainer
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, recover_state="running_only")
     rc = 0
     action = getattr(args, "plan_action", None) or "list"
     want_json = bool(getattr(args, "plan_json", False))
@@ -755,6 +755,21 @@ def cmd_plan(args: argparse.Namespace) -> int:
                 for node in plan["nodes"]:
                     extra = f" — {node['error']}" if node.get("error") else ""
                     print(f"  {node['node_id']}\t{node['status']}\t{node['title']}{extra}")
+        elif action in ("resume", "rerun"):
+            try:
+                plan_id = int(args.plan_id)
+            except (TypeError, ValueError):
+                print(f"plan {action}: id must be an integer", file=sys.stderr)
+                return 1
+            plan = asyncio.run(container.plan_runner.run(plan_id))
+            if want_json:
+                print(json.dumps({"plan": plan}, ensure_ascii=False, indent=2))
+            else:
+                print(f"Plan {plan['id']} finished: {plan['status']}")
+                if plan.get("error"):
+                    print(f"Error: {plan['error']}")
+                for node in plan["nodes"]:
+                    print(f"  {node['node_id']}\t{node['status']}\t{node['title']}")
         elif action == "run":
             from pathlib import Path
             path = Path(str(args.file)).expanduser()
@@ -805,7 +820,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     from .container import AppContainer
     from kai_tools.mcp import McpError
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, recover_state="running_only")
     action = getattr(args, "mcp_action", None) or "list"
     want_json = bool(getattr(args, "mcp_json", False))
     rc = 0
@@ -952,7 +967,7 @@ def cmd_goal(args: argparse.Namespace) -> int:
     from .container import AppContainer
     from kai_agents import GoalNotFound, GoalValidationError
 
-    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False)
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, recover_state="running_only")
     action = getattr(args, "goal_action", None) or "list"
     want_json = bool(getattr(args, "goal_json", False))
     rc = 0
@@ -977,6 +992,24 @@ def cmd_goal(args: argparse.Namespace) -> int:
                         print(f"Reason: {final['error']}")
                     for item in final.get("rounds") or []:
                         print(f"  round {item['round_no']}\t[{item['approach']}]\t{item['evidence_status'] or '-'}\tok={item['ok']}")
+            elif action in ("resume", "pause", "stop"):
+                try:
+                    goal_id = int(args.goal_id)
+                except (TypeError, ValueError):
+                    print(f"goal {action}: id must be an integer", file=sys.stderr)
+                    return 1
+                if action == "resume":
+                    goal = await container.goal_runner.run(goal_id)
+                elif action == "pause":
+                    goal = await container.goal_runner.pause(goal_id)
+                else:
+                    goal = await container.goal_runner.stop(goal_id)
+                if want_json:
+                    print(json.dumps({"goal": goal}, ensure_ascii=False, indent=2))
+                else:
+                    print(f"Goal {goal.get('id')} {action}: {goal.get('status')}")
+                    if goal.get("error"):
+                        print(f"Reason: {goal['error']}")
             elif action == "list":
                 goals = container.goal_runner.list_goals(limit=50)
                 if want_json:
@@ -1041,6 +1074,61 @@ def cmd_goal(args: argparse.Namespace) -> int:
             container.scheduler_store.close()
         except Exception:
             pass
+
+
+def cmd_backup(args: argparse.Namespace) -> int:
+    """Create a checksummed backup archive of KAI databases and configs."""
+    from .backup import BackupError, create_backup
+    from .container import resolve_data_dir
+
+    data_dir = getattr(args, "backup_data_dir", None) or args.data_dir
+    try:
+        summary = create_backup(resolve_data_dir(data_dir), args.path)
+    except BackupError as exc:
+        print(f"backup: {exc.message}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"backup: failed ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    if bool(getattr(args, "backup_json", False)):
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    else:
+        print(f"Backup created: {summary['path']}")
+        print("Files: " + ", ".join(sorted(summary["files"])))
+        if summary.get("excluded"):
+            print("Excluded: " + "; ".join(str(x) for x in summary["excluded"]))
+        print(f"WARNING: {summary['warning']}")
+    return 0
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    """Restore a verified backup archive (requires --yes)."""
+    from .backup import BackupError, restore_backup
+    from .container import resolve_data_dir
+
+    if not bool(getattr(args, "yes", False)):
+        print(
+            "restore: refusing to replace KAI databases/configs without --yes "
+            "(this overwrites current data)",
+            file=sys.stderr,
+        )
+        return 2
+    data_dir = getattr(args, "restore_data_dir", None) or args.data_dir
+    try:
+        summary = restore_backup(resolve_data_dir(data_dir), args.path, confirm=True)
+    except BackupError as exc:
+        print(f"restore: {exc.message}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"restore: failed ({type(exc).__name__})", file=sys.stderr)
+        return 1
+    if bool(getattr(args, "restore_json", False)):
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+    else:
+        print(f"Restore complete: {summary['data_dir']}")
+        print("Restored: " + ", ".join(summary["restored"]))
+        print(f"NOTE: {summary['warning']}")
+    return 0
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
@@ -1226,6 +1314,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl_show.add_argument("--json", action="store_true", dest="plan_json", default=argparse.SUPPRESS)
     pl.set_defaults(func=cmd_plan)
 
+    pl_res = pla.add_parser("resume", aliases=["rerun"], help="re-run a saved plan from the beginning and wait")
+    pl_res.add_argument("plan_id", help="plan id")
+    pl_res.add_argument("--json", action="store_true", dest="plan_json", default=argparse.SUPPRESS)
+
     mp = sub.add_parser("mcp", help="manage local MCP servers (stdio or http)")
     mp.add_argument("--json", action="store_true", dest="mcp_json", default=False)
     mpa = mp.add_subparsers(dest="mcp_action")
@@ -1273,6 +1365,16 @@ def build_parser() -> argparse.ArgumentParser:
     gl_show.add_argument("--json", action="store_true", dest="goal_json", default=argparse.SUPPRESS)
     gl.set_defaults(func=cmd_goal)
 
+    gl_res = gla.add_parser("resume", help="resume an interrupted/paused goal and wait for completion")
+    gl_res.add_argument("goal_id", help="goal id")
+    gl_res.add_argument("--json", action="store_true", dest="goal_json", default=argparse.SUPPRESS)
+    gl_pause = gla.add_parser("pause", help="pause a persistent goal")
+    gl_pause.add_argument("goal_id", help="goal id")
+    gl_pause.add_argument("--json", action="store_true", dest="goal_json", default=argparse.SUPPRESS)
+    gl_stop = gla.add_parser("stop", help="stop a persistent goal")
+    gl_stop.add_argument("goal_id", help="goal id")
+    gl_stop.add_argument("--json", action="store_true", dest="goal_json", default=argparse.SUPPRESS)
+
     mm = sub.add_parser(
         "mcp-memory",
         help="run the native KAI memory MCP server on stdin/stdout (JSON-RPC 2.0)",
@@ -1280,6 +1382,19 @@ def build_parser() -> argparse.ArgumentParser:
     mm.add_argument("--data-dir", default=None, dest="mcp_memory_data_dir",
                     help="KAI data directory (default: --data-dir, KAI_DATA_DIR, %%APPDATA%%\\KAI or ~/.kai)")
     mm.set_defaults(func=cmd_mcp_memory)
+
+    bk = sub.add_parser("backup", help="create a checksummed backup archive (databases + configs; secrets excluded)")
+    bk.add_argument("path", help="destination .zip archive path")
+    bk.add_argument("--data-dir", dest="backup_data_dir", default=None, help="KAI data directory")
+    bk.add_argument("--json", action="store_true", dest="backup_json", default=False)
+    bk.set_defaults(func=cmd_backup)
+
+    rs = sub.add_parser("restore", help="restore a backup archive (requires --yes; verifies checksums first)")
+    rs.add_argument("path", help="backup .zip archive path")
+    rs.add_argument("--yes", action="store_true", help="confirm replacing current databases/configs")
+    rs.add_argument("--data-dir", dest="restore_data_dir", default=None, help="KAI data directory")
+    rs.add_argument("--json", action="store_true", dest="restore_json", default=False)
+    rs.set_defaults(func=cmd_restore)
 
     s = sub.add_parser("serve", help="run the gateway and desktop web UI")
     s.add_argument("--host", default="127.0.0.1")

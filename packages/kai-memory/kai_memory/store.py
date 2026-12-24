@@ -129,120 +129,151 @@ class MemoryStore:
 
     # -- schema --------------------------------------------------------------
     def _migrate(self) -> None:
-        c = self._conn
-        c.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS sessions (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL DEFAULT 'New chat',
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                source TEXT NOT NULL DEFAULT 'chat'
-            );
-            CREATE TABLE IF NOT EXISTS messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL DEFAULT '',
-                tool_calls TEXT,
-                tool_call_id TEXT,
-                name TEXT,
-                created_at REAL NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
-            CREATE TABLE IF NOT EXISTS memories (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                kind TEXT NOT NULL DEFAULT 'fact',
-                content TEXT NOT NULL,
-                tags TEXT NOT NULL DEFAULT '',
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                scope TEXT NOT NULL DEFAULT 'global',
-                reason TEXT NOT NULL DEFAULT '',
-                project_path TEXT NOT NULL DEFAULT '',
-                session_id TEXT NOT NULL DEFAULT '',
-                last_used_at REAL,
-                use_count INTEGER NOT NULL DEFAULT 0
-            );
-            CREATE TABLE IF NOT EXISTS memory_reviews (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                candidate TEXT NOT NULL,
-                kind TEXT NOT NULL DEFAULT 'fact',
-                tags TEXT NOT NULL DEFAULT '',
-                scope TEXT NOT NULL DEFAULT 'global',
-                project_path TEXT NOT NULL DEFAULT '',
-                session_id TEXT NOT NULL DEFAULT '',
-                decision TEXT NOT NULL DEFAULT 'deferred'
-                    CHECK (decision IN ('deferred', 'admitted', 'refused')),
-                reason TEXT NOT NULL,
-                reviewer TEXT NOT NULL DEFAULT '',
-                created_at REAL NOT NULL,
-                decided_at REAL
-            );
-            CREATE INDEX IF NOT EXISTS idx_memory_reviews_decision ON memory_reviews(decision);
-            CREATE INDEX IF NOT EXISTS idx_memory_reviews_scope ON memory_reviews(scope);
-            CREATE TABLE IF NOT EXISTS summaries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT NOT NULL,
-                content TEXT NOT NULL,
-                created_at REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS run_costs (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                run_id TEXT NOT NULL DEFAULT '',
-                session_id TEXT NOT NULL DEFAULT '',
-                provider TEXT NOT NULL DEFAULT '',
-                model TEXT NOT NULL DEFAULT '',
-                prompt_tokens INTEGER NOT NULL DEFAULT 0,
-                completion_tokens INTEGER NOT NULL DEFAULT 0,
-                total_tokens INTEGER NOT NULL DEFAULT 0,
-                cost_usd REAL,
-                cost_known INTEGER NOT NULL DEFAULT 0,
-                created_at REAL NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_run_costs_session ON run_costs(session_id, id);
-            CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, session_id UNINDEXED, role UNINDEXED, tokenize='unicode61');
-            CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content, kind UNINDEXED, tags UNINDEXED, tokenize='unicode61');
-            CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-                INSERT INTO messages_fts(rowid, content, session_id, role) VALUES (new.id, new.content, new.session_id, new.role);
-            END;
-            CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-                DELETE FROM messages_fts WHERE rowid = old.id;
-            END;
-            CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
-                DELETE FROM messages_fts WHERE rowid = old.id;
-                INSERT INTO messages_fts(rowid, content, session_id, role) VALUES (new.id, new.content, new.session_id, new.role);
-            END;
-            CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-                INSERT INTO memories_fts(rowid, content, kind, tags) VALUES (new.id, new.content, new.kind, new.tags);
-            END;
-            CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-                DELETE FROM memories_fts WHERE rowid = old.id;
-            END;
-            CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
-                DELETE FROM memories_fts WHERE rowid = old.id;
-                INSERT INTO memories_fts(rowid, content, kind, tags) VALUES (new.id, new.content, new.kind, new.tags);
-            END;
-            """
+        from kai_core.migrations import Migration, apply_migrations
+
+        def baseline(conn: sqlite3.Connection) -> None:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL DEFAULT 'New chat',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'chat'
+                );
+                CREATE TABLE IF NOT EXISTS messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL DEFAULT '',
+                    tool_calls TEXT,
+                    tool_call_id TEXT,
+                    name TEXT,
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
+                CREATE TABLE IF NOT EXISTS memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT NOT NULL DEFAULT 'fact',
+                    content TEXT NOT NULL,
+                    tags TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    scope TEXT NOT NULL DEFAULT 'global',
+                    reason TEXT NOT NULL DEFAULT '',
+                    project_path TEXT NOT NULL DEFAULT '',
+                    session_id TEXT NOT NULL DEFAULT '',
+                    last_used_at REAL,
+                    use_count INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS memory_reviews (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    candidate TEXT NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'fact',
+                    tags TEXT NOT NULL DEFAULT '',
+                    scope TEXT NOT NULL DEFAULT 'global',
+                    project_path TEXT NOT NULL DEFAULT '',
+                    session_id TEXT NOT NULL DEFAULT '',
+                    decision TEXT NOT NULL DEFAULT 'deferred'
+                        CHECK (decision IN ('deferred', 'admitted', 'refused')),
+                    reason TEXT NOT NULL,
+                    reviewer TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    decided_at REAL
+                );
+                CREATE INDEX IF NOT EXISTS idx_memory_reviews_decision ON memory_reviews(decision);
+                CREATE INDEX IF NOT EXISTS idx_memory_reviews_scope ON memory_reviews(scope);
+                CREATE TABLE IF NOT EXISTS summaries (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS run_costs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL DEFAULT '',
+                    session_id TEXT NOT NULL DEFAULT '',
+                    provider TEXT NOT NULL DEFAULT '',
+                    model TEXT NOT NULL DEFAULT '',
+                    prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                    completion_tokens INTEGER NOT NULL DEFAULT 0,
+                    total_tokens INTEGER NOT NULL DEFAULT 0,
+                    cost_usd REAL,
+                    cost_known INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_run_costs_session ON run_costs(session_id, id);
+                CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(content, session_id UNINDEXED, role UNINDEXED, tokenize='unicode61');
+                CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content, kind UNINDEXED, tags UNINDEXED, tokenize='unicode61');
+                CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+                    INSERT INTO messages_fts(rowid, content, session_id, role) VALUES (new.id, new.content, new.session_id, new.role);
+                END;
+                CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+                    DELETE FROM messages_fts WHERE rowid = old.id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
+                    DELETE FROM messages_fts WHERE rowid = old.id;
+                    INSERT INTO messages_fts(rowid, content, session_id, role) VALUES (new.id, new.content, new.session_id, new.role);
+                END;
+                CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+                    INSERT INTO memories_fts(rowid, content, kind, tags) VALUES (new.id, new.content, new.kind, new.tags);
+                END;
+                CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
+                    DELETE FROM memories_fts WHERE rowid = old.id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
+                    DELETE FROM memories_fts WHERE rowid = old.id;
+                    INSERT INTO memories_fts(rowid, content, kind, tags) VALUES (new.id, new.content, new.kind, new.tags);
+                END;
+                """
+            )
+
+        def legacy_columns(conn: sqlite3.Connection) -> None:
+            # migration for databases created before sessions.source existed
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "source" not in cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'chat'")
+            # safe migration for v0.1 memories tables: add new columns only if absent
+            memory_cols = {row["name"] for row in conn.execute("PRAGMA table_info(memories)").fetchall()}
+            memory_additions = [
+                ("scope", "TEXT NOT NULL DEFAULT 'global'"),
+                ("reason", "TEXT NOT NULL DEFAULT ''"),
+                ("project_path", "TEXT NOT NULL DEFAULT ''"),
+                ("session_id", "TEXT NOT NULL DEFAULT ''"),
+                ("last_used_at", "REAL"),
+                ("use_count", "INTEGER NOT NULL DEFAULT 0"),
+            ]
+            for col_name, col_ddl in memory_additions:
+                if col_name not in memory_cols:
+                    conn.execute(f"ALTER TABLE memories ADD COLUMN {col_name} {col_ddl}")
+
+        def evidence_table(conn: sqlite3.Connection) -> None:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS session_evidence (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL DEFAULT '',
+                    message_id INTEGER,
+                    status TEXT NOT NULL DEFAULT 'answered',
+                    entries TEXT NOT NULL DEFAULT '[]',
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_session_evidence_session
+                    ON session_evidence(session_id, id);
+                CREATE INDEX IF NOT EXISTS idx_session_evidence_message
+                    ON session_evidence(message_id);
+                """
+            )
+
+        apply_migrations(
+            self._conn,
+            [
+                Migration(1, "baseline_schema", baseline),
+                Migration(2, "legacy_columns", legacy_columns),
+                Migration(3, "session_evidence", evidence_table),
+            ],
         )
-        # migration for databases created before sessions.source existed
-        cols = {row["name"] for row in c.execute("PRAGMA table_info(sessions)").fetchall()}
-        if "source" not in cols:
-            c.execute("ALTER TABLE sessions ADD COLUMN source TEXT NOT NULL DEFAULT 'chat'")
-        # safe migration for v0.1 memories tables: add new columns only if absent
-        memory_cols = {row["name"] for row in c.execute("PRAGMA table_info(memories)").fetchall()}
-        memory_additions = [
-            ("scope", "TEXT NOT NULL DEFAULT 'global'"),
-            ("reason", "TEXT NOT NULL DEFAULT ''"),
-            ("project_path", "TEXT NOT NULL DEFAULT ''"),
-            ("session_id", "TEXT NOT NULL DEFAULT ''"),
-            ("last_used_at", "REAL"),
-            ("use_count", "INTEGER NOT NULL DEFAULT 0"),
-        ]
-        for col_name, col_ddl in memory_additions:
-            if col_name not in memory_cols:
-                c.execute(f"ALTER TABLE memories ADD COLUMN {col_name} {col_ddl}")
-        c.commit()
 
     def close(self) -> None:
         with self._lock:
@@ -290,6 +321,7 @@ class MemoryStore:
         with self._lock:
             cur = self._conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
             self._conn.execute("DELETE FROM summaries WHERE session_id=?", (session_id,))
+            self._conn.execute("DELETE FROM session_evidence WHERE session_id=?", (session_id,))
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -330,7 +362,7 @@ class MemoryStore:
             self._conn.commit()
             return int(cur.lastrowid)
 
-    def get_messages(self, session_id: str, limit: int | None = None) -> list[Message]:
+    def get_messages_with_ids(self, session_id: str, limit: int | None = None) -> list[tuple[int, Message]]:
         with self._lock:
             if limit:
                 rows = self._conn.execute(
@@ -339,7 +371,99 @@ class MemoryStore:
                 ).fetchall()
             else:
                 rows = self._conn.execute("SELECT * FROM messages WHERE session_id=? ORDER BY id ASC", (session_id,)).fetchall()
-        return [Message.from_dict(dict(r)) for r in rows]
+        return [(int(r["id"]), Message.from_dict(dict(r))) for r in rows]
+
+    def get_messages(self, session_id: str, limit: int | None = None) -> list[Message]:
+        return [msg for _, msg in self.get_messages_with_ids(session_id, limit)]
+
+    # -- evidence persistence ------------------------------------------------
+    @staticmethod
+    def _sanitize_evidence_entries(entries: Any) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        if not isinstance(entries, (list, tuple)):
+            return out
+        for item in entries[:200]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                ts = float(item.get("ts") or 0.0)
+            except (TypeError, ValueError, OverflowError):
+                ts = 0.0
+            out.append({
+                "kind": str(item.get("kind") or "")[:40],
+                "source": redact_secrets(str(item.get("source") or ""))[:200],
+                "ok": bool(item.get("ok")),
+                "detail": redact_secrets(str(item.get("detail") or ""))[:400],
+                "ts": ts,
+            })
+        return out
+
+    def record_session_evidence(self, *, session_id: str, status: str, entries: Any,
+                                run_id: str = "", message_id: int | None = None,
+                                created_at: float | None = None) -> int | None:
+        """Persist one run's evidence (redacted) linked to the session/message."""
+        sid = str(session_id or "")
+        if not sid:
+            return None
+        safe_entries = self._sanitize_evidence_entries(entries)
+        safe_status = str(status or "answered").strip()[:32] or "answered"
+        message_value: int | None = None
+        if message_id is not None:
+            try:
+                message_value = int(message_id)
+            except (TypeError, ValueError, OverflowError):
+                message_value = None
+        now = float(created_at if created_at is not None else time.time())
+        with self._lock:
+            if self._conn.execute("SELECT 1 FROM sessions WHERE id=?", (sid,)).fetchone() is None:
+                return None
+            cur = self._conn.execute(
+                """INSERT INTO session_evidence(session_id, run_id, message_id, status, entries, created_at)
+                   VALUES (?,?,?,?,?,?)""",
+                (sid, str(run_id or "")[:64], message_value, safe_status,
+                 json.dumps(safe_entries, ensure_ascii=False), now),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_session_evidence(self, session_id: str, limit: int | None = None) -> list[dict[str, Any]]:
+        sid = str(session_id or "")
+        with self._lock:
+            if limit:
+                rows = self._conn.execute(
+                    "SELECT * FROM (SELECT * FROM session_evidence WHERE session_id=? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
+                    (sid, max(1, int(limit))),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM session_evidence WHERE session_id=? ORDER BY id ASC", (sid,)
+                ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                entries = json.loads(row["entries"] or "[]")
+                if not isinstance(entries, list):
+                    entries = []
+            except Exception:
+                entries = []
+            out.append({
+                "id": int(row["id"]),
+                "session_id": str(row["session_id"]),
+                "run_id": str(row["run_id"] or ""),
+                "message_id": row["message_id"],
+                "status": str(row["status"] or "answered"),
+                "evidence_status": str(row["status"] or "answered"),
+                "entries": entries,
+                "evidence": entries,
+                "created_at": float(row["created_at"] or 0.0),
+            })
+        return out
+
+    def latest_session_evidence(self, session_id: str) -> dict[str, Any] | None:
+        runs = self.list_session_evidence(session_id)
+        return runs[-1] if runs else None
+
+    get_session_evidence = list_session_evidence
 
     def delete_message(self, message_id: int) -> bool:
         with self._lock:

@@ -450,8 +450,38 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         session = container.bots.get_session(session_id)
         if not session:
             raise HTTPException(status_code=404, detail="session not found")
-        msgs = container.memory.get_messages(session_id)
-        return {"session": session, "messages": [m.to_dict() for m in msgs]}
+        if hasattr(container.memory, "get_messages_with_ids"):
+            rows = container.memory.get_messages_with_ids(session_id)
+        else:
+            rows = [(None, m) for m in container.memory.get_messages(session_id)]
+        evidence_runs = (
+            container.memory.list_session_evidence(session_id)
+            if hasattr(container.memory, "list_session_evidence") else []
+        )
+        by_message: dict[int, dict[str, Any]] = {}
+        for run in evidence_runs:
+            mid = run.get("message_id")
+            if isinstance(mid, int):
+                by_message[mid] = run
+        messages: list[dict[str, Any]] = []
+        for mid, msg in rows:
+            item = msg.to_dict()
+            evidence_run = by_message.get(mid) if isinstance(mid, int) else None
+            if evidence_run is not None:
+                item["evidence_status"] = evidence_run.get("status")
+                item["evidence"] = list(evidence_run.get("entries") or [])
+            messages.append(item)
+        latest = evidence_runs[-1] if evidence_runs else None
+        session_view = dict(session)
+        session_view["evidence_status"] = latest.get("status") if latest else None
+        session_view["evidence"] = list(latest.get("entries") or []) if latest else []
+        return {
+            "session": session_view,
+            "messages": messages,
+            "evidence_status": latest.get("status") if latest else None,
+            "evidence": list(latest.get("entries") or []) if latest else [],
+            "evidence_runs": evidence_runs,
+        }
 
     @app.patch("/api/sessions/{session_id}", dependencies=auth)
     def rename_session(session_id: str, body: RenameBody) -> dict[str, Any]:
@@ -1209,6 +1239,11 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             return {"plan": plan}
         except Exception as exc:
             raise _plan_error(exc)
+
+    @app.post("/api/plans/{plan_id}/resume", dependencies=auth)
+    async def resume_plan(plan_id: int) -> dict[str, Any]:
+        # Re-running a saved/interrupted plan resets its nodes and executes again.
+        return await run_plan(plan_id)
 
     @app.post("/api/plans/{plan_id}/stop", dependencies=auth)
     async def stop_plan(plan_id: int) -> dict[str, Any]:

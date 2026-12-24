@@ -49,7 +49,7 @@ class GoalStateError(RuntimeError):
 
 
 def _validate_goal_status(status: str) -> str:
-    if status not in GOAL_STATUSES:
+    if status not in GOAL_STATUSES and status != "interrupted":
         raise ValueError(f"unsupported goal status '{status}'")
     return status
 
@@ -99,7 +99,7 @@ class PlanNotFound(KeyError):
 
 
 def _validate_run_status(status: str) -> str:
-    if status not in RUN_STATUSES:
+    if status not in RUN_STATUSES and status != "interrupted":
         raise ValueError(f"unsupported plan status '{status}'")
     return status
 
@@ -120,19 +120,44 @@ class PlanStore:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA foreign_keys=ON")
-            self._conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS plan_runs (
+            self._migrate()
+
+    # -- schema migrations ---------------------------------------------------
+    def _migrate(self) -> None:
+        from kai_core.migrations import Migration, apply_migrations
+
+        plan_runs_sql = """CREATE TABLE IF NOT EXISTS {name} (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     goal TEXT NOT NULL,
                     graph_json TEXT NOT NULL,
                     max_parallel INTEGER NOT NULL DEFAULT 2,
                     status TEXT NOT NULL DEFAULT 'queued'
-                        CHECK (status IN ('queued','running','completed','verified','reported_done','failed','stopped')),
+                        CHECK (status IN ('queued','running','interrupted','completed','verified','reported_done','failed','stopped')),
                     error TEXT NOT NULL DEFAULT '',
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
-                );
+                )"""
+        goal_runs_sql = """CREATE TABLE IF NOT EXISTS {name} (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    goal TEXT NOT NULL,
+                    done_criteria TEXT NOT NULL,
+                    max_rounds INTEGER NOT NULL DEFAULT 3,
+                    max_seconds REAL NOT NULL DEFAULT 300,
+                    max_tokens INTEGER NOT NULL DEFAULT 50000,
+                    used_seconds REAL NOT NULL DEFAULT 0,
+                    used_tokens INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'queued'
+                        CHECK (status IN ('queued','running','interrupted','paused','completed','completed_unverified','failed','stopped')),
+                    current_round INTEGER NOT NULL DEFAULT 0,
+                    approach_history_json TEXT NOT NULL DEFAULT '[]',
+                    error TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )"""
+
+        def baseline(conn: sqlite3.Connection) -> None:
+            conn.executescript(
+                plan_runs_sql.format(name="plan_runs") + """;
                 CREATE TABLE IF NOT EXISTS plan_nodes (
                     run_id INTEGER NOT NULL REFERENCES plan_runs(id) ON DELETE CASCADE,
                     node_id TEXT NOT NULL,
@@ -151,23 +176,7 @@ class PlanStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_plan_nodes_run ON plan_nodes(run_id);
                 CREATE INDEX IF NOT EXISTS idx_plan_runs_created ON plan_runs(created_at);
-                CREATE TABLE IF NOT EXISTS goal_runs (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    goal TEXT NOT NULL,
-                    done_criteria TEXT NOT NULL,
-                    max_rounds INTEGER NOT NULL DEFAULT 3,
-                    max_seconds REAL NOT NULL DEFAULT 300,
-                    max_tokens INTEGER NOT NULL DEFAULT 50000,
-                    used_seconds REAL NOT NULL DEFAULT 0,
-                    used_tokens INTEGER NOT NULL DEFAULT 0,
-                    status TEXT NOT NULL DEFAULT 'queued'
-                        CHECK (status IN ('queued','running','paused','completed','completed_unverified','failed','stopped')),
-                    current_round INTEGER NOT NULL DEFAULT 0,
-                    approach_history_json TEXT NOT NULL DEFAULT '[]',
-                    error TEXT NOT NULL DEFAULT '',
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL
-                );
+                """ + goal_runs_sql.format(name="goal_runs") + """;
                 CREATE TABLE IF NOT EXISTS goal_rounds (
                     goal_id INTEGER NOT NULL REFERENCES goal_runs(id) ON DELETE CASCADE,
                     round_no INTEGER NOT NULL,
@@ -187,7 +196,63 @@ class PlanStore:
                 CREATE INDEX IF NOT EXISTS idx_goal_runs_created ON goal_runs(created_at);
                 """
             )
-            self._conn.commit()
+
+        def rebuild_old_checks(conn: sqlite3.Connection) -> None:
+            # Old databases have CHECK constraints without 'interrupted'. Rebuild
+            # the parent tables in place while preserving every row and the
+            # child foreign keys (which reference the final table names).
+            def needs_rebuild(table: str) -> bool:
+                row = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+                ).fetchone()
+                return bool(row and "'interrupted'" not in str(row["sql"] or ""))
+
+            plan_cols = ["id", "goal", "graph_json", "max_parallel", "status", "error", "created_at", "updated_at"]
+            goal_cols = ["id", "goal", "done_criteria", "max_rounds", "max_seconds", "max_tokens",
+                         "used_seconds", "used_tokens", "status", "current_round",
+                         "approach_history_json", "error", "created_at", "updated_at"]
+            if not (needs_rebuild("plan_runs") or needs_rebuild("goal_runs")):
+                return
+            conn.commit()
+            conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                if needs_rebuild("plan_runs"):
+                    conn.execute("DROP TABLE IF EXISTS plan_runs__migration")
+                    conn.execute(plan_runs_sql.format(name="plan_runs__migration"))
+                    conn.execute(
+                        f"INSERT INTO plan_runs__migration({','.join(plan_cols)}) "
+                        f"SELECT {','.join(plan_cols)} FROM plan_runs"
+                    )
+                    conn.execute("DROP TABLE plan_runs")
+                    conn.execute("ALTER TABLE plan_runs__migration RENAME TO plan_runs")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_plan_runs_created ON plan_runs(created_at)")
+                if needs_rebuild("goal_runs"):
+                    conn.execute("DROP TABLE IF EXISTS goal_runs__migration")
+                    conn.execute(goal_runs_sql.format(name="goal_runs__migration"))
+                    conn.execute(
+                        f"INSERT INTO goal_runs__migration({','.join(goal_cols)}) "
+                        f"SELECT {','.join(goal_cols)} FROM goal_runs"
+                    )
+                    conn.execute("DROP TABLE goal_runs")
+                    conn.execute("ALTER TABLE goal_runs__migration RENAME TO goal_runs")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_goal_runs_created ON goal_runs(created_at)")
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                try:
+                    conn.execute("PRAGMA foreign_keys=ON")
+                except Exception:
+                    pass
+
+        apply_migrations(
+            self._conn,
+            [
+                Migration(1, "baseline_schema", baseline),
+                Migration(2, "interrupted_status", rebuild_old_checks),
+            ],
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -392,6 +457,74 @@ class PlanStore:
                 raise
         return self.get_plan(run_id)
 
+
+    # ------------------------------------------------------------ crash recovery
+    def recover_interrupted(self, *, now: float | None = None,
+                            exclude_ids: set[int] | list[int] | tuple[int, ...] = (),
+                            include_queued: bool = True) -> list[int]:
+        """Mark plan runs left queued/running by a dead process as interrupted.
+
+        Never claims success and never auto-runs them again. Done nodes stay
+        done; nodes that were mid-flight become skipped with the same reason.
+        """
+        ts = float(now if now is not None else time.time())
+        excluded = {int(x) for x in exclude_ids}
+        message = "interrupted: process stopped before the plan finished; manual re-run required"
+        with self._lock:
+            states = "('running','queued')" if include_queued else "('running')"
+            rows = self._conn.execute(
+                f"SELECT id FROM plan_runs WHERE status IN {states} ORDER BY id ASC"
+            ).fetchall()
+            ids: list[int] = []
+            for row in rows:
+                rid = int(row["id"])
+                if rid in excluded:
+                    continue
+                self._conn.execute(
+                    "UPDATE plan_runs SET status='interrupted', error=?, updated_at=? WHERE id=?",
+                    (message, ts, rid),
+                )
+                self._conn.execute(
+                    """UPDATE plan_nodes SET status='skipped', error=?, finished_at=?
+                       WHERE run_id=? AND status='running'""",
+                    (message, ts, rid),
+                )
+                ids.append(rid)
+            self._conn.commit()
+        return ids
+
+    recover_interrupted_plans = recover_interrupted
+
+    def recover_interrupted_goals(self, *, now: float | None = None,
+                                  exclude_ids: set[int] | list[int] | tuple[int, ...] = (),
+                                  include_queued: bool = True) -> list[int]:
+        """Mark goals left queued/running by a dead process as interrupted.
+
+        ``interrupted`` is resumable: the existing rounds/usage are kept and
+        the API/runner resume starts the next round.
+        """
+        ts = float(now if now is not None else time.time())
+        excluded = {int(x) for x in exclude_ids}
+        message = "interrupted: process stopped before the goal finished; resume to continue"
+        with self._lock:
+            states = "('running','queued')" if include_queued else "('running')"
+            rows = self._conn.execute(
+                f"SELECT id FROM goal_runs WHERE status IN {states} ORDER BY id ASC"
+            ).fetchall()
+            ids: list[int] = []
+            for row in rows:
+                gid = int(row["id"])
+                if gid in excluded:
+                    continue
+                self._conn.execute(
+                    "UPDATE goal_runs SET status='interrupted', error=?, updated_at=? WHERE id=?",
+                    (message, ts, gid),
+                )
+                ids.append(gid)
+            self._conn.commit()
+        return ids
+
+    recover_interrupted_goal_runs = recover_interrupted_goals
 
     # ------------------------------------------------------------ persistent goals
     @staticmethod
