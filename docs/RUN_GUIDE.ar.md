@@ -240,6 +240,35 @@ kai goal stop 1            # إيقاف نهائي
 
 - **أدلة الإنجاز بعد إعادة تحميل المحادثة:** تُحفظ الأدلة المنقّاة مع الجلسة/الرد النهائي في `session_evidence` وتُعاد عبر `GET /api/sessions/{id}` (`evidence_status` و`evidence` و`evidence_runs`) بعد إعادة تشغيل الخادم؛ الجلسات القديمة بلا أدلة تعمل وتعيد قيماً فارغة. شريط الدليل في الواجهة ما زال يعتمد على البث الحي فقط ولا يُعاد رسمه بعد إعادة تحميل الصفحة.
 
+### 4.9 CLI وTUI الاحترافية (أوامر الطرفية الجديدة)
+
+أصبح بإمكانك تشغيل KAI كتجربة طرفية كاملة بدل أوامر متفرقة:
+
+```powershell
+kai                          # داخل طرفية تفاعلية (TTY): يفتح TUI كاملة بشعار KAI
+kai --help                   # مساعدة عربية/إنجليزية مجمعة بهوية KAI (شعار + مجموعات + إصدار)
+kai help config              # مساعدة أمر محدد (وكذلك kai config --help)
+kai tui                      # فتح TUI صراحةً؛ خارج TTY يعرض لقطة نصية آمنة بدل التعليق
+kai tui --snapshot --screen dashboard --plain --width 100 --height 32
+kai status                   # لوحة حالة حقيقية للقراءة فقط (أضف --json)
+kai setup --check            # فحص Ollama والنماذج دون كتابة أي ملف
+kai setup --model ollama:qwen2.5:3b   # تعيين النموذج الافتراضي (أو اختيار تفاعلي داخل TTY)
+kai tools                    # الأدوات المسجّلة وصلاحياتها (read / execute)
+kai memory stats             # إحصاءات الذاكرة؛ أو: memory search "استعلام" / memory list
+kai config show              # الإعدادات الفعلية مع إخفاء القيم الحساسة
+kai config set theme light   # تعديل مفتاح مسموح فقط مع تحقق قبل الحفظ
+kai completion powershell    # سكربت إكمال للطرفية (powershell أو bash أو zsh)
+kai tasks                    # المهام المجدولة الحقيقية (وكذلك kai schedule)
+kai connections              # حالة القنوات محلياً (تلغرام دون توكن + القنوات القادمة)
+kai gateway                  # هل البوابة تعمل؟ فحص قصير لـ /api/health
+kai logs --lines 50          # آخر أسطر ملف سجل محلي إن وُجد
+kai update --check           # فحص إصدار أحدث فقط؛ لا يثبّت أي شيء
+```
+
+- **المساعدة والألوان:** `kai --help` و`kai help <command>` يعرضان مجموعات (البدء، الوكيل، الأتمتة، التكاملات، البيانات والاسترداد، الخدمة) بعرض مناسب للطرفية وبلا إيموجي. الخيارات العامة `--data-dir` و`--workspace` و`--no-color` (أو متغير `NO_COLOR`) و`--quiet` تُقبل قبل الأمر أو بعده.
+- **TUI:** لوحة افتتاح بشعار KAI ومجموعات الأدوات والمهارات الحقيقية، ونموذج/سياق/Ollama/مساحة عمل وشريط حالة؛ شاشة محادثة ببث Markdown وأدوات ومخرجات ونافذة موافقة أمنية؛ شاشة محدّد أدوات لكل جلسة (`tool_allowlist`) لا تغيّر السجل أو الإعدادات المشتركة. أوامر داخلية عبر `/help` تشمل `/new` و`/status` و`/sessions` و`/resume` و`/model` و`/tools` و`/skills` و`/memory` و`/goal` و`/cron` و`/background` و`/queue` و`/stop` و`/diff` و`/snapshot` و`/rollback` و`/save` و`/usage` و`/compress` و`/steer` و`/update` و`/quit`.
+- **حدود بصراحة:** حلقة TTY التفاعلية غير مختبرة آلياً (اختُبرت النواة والـsnapshots والاختبارات)؛ `/steer` يرشد الدور التالي فقط ولا يحقن أثناء التشغيل؛ `/compress` تقليم آمن صريح مع ملخص محفوظ؛ `/update` فحص فقط؛ `/reasoning` و`/fast` و`/voice` و`/kanban` غير مدعومة؛ `/diff`/`/snapshot`/`/rollback` تحتاج مساحة عمل Git وتأكيداً؛ `KAI_NO_TUI=1` أو `TERM=dumb` يعطّلان الوضع التفاعلي. تطبيق سطح المكتب والويب لم يُلمسا في هذه الدفعة.
+
 ---
 
 ## 5) التعرف على الواجهة
@@ -321,6 +350,21 @@ kai goal list               # عرض الأهداف الدائمة وتقدمه�
 kai goal show 1             # تفاصيل هدف وجولاته
 kai backup "D:\KAI-Backups\kai-backup.zip"   # نسخة احتياطية موثقة (أوقف KAI أولاً؛ الأسرار مستبعدة)
 kai restore "D:\KAI-Backups\kai-backup.zip" --yes   # استعادة موثقة تستبدل ملفات الأرشيف فقط
+kai status --json           # لوحة حالة حقيقية بصيغة JSON
+kai setup --check           # فحص الإعداد دون كتابة
+kai tools                   # الأدوات وصلاحياتها
+kai memory search "استعلام" --limit 10
+kai config show             # الإعدادات مع كتم الأسرار
+kai config set theme light  # تعيين إعداد مسموح فقط
+kai completion bash         # سكربت إكمال لصدفة bash (أو powershell/zsh)
+kai tasks                   # المهام المجدولة الحقيقية
+kai schedule                # الجدولة الحقيقية
+kai connections             # حالة القنوات المحلية دون توكن
+kai gateway                 # فحص عمل البوابة
+kai logs --lines 100        # آخر السجلات المحلية إن وجدت
+kai update --check          # فحص التحديث فقط بلا تثبيت
+kai                         # فتح TUI داخل TTY
+kai tui --snapshot --plain --width 100 --height 32
 kai mcp list                # عرض خوادم MCP المحلية وحالتها
 kai mcp add docs --command demo-mcp --arg=--profile --arg=demo --env DEMO_KEY=...  # إضافة/تحديث خادم MCP
 kai mcp test docs           # اختبار المصافحة والأدوات
@@ -354,6 +398,11 @@ kai --data-dir "D:\KAI-Data" --workspace "D:\KAI-Workspace" serve
 | انقطعت الكهرباء/أُغلق KAI أثناء خطة أو هدف | عند إعادة التشغيل تصبح الخطة/الهدف `interrupted` مع سبب محفوظ؛ استخدم `kai goal resume <id>` أو `kai plan resume <id>` (الخطة تعاد من البداية) |
 | `kai restore` يرفض العمل | أضف `--yes` صراحةً؛ وتأكد من إيقاف `kai serve` قبل الاستعادة |
 | توقفت مهمة مجدولة فجأة | المحاولة المنقطعة تُسجَّل `interrupted` ولا تُعاد تلقائياً؛ راجع سجل تشغيل المهمة و`GET /api/system` (`recovery_report`)، وشغّلها يدوياً إن لزم |
+| `kai` لا يفتح TUI أو تظهر المساعدة فقط | هذا متوقع خارج طرفية تفاعلية (TTY) أو عند ضبط `KAI_NO_TUI`/`TERM=dumb`؛ شغّله في Windows Terminal/PowerShell تفاعلي أو استخدم `kai tui --snapshot --plain` للفحص |
+| `kai logs` يقول لا يوجد ملف سجل | التسجيل على القرص غير مفعّل افتراضياً أو لم يُنشأ ملف بعد؛ استخدم `KAI_LOG_FILE` أو شغّل عبر خدمة تكتب السجلات |
+| `kai config set` يرفض المفتاح | تُسمح فقط المفاتيح القابلة للتعديل؛ اعرض القائمة عبر `kai config show` أو استخدم `PUT /api/settings` |
+| `kai update` يفشل | فحص GitHub يحتاج شبكة؛ الفشل آمن ولا يعدّل شيئاً ولا يثبّت تحديثاً (التثبيت التلقائي غير مدعوم) |
+| `/reasoning` أو `/voice` أو `/fast` أو `/kanban` لا تعمل | هذه الأوامر غير مدعومة حالياً في TUI وتُظهر رسالة صريحة؛ `/steer` يوجّه الدور التالي فقط |
 
 ---
 

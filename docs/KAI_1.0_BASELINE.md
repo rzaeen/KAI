@@ -1,28 +1,30 @@
 # KAI 1.0 — تقرير خط الأساس (المرحلة 0: التدقيق)
 
-> **النطاق:** تدقيق المستودع كما هو عند `HEAD 715fad0` مقابل المواصفات المعتمدة في [docs/KAI_1.0_SPEC.md](KAI_1.0_SPEC.md) (26 قسماً).
-> **تاريخ التدقيق:** 2026-12-24 (المراجعة الأولى عند `cd0d399` ثم تحديث الدفعة الثالثة عند `715fad0`).
+> **النطاق:** تدقيق المستودع كما هو عند `HEAD 189855b` مقابل المواصفات المعتمدة في [docs/KAI_1.0_SPEC.md](KAI_1.0_SPEC.md) (26 قسماً).
+> **تاريخ التدقيق:** 2026-12-24 (المراجعة الأولى عند `cd0d399`، تحديث الدفعة الثالثة عند `715fad0`، ثم تحديث الدفعة الرابعة CLI/TUI عند `189855b`).
 > **نوع العمل:** تدقيق وتوثيق فقط؛ لم يُعدَّل أي كود منتج ولا اختبار ولا ملف إعداد.
 > **القاعدة الحاكمة:** لا يُمنح أي متطلب حالة `VERIFIED` في هذا التقرير؛ لم تُجرَ جولة قبول حية شاملة على الأجهزة والمزودين الخارجيين. الحالة العليا التي يمنحها التدقيق هي `TESTED` (منفّذ ومغطى باختبارات آلية ناجحة) أو `IMPLEMENTED` (منفّذ دون تغطية كافية/قبول).
 
 ## 0. الملخص التنفيذي
 
-KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقابل للتطوير: 12 حزمة Python، حلقة وكيل حقيقية مع أدوات وصلاحيات وذاكرة FTS5 ومهارات ووكلاء فرعيين ومجدول ومهام DAG وأهداف دائمة وقنوات تلغرام متعددة وخادم MCP وواجهة عربية RTL وواجهة REST/WS وغلاف Tauri لمُثبّت Windows. أضافت الدفعة الثالثة (`715fad0`) حفظ أدلة الإنجاز والاسترداد اليدوي للخطط/الأهداف بعد التوقف وهجرات مخطط مرقّمة ونسخاً احتياطياً/استعادة عبر CLI. اختبارات خط الأساس تمر بالكامل: **669 pytest ناجحاً + 3 متخطّيات** (خارج E2E)، **196 Vitest في 21 ملفاً**، **9 E2E**، بلا فشل.
+KAI عند `189855b` **ليس KAI 1.0**، لكنه خط أساس عامل وقابل للتطوير: 12 حزمة Python، حلقة وكيل حقيقية مع أدوات وصلاحيات وذاكرة FTS5 ومهارات ووكلاء فرعيين ومجدول ومهام DAG وأهداف دائمة وقنوات تلغرام متعددة وخادم MCP وواجهة عربية RTL وواجهة REST/WS وغلاف Tauri لمُثبّت Windows. أضافت الدفعة الثالثة (`715fad0`) حفظ أدلة الإنجاز والاسترداد اليدوي للخطط/الأهداف بعد التوقف وهجرات مخطط مرقّمة ونسخاً احتياطياً/استعادة عبر CLI، وأضافت الدفعة الرابعة (`189855b`) CLI احترافياً بهوية KAI وTUI طرفية كاملة مع 13 أمراً جديداً وقناة لقطات جديدة. اختبارات خط الأساس تمر بالكامل: **705 pytest ناجحاً + 3 متخطّيات** (خارج E2E)، **196 Vitest في 21 ملفاً**، **9 E2E**، بلا فشل.
 
-الفجوات الكبرى نحو 1.0 واضحة ومصنّفة في هذا التقرير: الاسترداد الحالي **يدوي فقط** (لا استئناف تلقائي للخطط/الأهداف ولا إعادة تشغيل لمهام المجدول المقاطعة، والاستئناف يعمل داخل عملية البوابة بلا خدمة خلفية)؛ واجهة الويب لم تُحدَّث لعرض الأدلة المحفوظة بعد إعادة التحميل أو حالة `interrupted`/زر الاستئناف؛ النسخ الاحتياطي CLI فقط وغير مشفّر وجزئي (لا يشمل المهارات/المساحة/الأسرار)؛ لا توجد هجرات رجعية؛ غياب الذاكرة الدلالية/الهجينة وحلقة التعلّم؛ غياب تطوير المهارات ذاتياً وإصداراتها القابلة للرجوع؛ غياب فريق الوكلاء ومراسلتهم ولوحة المهام المشتركة؛ غياب العزل الحقيقي (Docker/WSL/SSH)؛ غياب الصوت والوسائط؛ غياب معظم الصفحات الـ24 في المواصفات وبيئة المشاريع وLSP؛ غياب مدير أسرار مشفّر وسجل تدقيق دائم؛ غياب المراقبة المتقدمة؛ غياب مثبتات Linux/macOS والتحديث؛ وغياب نظام الإضافات.
+الفجوات الكبرى نحو 1.0 واضحة ومصنّفة في هذا التقرير: الاسترداد الحالي **يدوي فقط** (لا استئناف تلقائي للخطط/الأهداف ولا إعادة تشغيل لمهام المجدول المقاطعة، والاستئناف يعمل داخل عملية البوابة بلا خدمة خلفية)؛ حلقة TTY التفاعلية في TUI غير مختبرة آلياً وبعض أوامر TUI غير مدعومة صراحةً (`/reasoning` `/fast` `/voice` `/kanban`)؛ واجهة الويب لم تُحدَّث لعرض الأدلة المحفوظة بعد إعادة التحميل أو حالة `interrupted`/زر الاستئناف؛ النسخ الاحتياطي CLI فقط وغير مشفّر وجزئي (لا يشمل المهارات/المساحة/الأسرار)؛ لا توجد هجرات رجعية؛ غياب الذاكرة الدلالية/الهجينة وحلقة التعلّم؛ غياب تطوير المهارات ذاتياً وإصداراتها القابلة للرجوع؛ غياب فريق الوكلاء ومراسلتهم ولوحة المهام المشتركة؛ غياب العزل الحقيقي (Docker/WSL/SSH)؛ غياب الصوت والوسائط؛ غياب معظم الصفحات الـ24 في المواصفات وبيئة المشاريع وLSP؛ غياب مدير أسرار مشفّر وسجل تدقيق دائم؛ غياب المراقبة المتقدمة؛ غياب مثبتات Linux/macOS والتحديث؛ وغياب نظام الإضافات.
 
 ### 0.1 أرقام خط الأساس المؤكدة
 
 | العنصر | القيمة المؤكدة | المصدر/التحقق |
 |---|---|---|
-| التزام الأساس | `715fad0` | `git log -1` |
+| التزام الأساس | `189855b` | `git log -1` |
 | حزم Python | 12 حزمة (`kai-core`, `kai-models`, `kai-memory`, `kai-tools`, `kai-skills`, `kai-agents`, `kai-scheduler`, `kai-gateway`, `kai-telegram`, `kai-channels`, `kai-bots`, `kai-api`) | `packages/*/pyproject.toml` |
-| اختبارات Python (غير E2E) | **669 passed, 3 skipped, 9 deselected** (منها 16 اختباراً جديداً في الدفعة الثالثة) | شُغّل في التدقيق: `pytest -m "not e2e" -o addopts="" -q` |
+| اختبارات Python (غير E2E) | **705 passed, 3 skipped, 9 deselected** (منها 36 اختباراً جديداً في دفعة CLI/TUI) | شُغّل في التدقيق: `pytest -m "not e2e" -o addopts="" -q` |
 | المتخطّيات الثلاثة | اختبارا Ollama الحيّان (بدون `KAI_TEST_OLLAMA=1`) + اختبار الروابط الرمزية على ويندوز بدون صلاحية | `tests/integration/test_ollama_live.py`، اختبار symlink في `tests/unit/test_skill_dedup_discovery.py` |
 | اختبارات الواجهة | **196 passed في 21 ملفاً** | شُغّل في التدقيق: `npm --prefix apps/web test -- --run` |
-| اختبارات E2E | **9 passed** | شُغّل في التدقيق السابق؛ لا تغيير على الواجهة في `715fad0` (9 E2E كما هي) |
+| اختبارات E2E | **9 passed** | شُغّل في التدقيق السابق؛ لا تغيير على الواجهة/التطبيق في `189855b` (9 E2E كما هي) |
 | الأدوات المدمجة المسجّلة | 11 أداة في سجل الـContainer: `create_default_registry` يسجّل 10 (منها `skills_list` و`skill_view`) و`AppContainer` يضيف `delegate_task` | `packages/kai-tools/kai_tools/__init__.py`، `container.py` |
 | اختبارات الدفعة الثالثة | 16 اختبار Python جديداً: هجرات 5، استرداد 5، حفظ الأدلة 3، نسخ/استعادة 3 | `tests/unit/test_db_migrations.py`، `tests/unit/test_recovery.py`، `tests/integration/test_evidence_persistence_api.py`، `tests/integration/test_backup_restore_cli.py` |
+| اختبارات الدفعة الرابعة (CLI/TUI) | 36 اختبار Python جديداً: عرض CLI 7، نواة TUI 10، تشغيل TUI 6، أوامر CLI متكاملة 7، CLI/TUI snapshots وتشغيل 6 | `tests/unit/test_cli_professional.py`، `tests/unit/test_tui_core.py`، `tests/unit/test_tui_runtime.py`، `tests/integration/test_cli_commands.py`، `tests/integration/test_tui_cli.py` |
+| لقطات جديدة | 8 لقطات: CLI خمس (`21-cli-help/status/doctor/setup/tools`) وTUI ثلاث (`22-tui-dashboard/chat/tools`) | `docs/screenshots/` |
 | المهارات المدمجة | 23 مهارة أصلية (5 أساسية + 18 في 6 فئات) | `packages/kai-skills/kai_skills/builtin_skills/`، `test_builtin_skills_library.py` |
 | قوالب بوتات KAI | 6 قوالب أصلية | `packages/kai-bots/kai_bots/templates.py` |
 | القنوات | تلغرام متوفر (متعدد البوتات + مجموعات + مواضيع) و8 قنوات «قريباً» بلا محوّلات | `packages/kai-channels/kai_channels/registry.py` |
@@ -32,7 +34,7 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 ### 0.2 منهجية التدقيق وحدوده
 
 - قُرئت المواصفات الـ26 كاملة، ثم جُردت الحزم والملفات ومسارات REST/WS وأوامر CLI وقواعد البيانات ومكوّنات الواجهة والاختبارات.
-- الأدلة هي ملفات الكود ونقاط API وأسماء الاختبارات في المستودع عند `715fad0`، مع تشغيل اختبارات Python (669+3) وVitest (196)؛ اختبارات E2E/outputs الواجهة لم تتغير منذ التشغيل السابق (9).
+- الأدلة هي ملفات الكود ونقاط API وأسماء الاختبارات في المستودع عند `189855b`، مع تشغيل اختبارات Python (705+3) وVitest (196)؛ اختبارات E2E/outputs الواجهة لم تتغير منذ التشغيل السابق (9) لأن الويب/سطح المكتب لم يُلمسا.
 - لم تُشغَّل اختبارات حية على Ollama أو مزودي السحابة أو Telegram الحقيقي أو مُثبّت Windows أو الشبكات المحلية؛ لذلك لا يوجد `VERIFIED`.
 - لم تُشغّل أدوات تدقيق الحزم (`pip-audit`/`npm audit`) في هذا التدقيق؛ تبقى بنداً في قائمة الإصدار.
 - أي عنصر غير موجود في المستودع صُنّف `NOT_STARTED` أو `IN_PROGRESS` بحسب وجود أساس جزئي، لا بحسب الخطة المستقبلية.
@@ -40,6 +42,10 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 ### 0.3 تحديث الدفعة الثالثة (HEAD 715fad0) وحدوده
 
 التغييرات التي رُصدت أثناء التدقيق الأول كتعديلات غير ملتزمة (الهجرات، النسخ الاحتياطي، حفظ الأدلة، الاسترداد) أصبحت في الالتزام `715fad0` مع 16 اختبار Python جديداً، وأُعيد تقييم البنود ذات الصلة في هذا التقرير وفق الكود والاختبارات المدمجة فقط. **لا يوجد أي متطلب بحالة `VERIFIED`**: الدفعة الثالثة مختبرة آلياً (وحدة + API/CLI) لكنها لم تخضع لقبول حي شامل، ولم تتضمن أي تغيير في الواجهة أو Vitest/E2E أو لقطات جديدة. أبرز ما لم يُختبر/يُنفّذ: استئناف تلقائي حقيقي بعد انقطاع عملية البوابة، هجرة قاعدة بيانات إنتاجية ضخمة، استعادة بينما البوابة تعمل، واجهة لعرض الأدلة المحفوظة/حالة `interrupted`، وتشفير/جدولة النسخ الاحتياطي. أي عمل غير ملتزم لاحق لا يُحتسب حتى يُدمج ويُختبر.
+
+### 0.4 تحديث دفعة CLI/TUI الاحترافية (HEAD 189855b) وحدوده
+
+أضاف الالتزام `189855b` طبقة طرفية كاملة داخل `packages/kai-api` فقط: عرض CLI بهوية KAI ومساعدة ثنائية اللغة ومجموعات (`cli_ui.py`)، أوامر جديدة (`cli_commands.py`: `status`, `setup`, `tools`, `memory`, `config`, `completion`, `tasks`, `schedule`, `connections`, `gateway`, `logs`, `update`)، إكمال صدفة (`cli_completion.py`)، ونواة/عرض/تشغيل TUI (`tui_core.py`, `tui_render.py`, `tui_app.py`) مع `rich>=13.0`. 36 اختبار Python جديداً (7+10+6+7+6) تغطي المنطق والـsnapshots والأوامر وتشغيل TUI وربط الاختصارات، ولا تغطي حلقة TTY التفاعلية الكاملة آلياً. **لم يتغير أي ملف في `apps/`** (Web/Desktop) وبقيت 196 Vitest/21 و9 E2E كما هي؛ أُضيفت 8 لقطات طرفية (`21-cli-*.png` و`22-tui-*.png`). لا يُمنح أي بند `VERIFIED` لأن الاختبار حكمي/آلي ومحاكاة طرفية وليس قبولاً بشرياً على TTY حقيقي. الحدود المعلنة: `/steer` توجيه للدور التالي فقط (لا حقن أثناء التشغيل)؛ `/compress` تقليم آمن صريح مع ملخص محفوظ؛ `/update` فحص فقط بلا تثبيت؛ `/reasoning` `/fast` `/voice` `/kanban` غير مدعومة؛ `/diff` `/snapshot` `/rollback` تحتاج مستودع Git وتأكيداً؛ `kai tui` بلا TTY يعرض لقطة نصية؛ `KAI_NO_TUI`/`TERM=dumb` يعطّلان التفاعل.
 
 ## 1. تعريف حالات الإثبات الرسمية
 
@@ -76,10 +82,10 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | 18 | الأمان والخصوصية | الأمان | `IN_PROGRESS` | صلاحيات 4 مستويات، موافقات، hard-deny، SSRF، عزل بوتات، تنقية أسرار، نسخ/استعادة CLI موثقة | لا تشفير بيانات اعتماد، سجل تدقيق بالذاكرة، لا حماية إضافات، لا شبكة/حدود عامة، النسخ غير مشفّر وغير مجدول |
 | 19 | المراقبة والإحصائيات | المراقبة | `IN_PROGRESS` | `/api/system`، ذاكرة/أدوات/مهارات/بوتات، توكنات وتكلفة | لا CPU% / GPU/VRAM/Network، لا وكلاء نشطين، لا معدل أخطاء/نجاح، لا سجل تدقيق |
 | 20 | التثبيت والتحديث والتوزيع | التوزيع | `IN_PROGRESS` | NSIS Windows مبني، install.ps1/sh، doctor، نسخة 0.1.0، هجرات مرقمة ونسخ/استعادة CLI | لا Linux/macOS installer، لا portable/USB، لا تحديث/rollback، النسخ CLI فقط بلا API/UI/تشفير، لا offline bundle |
-| 21 | واجهة CLI | CLI | `IN_PROGRESS` | 13 أمر/مجموعة تعمل ومختبرة جزئياً | 15 أمراً مقترحاً غير موجودة أو باسم مختلف |
+| 21 | واجهة CLI | CLI | `IN_PROGRESS` | CLI احترافي وTUI كاملة (`189855b`): `kai` داخل TTY يفتح TUI، `kai --help` مجمّع، 13 أمراً جديداً (status/setup/tools/memory/config/completion/tasks/schedule/connections/gateway/logs/update/tui)، 36 اختباراً، 8 لقطات | TTY التفاعلي غير مختبر آلياً؛ `/model` المفرد و`kai agents` و`kai plugins` ما زالت غير موجودة؛ بعض أوامر TUI غير مدعومة صراحةً |
 | 22 | واجهات API | API | `IN_PROGRESS` | REST + WS، auth اختياري، ~90 مساراً، OpenAPI تلقائي | لا Agent API مستقل ولا Audit API ولا اختبار OpenAPI/كل مسار؛ لا أدوار متعددة |
-| 23 | الاختبارات وضمان الجودة | QA | `IN_PROGRESS` | 669+3 Python، 196 Vitest، 9 E2E، أمن/هجرات/استرداد/نسخ/فشل مزود | لا اختبارات أداء، لا سيناريو برمجي كامل E2E، لا سيناريو جدولة/إرسال قناة كامل، لا اختبارات واجهة للدفعة الثالثة |
-| 24 | مراحل التنفيذ والإصدارات | الخطة | `IN_PROGRESS` | المرحلة 0: هذا التقرير (محدّث عند `715fad0`)، وجزء من المرحلة 1 أُنجز | المراحل 1–9 غير مكتملة؛ راجع خطة المراحل أدناه |
+| 23 | الاختبارات وضمان الجودة | QA | `IN_PROGRESS` | 705+3 Python (منها 36 لـCLI/TUI)، 196 Vitest، 9 E2E، أمن/هجرات/استرداد/نسخ/فشل مزود/لقطات CLI-TUI | لا اختبارات أداء، لا سيناريو برمجي كامل E2E، لا سيناريو جدولة/إرسال قناة كامل، لا اختبار TTY حقيقي آلي للـTUI، لا اختبارات واجهة ويب للدفعة الثالثة |
+| 24 | مراحل التنفيذ والإصدارات | الخطة | `IN_PROGRESS` | المرحلة 0: هذا التقرير (محدّث عند `189855b`)، وجزء من المرحلة 1 ودفعة CLI/TUI أُنجزا | المراحل 1–9 غير مكتملة؛ راجع خطة المراحل أدناه |
 | 25 | نظام إثبات الإنجاز | الحكم | `IN_PROGRESS` | جداول تدقيق هذه الوثيقة + Evidence Ledger للتشغيل | لا بطاقات تنفيذ بمعرّفات Feature ID وحقول 11 موحّدة ولا سجل حالات آلي |
 | 26 | معايير نجاح KAI 1.0 | القبول | `IN_PROGRESS` | اختبارات أساسية ناجحة وواجهة عربية وتلغرام وذاكرة FTS | معايير الاسترداد الكامل، التوثيق المطابق، التثبيت/الاستعادة، والوكلاء/الجداول غير محققة بعد |
 
@@ -285,7 +291,7 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | صفحات النظام الـ24 | `IN_PROGRESS` | التفصيل في الجدول التالي | 11 صفحة/قسم مفقود |
 | مبدأ عدم إنشاء صفحة لمجرد وجودها | `IMPLEMENTED` | كل عرض قائم مربوط بخدمة حقيقية؛ البطاقات القادمة معطّلة بلا أزرار | — |
 
-**ملاحظة الدفعة الثالثة (الواجهة):** لم يتغير أي ملف واجهة في `715fad0`؛ لا تعرض `PlansPanel`/`GoalsTab` حالة `interrupted` أو زر استئناف، ولا يعيد `App.loadSessionMessages` بناء شريط/قائمة الأدلة من `GET /api/sessions/{id}` بعد إعادة التحميل. لا اختبارات Vitest/E2E جديدة ولا لقطات جديدة (196 Vitest/21 و9 E2E كما هي).
+**ملاحظة الدفعة الرابعة (CLI/TUI):** `189855b` أضاف CLI/TUI داخل `packages/kai-api` فقط ولم يلمس أي ملف في `apps/`؛ تبقى اختبارات الويب 196 Vitest/21 و9 E2E، واللقطات الجديدة `21-cli-*.png` و`22-tui-*.png` صور طرفية وليست تغييرات في واجهة سطح المكتب/الويب. **ملاحظة الدفعة الثالثة (الواجهة):** لم يتغير أي ملف واجهة في `715fad0`؛ لا تعرض `PlansPanel`/`GoalsTab` حالة `interrupted` أو زر استئناف، ولا يعيد `App.loadSessionMessages` بناء شريط/قائمة الأدلة من `GET /api/sessions/{id}` بعد إعادة التحميل. لا اختبارات Vitest/E2E جديدة ولا لقطات جديدة (196 Vitest/21 و9 E2E كما هي).
 
 **جرد صفحات النظام الـ24 مقابل العروض الفعلية:**
 
@@ -380,29 +386,45 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 
 | الأمر المقترح | الحالة | الدليل/الواقع |
 |---|---|---|
-| `kai` | `IN_PROGRESS` | وحدة تحكم مثبتة مع أوامر؛ لا غلاف تفاعلي موحّد بذاته |
-| `kai setup` | `NOT_STARTED` | لا أمر تهيئة أولية تفاعلي |
+| `kai` | `TESTED` | بلا وسائط داخل TTY (`KAI_NO_TUI` غير مضبوط و`TERM != dumb` وstdin/stdout طرفية) يفتح TUI كاملة؛ خارج TTY يعرض المساعدة المنسّقة دون تعليق؛ `kai --help` مساعدة بهوية KAI ومجموعات وشعار ≤80 عموداً؛ `test_cli_professional.py`، `test_tui_cli.py`؛ حلقة TTY الفعلية غير مختبرة آلياً؛ تُختبر نواة TUI واللقطات وربط الإطلاق ومحاكاة الأحداث فقط |
+| `kai setup` | `TESTED` | `setup [--check / --model PROVIDER:MODEL] [--json]`؛ `--check` للقراءة فقط بلا كتابة؛ يرفض نموذج Ollama غير المثبّت عند اتصال Ollama؛ يحفظ النموذج عبر `update_settings`؛ اختيار تفاعلي عند TTY؛ `test_cli_commands.py` (فحص/اختيار/إدخال تفاعلي)؛ لا يهيّئ مفاتيح API أو مزودين جدداً؛ الاختيار التفاعلي غير مختبر على TTY حقيقي |
 | `kai doctor` | `TESTED` | `doctor [--json]`؛ اختبارات CLI |
-| `kai status` | `NOT_STARTED` | الحالة عبر `/api/system` لا CLI |
-| `kai model` | `NOT_STARTED` | الاسم غير موجود؛ `models` بديل |
+| `kai status` | `TESTED` | لوحة حالة حقيقية للقراءة فقط (`status [--json]`): إصدار، مسارات، نموذج نشط، Ollama بمهلة قصيرة، تلغرام، عدّادات حقيقية من SQLite/السجلات؛ لا تنشئ/تعدّل ملفات؛ `test_cli_commands.py`؛ تقرأ الحالة المحلية؛ لا تفحص صحة البوابة (لذلك `kai gateway`) ولا تكشف أسراراً |
+| `kai model` | `NOT_STARTED` | الاسم المفرد غير موجود؛ البديل CLI `kai models [list / active / test]` وأمر TUI `/model`؛ لم يُضف أمر `model` مفرد مطابق للمواصفات |
 | `kai models` | `TESTED` | `list/set/test`؛ اختبارات نماذج/CLI |
-| `kai tools` | `NOT_STARTED` | لا أمر؛ الأدوات عبر `/api/tools` وUI |
+| `kai tools` | `TESTED` | `tools [list] [--json]` يسرد 11 أداة مسجلة (السجل الافتراضي + `delegate_task`) بصلاحياتها ووصفها؛ `test_cli_commands.py`؛ للقراءة فقط؛ لا يستدعي أدوات ولا يعرض أدوات MCP غير المتصلة |
 | `kai agents` | `NOT_STARTED` | لا أمر؛ يوجد `bots`/`plan`/`goal` |
 | `kai skills` | `TESTED` | `list/catalog/show/install/update/enable/disable/uninstall`؛ `test_cli_skills_actions` |
-| `kai memory` | `NOT_STARTED` | لا أمر؛ يوجد `mcp-memory` لتشغيل خادم MCP فقط |
-| `kai tasks` | `NOT_STARTED` | إدارة المهام REST/UI فقط |
+| `kai memory` | `TESTED` | `memory [stats / search <query> / list] [--limit 1..50] [--kind] [--scope] [--json]` يقرأ `MemoryStore` الحقيقي؛ `test_cli_commands.py`؛ للقراءة فقط (لا add/edit/delete/review عبر CLI)؛ عند غياب `kai.db` يعيد أصفاراً/فراغاً دون إنشائه |
+| `kai tasks` | `TESTED` | `tasks [list] [--json]` يقرأ المهام الحقيقية من `scheduler.db` (المعرف/الاسم/الجدولة/الحالة/التشغيل القادم)؛ `test_cli_commands.py`؛ للقراءة فقط؛ الإنشاء/التعديل عبر REST/الواجهة/TUI `/cron` |
 | `kai goals` | `TESTED` | `kai goal start/list/show` (اسم مفرد) + `resume/pause/stop <id>` مع اختبارات CLI للأهداف والاسترداد؛ لا delete/edit |
-| `kai schedule` | `NOT_STARTED` | لا أمر مجدول مستقل |
-| `kai gateway` | `NOT_STARTED` | المقابل `kai serve` |
-| `kai connections` | `NOT_STARTED` | لا أمر؛ `kai telegram bots` لإدارة بوتات تلغرام فقط |
+| `kai schedule` | `TESTED` | `schedule [list] [--json]` يعرض جدولة المهام الحقيقية (نفس مصدر `tasks`)؛ `test_cli_commands.py`؛ للقراءة فقط؛ لا presets/مناطق زمنية |
+| `kai gateway` | `TESTED` | `gateway [status] [--json]` يفحص `GET /api/health` المحلي بمهلة ~0.8s و`trust_env=False` ويعرض التشغيل/الإصدار/السبب؛ `test_cli_commands.py`؛ لا يشغّل البوابة (`kai serve`)؛ يعتمد إعداد المضيف/المنفذ أو `KAI_GATEWAY_HOST`/`PORT` |
+| `kai connections` | `TESTED` | `connections [status] [--json]` يعرض حالة تلغرام من الإعداد المحلي دون توكن (`last4` فقط) وبطاقات القنوات الثماني القادمة؛ `test_cli_commands.py`؛ للقراءة فقط؛ لا يعني أن البوابة تعمل؛ لا يوفر إدارة القنوات (توجد في TUI/الـAPI/`kai telegram bots`) |
 | `kai plugins` | `NOT_STARTED` | لا نظام إضافات |
-| `kai logs` | `NOT_STARTED` | لا أمر سجلات |
-| `kai config` | `NOT_STARTED` | لا أمر إعدادات |
+| `kai logs` | `TESTED` | `logs [--lines 1..500] [--json]` يقرأ آخر أسطر أحدث ملف سجل موجود (`KAI_LOG_FILE`، `logs/kai.log`، `kai.log`، `logs/server.log`، `*.log`)؛ عند غياب الملف يعرض رسالة صريحة أن التسجيل على القرص غير مفعّل؛ `test_cli_commands.py`؛ يعرض آخر ملف فقط؛ لا يفعّل التسجيل على القرص ولا يحفظ سجلات جديدة |
+| `kai config` | `TESTED` | `config [show / get <key> / set <key> <value>] [--json]`؛ `show`/`get` يقرآن الإعدادات الفعلية مع تقنيع المفاتيح/القيم الحساسة `[REDACTED]`؛ `set` يقبل مفاتيح `EDITABLE_SETTINGS` فقط بتحقق صارم ويحفظ عبر `update_settings`؛ `--quiet` يكتم نجاح `set`؛ `test_cli_commands.py` (2 اختبار)؛ لا يضيف مفاتيح غير قابلة للتعديل؛ يعيد قيماً مقنّعة؛ لا يعدّل ملف الإعدادات يدوياً بل عبر مسار الحاوية |
+| `kai completion` | `TESTED` | `completion powershell/bash/zsh [--json]` يولّد سكربت إكمال حقيقياً يشمل الأوامر والخيارات الجديدة (bash يُفحص بـ`bash -n`)؛ صدفة غير مدعومة ترجع 2؛ `test_cli_professional.py`؛ لا يدعم fish أو صدفات أخرى |
+| `kai tui` | `TESTED` (اللقطات/المنطق) و`IMPLEMENTED` (حلقة TTY) | `tui [--snapshot --screen dashboard/chat/tools --width N --height N --plain]`؛ داخل TTY يشغّل الواجهة التفاعلية، وبلا TTY يعرض لقطة نصية آمنة؛ `test_tui_cli.py`، `test_tui_core.py`، `test_tui_runtime.py`؛ حلقة TTY التفاعلية الكاملة غير مختبرة آلياً؛ `rich>=13.0` معلومية جديدة؛ لا حقن `/steer` وسط التشغيل ولا دعم `/reasoning`/`/fast`/`/voice`/`/kanban` |
+| `kai help` / `kai --help` | `TESTED` | مساعدة مجمعة ثنائية اللغة بهوية KAI (شعار ASCII، إصدار، مجموعات، ≤80 عموداً، بلا إيموجي) ومساعدة أمر/أمر فرعي، `--no-color`/`NO_COLOR`/`--quiet` قبل الأمر أو بعده؛ `test_cli_professional.py`، `test_tui_cli.py`؛ لا توثيق ويب تفاعلي؛ المخرجات نصية |
 | `kai backup` / `kai restore` | `TESTED` | `kai backup <zip>` و`kai restore <zip> --yes` مع `--data-dir`/`--json`؛ `test_backup_restore_cli.py`؛ CLI فقط، غير مشفّر، جزئي (راجع §18/§20) |
-| `kai update` | `NOT_STARTED` | لا أمر تحديث |
+| `kai update` | `TESTED` | `update [--check] [--json]` يفحص أحدث إصدار GitHub (`rzaeen/KAI` أو `KAI_UPDATE_REPO`) ويقارن الإصدارات فقط؛ `install_supported=false` دائماً؛ لا يكتب شيئاً؛ فشل الشبكة آمن برمز خروج 1؛ `test_cli_professional.py`؛ فحص فقط بلا تثبيت تلقائي؛ يتطلب شبكة GitHub؛ لا rollback |
 | (إضافي) `kai serve/chat/bots/telegram/route/plan/mcp/mcp-memory/version` | `TESTED`/`IMPLEMENTED` | أوامر قائمة موثقة في README/RUN_GUIDE؛ اختبارات CLI للعديد منها؛ `kai serve` يشغّل البوابة؛ أُضيف `kai plan resume/rerun <id>` و`kai goal resume/pause/stop <id>` و`kai backup`/`kai restore` |
+| (إضافي) TUI والأوامر الجديدة `status/setup/tools/memory/config/completion/tasks/schedule/connections/gateway/logs/update/tui` | `TESTED` حيث توجد اختبارات | 36 اختبار Python جديداً في 5 ملفات (`test_cli_professional`, `test_tui_core`, `test_tui_runtime`, `test_cli_commands`, `test_tui_cli`)؛ لقطات 21/22؛ TTY التفاعلي غير مختبر آلياً؛ أوامر TUI غير المدعومة معلنة؛ الويب/سطح المكتب لم يُلمسا |
 
-ملاحظة: التوثيق والأوامر الموجودة متطابقة في README وRUN_GUIDE، لكن «كل الأوامر المقترحة موثقة وتعمل» غير متحقق لأن أغلبها غير موجود.
+**ملاحظة:** التوثيق والأوامر الموجودة متطابقة في README وRUN_GUIDE بعد دفعة CLI/TUI (`189855b`)؛ «كل الأوامر المقترحة موثقة وتعمل» غير متحقق بعد لأن `kai model` المفرد و`kai agents` و`kai plugins` (وبعض أوامر TUI مثل `/reasoning`/`/fast`/`/voice`/`/kanban`) غير منفذة.
+
+**تدقيق TUI (الدفعة الرابعة):**
+
+| المتطلب | الحالة | الدليل؛ الفجوة الصريحة |
+| --- | --- | ---؛ --- |
+| فتح TUI من `kai` داخل TTY أو `kai tui` والرجوع الآمن خارج TTY | `TESTED` (الإطلاق/الرجوع) و`IMPLEMENTED` (الحلقة التفاعلية) | `cli.py::main` و`_tui_can_run_interactive` و`tui_app.cmd_tui`؛ `test_tui_cli.py` (fallback بلا TTY، TTY dispatch، snapshot flags)؛ لم يُختبر تفاعل TTY حقيقي آلياً (اختبار PTY/طرفية فعلية) |
+| لوحة افتتاح بشعار KAI وأدوات/مهارات حقيقية وحالة نموذج/سياق/Ollama/مساحة عمل وشريط أوامر/حالة | `TESTED` | `tui_core.build_dashboard/group_tools/group_skills`، `tui_render.render_screen`؛ `test_tui_core.py` (dashboard/snapshot)؛ لقطة `22-tui-dashboard.png`؛ لا بيانات وهمية؛ Ollama غير المتصل يُعرض بحالة صريحة؛ العرض محدود 52..240×14..80 |
+| شاشة محادثة بث Markdown وأدوات حقيقية ومؤشر دليل ونافذة موافقة أمنية حقيقية | `TESTED` (بمزود/متحكم اختباري) | `TuiController.run_message/apply_event/_approval_callback`، `render_screen` بوضع chat/approval؛ `test_tui_runtime.py` (stream/approval deny/allow، cancel/retry/queue/background)؛ لقطة `22-tui-chat.png`؛ لا اختبار طرفية حقيقية/تسجيل TTY؛ الموافقات تُختبر عبر متحكم/محاكاة |
+| محدد أدوات لكل جلسة عبر `tool_allowlist` دون تعديل السجل/الإعدادات المشتركة | `TESTED` | `ToolSelectorState`، `TuiController.tool_allowlist`، تمريره إلى `run_chat`/المهام الخلفية؛ `test_tui_core.py` (selector/apply) و`test_tui_runtime.py` (disabled-tool filter)؛ لقطة `22-tui-tools.png`؛ المحدد لجلسة TUI فقط ولا يغيّر إعدادات KAI/الوكلاء الدائمين |
+| الأوامر الداخلية العاملة (`/help`، `/new`، `/status`، `/sessions`، `/resume`، `/model`، `/tools`، `/skills`، `/memory`، `/goal`، `/cron`، `/background`، `/queue`، `/stop`، `/diff`، `/snapshot`، `/rollback`، `/save`، `/compress`، `/steer`، `/usage`، `/update`، ...) | `TESTED` (المنطق والأوامر) | `COMMAND_SPECS` و`TuiController.handle_command`؛ `test_tui_core.py` و`test_tui_runtime.py`؛ `/steer` توجيه للدور التالي فقط بلا حقن وسط التشغيل؛ `/compress` تقليم آمن صريح بملخص محفوظ لا ضغط تلقائي؛ `/update` فحص فقط؛ `/diff`/`/snapshot`/`/rollback` تحتاج Git وتأكيداً |
+| أوامر غير مدعومة (`/reasoning`، `/fast`، `/voice`، `/kanban`) | `NOT_STARTED` (الخلفية) و`TESTED` (رسالة عدم الدعم) | `COMMAND_SPECS` بحالة `soon` و`_command_*` ترجع `_unsupported`؛ `test_tui_core.py` يتحقق من قسم «قريباً/غير مدعوم» وأن unknown آمن؛ لا إعداد reasoning/fast ولا STT/TTS ولا لوحة كانبان/مهام مشتركة في الخلفية |
+| اختبارات CLI/TUI | `TESTED` | 36 اختبار Python جديداً: `test_cli_professional.py` (7)، `test_tui_core.py` (10)، `test_tui_runtime.py` (6)، `test_cli_commands.py` (7)، `test_tui_cli.py` (6)؛ 705+3 إجمالاً؛ لا اختبار PTY/TTY حقيقي؛ لا اختبارات Vitest/E2E جديدة (الويب/سطح المكتب لم يُلمسا) |
 
 ### 3.20 واجهات API (§22)
 
@@ -429,12 +451,13 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 
 | الفئة المطلوبة | الحالة | الدليل/التغطية | الفجوة |
 |---|---|---|---|
-| Unit / Integration / API | `TESTED` | 669 pytest ناجحاً + 3 متخطيات (وحدة + تكامل + أمن)؛ تغطية واسعة للنواة/الذاكرة/المهارات/الوكيل/المجدول/المهارات/الخطط/الأهداف/البوتات/القنوات/MCP/الهجرات/الاسترداد/حفظ الأدلة/النسخ الاحتياطي | لا تغطية كاملة 100% ولا قياس تغطية منشور؛ لا اختبارات Vitest/E2E جديدة للدفعة الثالثة |
+| Unit / Integration / API | `TESTED` | 705 pytest ناجحاً + 3 متخطيات (وحدة + تكامل + أمن + CLI/TUI)؛ تغطية واسعة للنواة/الذاكرة/المهارات/الوكيل/المجدول/المهارات/الخطط/الأهداف/البوتات/القنوات/MCP/الهجرات/الاسترداد/حفظ الأدلة/النسخ الاحتياطي/أوامر CLI وعرض TUI | لا تغطية كاملة 100% ولا قياس تغطية منشور؛ لا اختبارات Vitest/E2E جديدة منذ دفعة الويب السابقة |
 | UI / E2E / RTL / LTR | `TESTED` | 196 Vitest/21 ملفاً (RTL/LTR، i18n parity، لوحات)، 9 E2E Chromium | E2E لا يغطي الخطط/الأهداف/القنوات/البحث/الإعدادات الكاملة |
 | Security / Permission Tests | `TESTED` | `tests/security/*` (هروب مساحة، منع صلب، عزل بوتات، SSRF، تلغرام، قنوات، مهارات، CSWSH) | لم يُعد تدقيق اختراق مستقل |
 | Migration Tests | `TESTED` | `test_db_migrations.py` (5): idempotency/rollback ورسالة خطأ آمنة، مخازن جديدة 1..3/1..2/1..2، ترقية `kai.db` v0.1 مع البيانات، إعادة بناء CHECK في `plans.db` القديم مع `interrupted`، ترقية `scheduler.db`/`tasks.db` القديم؛ إضافة لاختبارات هجرة الذاكرة/البوتات السابقة | هجرات أمامية فقط؛ لا اختبار ترقية شاملة من كل إصدار وسيط أو على قاعدة إنتاجية كبيرة |
 | Recovery Tests | `TESTED` | `test_recovery.py` (5): إقلاع الحاوية يعلّم running/queued interrupted للخطط/الأهداف مع إبقاء العقد المنجزة والجولات؛ استئناف هدف وإعادة تشغيل خطة عبر API؛ إغلاق لطيف يعلّم interrupted؛ استعادة المجدول `next_run` دون إطلاق مزدوج؛ إيقاف المجدول interrupted؛ إضافة لاختبارات claim/intr السابقة | لا اختبار انقطاع/إعادة تشغيل كامل للبوابة مع استئناف تلقائي (غير منفّذ)؛ لا تغطية لواجهة `interrupted` (غير مدعومة)؛ لا اختبار استعادة أثناء تشغيل البوابة |
 | Provider Failure / Tool Failure | `TESTED` | retries، عدم إعادة محاولة auth/local، أخطاء مزود محولة، استثناء أداة لا يقتل التشغيل؛ `test_review_fixes.py`، `test_models.py` | لا fallback مزود؛ لا اختبار فشل لكل مزود حقيقي |
+| CLI/TUI Tests | `TESTED` (المنطق والـsnapshots) و`IMPLEMENTED` (TTY التفاعلي) | 36 اختبار Python: `test_cli_professional.py` (7: help/logo/مجموعات/≤80، no-args/help، ألوان/quiet، إكمال bash/zsh/powershell، update check آمن)، `test_tui_core.py` (10: مجموعات أدوات/مهارات حقيقية، dashboard، snapshots dashboard/chat/tools عدم إيموجي، selector، أوامر الجلسات/الذاكرة/المهارات/الأهداف/cron/الموافقات/help/unknown/إدخال)، `test_tui_runtime.py` (6: بث Markdown/أدوات/دليل/استخدام، tool_allowlist للجلسة دون تعديل المشترك، موافقة deny/allow، cancel/retry/queue/steer/background/agents/stop، delegation agents، git diff/snapshot/rollback + update check)، `test_cli_commands.py` (7: status/setup/tools/memory/tasks/schedule/connections/gateway/logs/config/version/quiet/تفاعلي)، `test_tui_cli.py` (6: snapshot بلا ANSI/مقاس ثابت/شاشات tools-chat/بلا TTY help/TTY dispatch/help flags) | لا اختبار PTY/TTY حقيقي حلقة تفاعلية؛ لا اختبارات واجهة للـTUI عبر لقطة ويب (طرفية فقط)؛ `/reasoning` `/fast` `/voice` `/kanban` غير مدعومة |
 | Multi-Agent Tests | `TESTED` | تفويض متوازٍ/مهلة/عزل جلسات، عزل بوتات، TaskGraph متوازٍ؛ `test_agents_scheduler.py`، `test_bots_isolation.py` | لا اختبارات فرق/مراسلة/لوحة مهام مشتركة (غير موجودة) |
 | Long-Running Task Tests | `IN_PROGRESS` | خطط متعددة العقد، أهداف بعدة جولات وميزانيات، pause/resume، استرداد interrupted عند الإقلاع/الإغلاق | لا اختبار زمن طويل حقيقي أو تشغيل ساعات/صمود؛ لا استئناف تلقائي عبر إعادة تشغيل |
 | Performance Tests | `NOT_STARTED` | لا معايير أداء/حمل/زمن استجابة | — |
@@ -469,9 +492,9 @@ KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | المهام المجدولة تعمل دون وجود المستخدم | `IN_PROGRESS` | تعمل خلفياً في عملية البوابة ضمن auto_approve؛ لا عامل نظام/خدمة ولا إشعار خارجي |
 | الأدوات تعمل ضمن صلاحيات صحيحة | `TESTED` | PermissionEngine + أدوات + اختبارات أمن |
 | القنوات المتاحة تستقبل وترسل | `TESTED` (تلغرام) | اختبارات محاكاة API تلغرام؛ لا تحقق حي حالي؛ باقي القنوات غائبة |
-| واجهة العربية سليمة بالكامل | `TESTED` | i18n parity وRTL/LTR Vitest وE2E؛ بعض النصوص قد تحتاج مراجعة لغوية بشرية |
-| الاختبارات الأساسية ناجحة | `TESTED` | 669+3، 196، 9 |
-| التوثيق يطابق الواقع | `IN_PROGRESS` | أغلب التوثيق مُحدَّث للدفعة الثالثة؛ توجد إشارات تاريخية/قديمة (مثل 613 في BACKEND_HARDENING وREADME.ar المختصر) وتحديث التوثيق غير ملتزم بعد (راجع §6) |
+| واجهة العربية سليمة بالكامل | `TESTED` (الويب/سطح المكتب) | i18n parity وRTL/LTR Vitest وE2E؛ CLI/TUI يعرضان نصوصاً عربية/إنجليزية مجمّعة واتجاه RTL في اللقطات المختبرة؛ بعض النصوص قد تحتاج مراجعة لغوية بشرية |
+| الاختبارات الأساسية ناجحة | `TESTED` | 705+3، 196، 9 |
+| التوثيق يطابق الواقع | `IN_PROGRESS` | أغلب التوثيق مُحدَّث لدفعة CLI/TUI (`189855b`)؛ توجد إشارات تاريخية/قديمة (مثل 613 في BACKEND_HARDENING وREADME.ar المختصر) وتحديث التوثيق جارٍ قبل الالتزام (راجع §6) |
 | يمكن تثبيت التطبيق وتشغيله واستعادته | `IN_PROGRESS` | مثبت Windows مبني؛ نسخ/استعادة CLI موثقة لقواعد البيانات وملفين إعداد فقط؛ لا Linux/macOS ولا API/واجهة/تشفير للنسخ ولا تحديث |
 
 ## 4. خريطة الاعتماديات المختصرة
@@ -517,7 +540,7 @@ flowchart LR
 
 | المرحلة | نطاق المواصفات | حالة خط الأساس | المتطلبات المسبقة | معيار الخروج المقترح | المخاطر الرئيسية |
 |---|---|---|---|---|---|
-| 0 — التدقيق وحماية الموجود | جرد، فجوات، اعتماديات، Baseline | `IN_PROGRESS` (هذا التقرير محدّث عند `715fad0`) | لا شيء | اعتماد هذا التقرير وحفظ الحالة دون تعديل عشوائي | تغييرات متزامنة مستقبلية؛ تشتت النطاق |
+| 0 — التدقيق وحماية الموجود | جرد، فجوات، اعتماديات، Baseline | `IN_PROGRESS` (هذا التقرير محدّث عند `189855b`) | لا شيء | اعتماد هذا التقرير وحفظ الحالة دون تعديل عشوائي | تغييرات متزامنة مستقبلية؛ تشتت النطاق |
 | 1 — KAI 0.2 Reliability | Recovery، Persistence، Evidence Persistence، Sandbox، Security Hardening، Permission Management، Retry & Cancellation، Scheduler Reliability، Database Migrations | `IN_PROGRESS` — أُنجز واختُبر في `715fad0`: حفظ الأدلة، الاسترداد اليدوي للخطط/الأهداف/المجدول، الهجرات المرقّمة، النسخ/الاستعادة CLI؛ **المتبقي:** Sandbox OS، Security Hardening/Permission refinements، Retry/Cancellation أوسع، استئناف تلقائي/خدمة خلفية، واجهة `interrupted`/الأدلة المحفوظة، تشفير/API للنسخ | المرحلة 0 | استرداد/استئناف موثوق، عزل OS للتنفيذ، سجل تدقيق دائم، نسخ/استعادة كاملة مشفّرة قابلة للتحقق، اختبارات انقطاع/إعادة تشغيل وترقية | استئناف مكرر يسبب آثاراً جانبية؛ الهجرة فوق بيانات قائمة؛ كلفة عزل Docker؛ واجهة غير محدّثة |
 | 2 — KAI 0.3 Intelligence | Semantic Memory، Hybrid Search، Memory Learning Loop، Skill Learning، Skill Self-Improvement، Advanced Model Router، Fallback، Context Optimization | `NOT_STARTED`/`IN_PROGRESS` (الأساس الحتمي موجود) | المرحلة 1 (حفظ تجارب/أدلة ومصدر) | استرجاع هجين مُقاس، تعلم مقترحات ذاكرة/مهارة مع مراجعة، fallback مزود، توجيه بإشارات تكلفة/سرعة/قدرات، ضغط سياق | جودة/كلفة embeddings؛ ضجيج التعلّم؛ قبول المستخدم للتغييرات؛ عدم وجود معايير تقييم |
 | 3 — KAI 0.4 Agent Ecosystem | Advanced Subagents، Agent Teams، Agent-to-Agent Communication، Parallel Execution، Shared Task Board، Agent Profiles، Advanced Orchestration | `IN_PROGRESS` (تفويض/بوتات/عزل موجودة) | المرحلة 1 + المرحلة 2 | أنواع وكلاء وبروفايلات وفرق ولوحة مهام ومراسلة موثقة وتنسيق متعدد مع استرداد | تعقيد التزامن والتنسيق؛ تضخم التكلفة؛ حدود الموارد؛ أمان الوكلاء |
@@ -526,13 +549,14 @@ flowchart LR
 | 6 — KAI 0.7 Multimodal | Voice، Speech Recognition، Text to Speech، Image/Document/Video Understanding، Media Tools | `NOT_STARTED` | المرحلة 2 (النماذج) + المرحلة 4 (الأدوات) | STT/TTS ومكالمة صوتية وVAD ومقاطعة، تحليل صور/PDF/صوت/فيديو وربط النتائج بالمحادثة | توفر نماذج/مزودات محلية؛ الخصوصية؛ التكلفة؛ اختبارات وسائط حقيقية |
 | 7 — KAI 0.8 Developer Workspace | Projects، Worktrees، Code Workspace، LSP، Preview، Terminal Integration، Advanced Git Tools | `IN_PROGRESS` (أدوات أساسية فقط) | المرحلة 1 (عزل) + المرحلة 4 (متصفح/طرفية) | كيان مشروع وواجهة مستعرض/طرفية/محرر/LSP/test/build/diff/preview/ذاكرة مشروع | تكامل LSP/المحرر؛ إدارة عمليات طويلة؛ تعقيد واجهة سطح المكتب |
 | 8 — KAI 0.9 Platform | Linux، macOS، Portable USB، Advanced Installation، Update System، Backup and Restore، Performance Optimization | `IN_PROGRESS` — Windows NSIS + doctor + سكربتات + **نسخ/استعادة CLI أُنجز مبكراً في `715fad0`**؛ **المتبقي:** Linux/macOS، portable/USB، تحديث/rollback، API/UI/تشفير/جدولة النسخ، الأداء | المرحلة 1 (النواة/النسخ) + المرحلة 7 (الواجهة) | حزم لكل الأنظمة، وضع محمول/USB، تحديث مع تعطيل/rollback، نسخ/استعادة شامل مشفّر، أداء مقاس | تعددي أنظمة التشغيل؛ توقيع/توزيع؛ أمان التحديث؛ اكتمال نطاق النسخ (skills/workspace/secrets) |
-| 9 — KAI 1.0 Stable | مراجعة أمنية شاملة، اختبارات كاملة، توثيق ar/en، توحيد الواجهة/الوحدات، تثبيت الإصدارات، Release وGitHub، Changelog، Roadmap | `NOT_STARTED` | المراحل 1–8 | اجتياز كل معايير §26، تدقيق أمني، اختبارات كاملة/أداء/قبول موثقة، توثيق مطابق، إصدار منشور قابل للتثبيت والاستعادة | ضغط الوقت؛ ديون تقنية؛ فجوات قبول متبقية |
+| 9 — KAI 1.0 Stable | مراجعة أمنية شاملة، اختبارات كاملة، توثيق ar/en، توحيد الواجهة/الوحدات (CLI/TUI الاحترافية أُنجزت مبكراً في `189855b`؛ الويب/سطح المكتب لم يُلمسا وحلقة TTY غير مختبرة آلياً)، تثبيت الإصدارات، Release وGitHub، Changelog، Roadmap | `NOT_STARTED` | المراحل 1–8 | اجتياز كل معايير §26، تدقيق أمني، اختبارات كاملة/أداء/قبول موثقة، توثيق مطابق، إصدار منشور قابل للتثبيت والاستعادة | ضغط الوقت؛ ديون تقنية؛ فجوات قبول متبقية |
 
 **حالة ترتيب المرحلة 1 بعد `715fad0`:** أُنجزت الخطوات (1) إطار الهجرات المرقّم، و(2) حفظ أدلة الإنجاز، و(3) حالات `interrupted` والاستئناف اليدوي للخطط/الأهداف/المجدول دون إطلاق مزدوج، و(8) نسخ/استعادة CLI أساسية. **المتبقي بالترتيب:** (4) سجل تدقيق دائم، (5) تجريد Terminal Backend ثم عزل OS (Docker/WSL/SSH) وحدود موارد، (6) تقوية الصلاحيات/الموافقات الخلفية، (7) اختبارات انقطاع/إعادة تشغيل أوسع وترقية إنتاجية، و(8-ب) استكمال النسخ (API/واجهة، نطاق كامل، تشفير، جدولة/استبقاء، تحقق من إيقاف البوابة)، ثم تحديث الواجهة لعرض الأدلة المحفوظة/`interrupted`. لا تبدأ المرحلة 2 قبل استقرار تخزين الأدلة والتجارب لأن حلقة التعلم تعتمد عليهما.
 
 ## 6. التناقضات ومخاطر التوثيق
 
 - **إشارات قديمة مقصودة تاريخياً:** `PROJECT_STATUS.md` و`docs/RELEASE_NOTES_v0.1.0.md` يصفان لقطة v0.1.0 (132 pytest و30 Vitest)؛ ليست أرقام الشجرة الحالية. `docs/BACKEND_HARDENING.md` يذكر 613 اختباراً وهو رقم قديم يحتاج تحديثاً لاحقاً حتى لا يُقرأ كحالي.
+- **دفعة CLI/TUI (`189855b`):** أُضيفت داخل `packages/kai-api` مع `rich>=13.0` و36 اختبار Python؛ لم تُلمس `apps/`، وبقيت اختبارات الويب 196/21 و9 E2E؛ لقطات `21-cli-*`/`22-tui-*` طرفية جديدة. حلقة TTY التفاعلية غير مختبرة آلياً ويجب عدم وصفها كتجربة طرفية مُتحقَّقة بالكامل.
 - **`README.ar.md`** ملف قصير جداً (3 أسطر)؛ README العربي الفعلي هو `README.md`.
 - **عنوان مكرر ملتصق في README:** كان موجوداً في HEAD (`### Persistent goals### Persistent goals` و`### الأهداف الدائمة (Persistent goals)### الأهداف الدائمة (Persistent goals)`) وصُحّح في تحديث توثيق الدفعة الثالثة.
 - **الدفعة الثالثة أصبحت ملتزمة:** التغييرات التي كانت غير ملتزمة أثناء التدقيق الأول (مثل `migrations.py` و`backup.py` وحفظ الأدلة/الاسترداد) دُمجت واختُبرت في `715fad0` وتم تحديث البيسلاين والتوثيق وفقها؛ لم تُمنح أي حالة `VERIFIED`، والواجهة/Frontend وVitest/E2E لم تتغير في هذه الدفعة. أي عمل غير ملتزم لاحق لا يُحتسب حتى يُدمج ويُختبر.
@@ -571,9 +595,13 @@ cd apps/web && npx tsc -b && npm run build
 ```bash
 # اختبارات الدفعة الثالثة فقط
 python -m pytest tests/unit/test_db_migrations.py tests/unit/test_recovery.py tests/integration/test_evidence_persistence_api.py tests/integration/test_backup_restore_cli.py -o addopts="" -q
+# اختبارات CLI/TUI فقط
+python -m pytest tests/unit/test_cli_professional.py tests/unit/test_tui_core.py tests/unit/test_tui_runtime.py tests/integration/test_cli_commands.py tests/integration/test_tui_cli.py -o addopts="" -q
+# لقطة TUI نصية سريعة بلا TTY
+kai tui --snapshot --screen dashboard --plain --width 100 --height 32
 ```
 
-**النتيجة المرجعية لهذا التدقيق (بعد `715fad0`):** 669 passed + 3 skipped (9 deselected)؛ 196 Vitest في 21 ملفاً؛ 9 E2E (بدون تغيير واجهة). أي رقم مختلف لاحقاً يجب أن يُحدَّث في `README.md`/`README.en.md`/`ROADMAP.md`/`docs/DEVELOPMENT.md` مع هذا البيسلاين.
+**النتيجة المرجعية لهذا التدقيق (بعد `189855b`):** 705 passed + 3 skipped (9 deselected)؛ 196 Vitest في 21 ملفاً؛ 9 E2E (بدون تغيير واجهة). أي رقم مختلف لاحقاً يجب أن يُحدَّث في `README.md`/`README.en.md`/`ROADMAP.md`/`docs/DEVELOPMENT.md` مع هذا البيسلاين.
 
 ## 9. المخاطر المتبقية
 
@@ -583,5 +611,6 @@ python -m pytest tests/unit/test_db_migrations.py tests/unit/test_recovery.py te
 - **الأسرار والخصوصية:** ملفات JSON النصية وصلاحيات 0600 أفضل جهد ليست حماية قوية على أجهزة مشتركة؛ مطلوب خزنة/تشفير.
 - **عدم كفاية اختبارات القبول الحية:** الاختبارات الحالية آليزية/وهمية في معظمها؛ لا `VERIFIED` قبل اختبارات حقيقية على مزودات/قنوات/مثبتات.
 - **تغييرات متزامنة:** أي عمل غير ملتزم يجب أن يُدمج بعد مراجعة واختبار مستقلين، وألا يُخلط مع مخرجات التدقيق.
+- **CLI/TUI:** حلقة TTY التفاعلية غير مختبرة آلياً (لا اختبار PTY)، و`/steer` لا يحقن وسط التشغيل، و`/compress` تقليم صريح بملخص لا ضغط تلقائي، و`/update` فحص فقط، وأوامر `/reasoning` `/fast` `/voice` `/kanban` غير مدعومة؛ `kai-api` يعتمد الآن على `rich>=13.0`؛ `KAI_NO_TUI`/`TERM=dumb` يمنعان الوضع التفاعلي؛ TUI لا يغيّر الويب/سطح المكتب.
 - **قابلية الصيانة:** نمو ملفات كبيرة (gateway/container/store/agent) وتعدد قواعد SQLite؛ أُضيف إطار هجرات مرقّم لـ`kai.db`/`plans.db`/`scheduler.db` لكنه أمامي فقط و`kai-bots` ما زال بهجرته الخاصة؛ يلزم اختبار ترقية إنتاجية ونسخ آمن قبل هجرات معقدة.
 - **النسخ الاحتياطي:** الأرشيف غير مشفّر وقد يحتوي بيانات حساسة، جزئي (لا يشمل skills/workspace/uploads/الأسرار)، CLI فقط بلا جدولة/استبقاء، ولا يتحقق من إيقاف البوابة قبل الاستعادة؛ لا تعتمد عليه كنسخة تعافي كاملة.
