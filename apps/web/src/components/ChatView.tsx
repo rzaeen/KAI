@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertCircle, AlertTriangle, ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronUp, Copy, CornerDownRight,
   FileText, FolderTree, GitBranch, GraduationCap, Info, Loader2, Paperclip, Play, RotateCcw, Send, ShieldAlert,
@@ -14,7 +14,7 @@ import {
 } from "../lib/evidence";
 import { downloadSessionExport } from "../lib/sessionExport";
 import type { QueuedPrompt } from "../lib/chatStore";
-import { Avatar, Markdown } from "./Brand";
+import { Markdown } from "./Brand";
 import { copyText } from "../lib/clipboard";
 
 export interface LiveState {
@@ -60,6 +60,8 @@ interface Props {
   evidence?: EvidenceState | null;
   /** معرّف الجلسة الحالية لتصديرها (null/undefined في محادثة جديدة بلا جلسة). */
   sessionId?: string | null;
+  /** صف أدوات الإدخال العلوي: البوت/النموذج/وضع الوكيل (يوفّره App). */
+  composerTop?: ReactNode;
 }
 
 function ToolChip({ name, args, status, output, error }: {
@@ -529,7 +531,6 @@ export default function ChatView(props: Props) {
                   </div>
                 ) : (
                   <>
-                    <Avatar />
                     <div className="msg-assistant">
                       {(m.toolCalls?.length ?? 0) > 0 && (
                         <div style={{ marginBottom: "0.55rem" }}>
@@ -570,7 +571,6 @@ export default function ChatView(props: Props) {
 
             {showLive && (
               <div className="msg-row">
-                <Avatar />
                 <div className="msg-assistant">
                   {live.tools.map((tool) => (
                     <ToolChip key={tool.id} name={tool.name} args={tool.arguments} status={tool.status} output={tool.output} error={tool.error} />
@@ -675,6 +675,19 @@ export default function ChatView(props: Props) {
           </div>
         )}
         <div className="composer">
+          <div className="composer-top">
+            {props.composerTop ?? (
+              <button
+                type="button"
+                className={`agent-toggle ${agentMode ? "on" : ""}`.trim()}
+                onClick={() => props.onToggleAgent()}
+                aria-pressed={agentMode}
+                title={agentMode ? t("agentOn") : t("agentOff")}
+              >
+                <Sparkles size={14} aria-hidden="true" /> {agentMode ? t("agentMode") : t("agentOff")}
+              </button>
+            )}
+          </div>
           <textarea
             ref={taRef}
             dir="auto"
@@ -695,7 +708,7 @@ export default function ChatView(props: Props) {
             />
             <button
               type="button"
-              className="btn btn-ghost btn-icon"
+              className="btn btn-ghost btn-icon composer-attach"
               title={t("attachHint")}
               aria-label={t("attach")}
               aria-busy={attaching}
@@ -704,22 +717,14 @@ export default function ChatView(props: Props) {
             >
               {attaching ? <Loader2 size={17} className="spin" aria-hidden="true" /> : <Paperclip size={17} aria-hidden="true" />}
             </button>
-            <button
-              type="button"
-              className={`agent-toggle ${agentMode ? "on" : ""}`}
-              onClick={() => props.onToggleAgent()}
-              aria-pressed={agentMode}
-              title={agentMode ? t("agentOn") : t("agentOff")}
-            >
-              <Sparkles size={14} aria-hidden="true" /> {agentMode ? t("agentMode") : t("agentOff")}
-            </button>
+            <span className="composer-hint-inline">{t("attachHint")}</span>
             <div style={{ flex: 1 }} />
             {running ? (
-              <button type="button" className="btn btn-danger" onClick={() => { heldEnterRef.current = null; props.onStop(); }}>
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => { heldEnterRef.current = null; props.onStop(); }}>
                 <Square size={14} aria-hidden="true" /> {t("stop")}
               </button>
             ) : (
-              <button type="button" className="btn btn-primary" onClick={submit} disabled={!text.trim() || !props.connected}>
+              <button type="button" className="btn btn-primary btn-sm composer-send" onClick={submit} disabled={!text.trim() || !props.connected}>
                 <Send size={15} aria-hidden="true" /> {t("send")}
               </button>
             )}

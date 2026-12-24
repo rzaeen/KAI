@@ -271,4 +271,17 @@ describe("App command palette integration", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
+  it("renders settings as a framed overlay with a close button and returns to the previous view", async () => {
+    await renderApp();
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    const frame = await screen.findByRole("region", { name: "الإعدادات" });
+    expect(frame).toHaveClass("settings-frame");
+    expect(within(frame).getByRole("button", { name: "إغلاق" })).toBeInTheDocument();
+    expect(within(frame).getByRole("tab", { name: /عام/ })).toBeInTheDocument();
+
+    fireEvent.click(within(frame).getByRole("button", { name: "إغلاق" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "الإعدادات" })).not.toBeInTheDocument());
+    expect(screen.getByText("مرحباً، أنا كاي")).toBeInTheDocument();
+  });
+
 });

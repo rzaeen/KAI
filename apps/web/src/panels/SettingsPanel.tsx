@@ -486,19 +486,15 @@ export default function SettingsPanel({
 
   return (
     <div className="panel-scroll">
-      <div className="panel-inner">
-        <div className="panel-head">
-          <div className="panel-titles">
-            <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-              <IconTile icon={SettingsIcon} size={18} />
-              <h1 className="panel-title" style={{ margin: 0 }}>{t("settings")}</h1>
-            </div>
-            <p className="panel-sub" style={{ marginTop: "0.35rem" }}>{t("settingsSub")}</p>
-          </div>
-        </div>
-
+      <div className="panel-inner settings-inner">
         <div className="settings-layout">
           <aside className="settings-nav">
+            <div className="panel-head settings-nav-head">
+              <div className="panel-titles">
+                <h1 className="panel-title settings-title">{t("settings")}</h1>
+                <p className="panel-sub settings-sub">{t("settingsSub")}</p>
+              </div>
+            </div>
             <div className="settings-nav-search">
               <Search size={16} aria-hidden="true" className="settings-search-icon" />
               <input
@@ -540,7 +536,7 @@ export default function SettingsPanel({
             </div>
           </aside>
 
-          <div className="settings-content">
+          <div className="settings-content" data-group={activeGroup}>
             {search.trim() && visibleGroups.length === 0 ? (
               <div className="card settings-card">
                 <div className="empty-state" role="status">
@@ -597,26 +593,40 @@ export default function SettingsPanel({
                     <div className="settings-block">
                       <p className="settings-field-label">{t("appearanceTheme")}</p>
                       <p className="settings-field-hint">{t("appearanceThemeHint")}</p>
-                      <div className="choice-grid choice-grid-theme" role="radiogroup" aria-label={t("appearanceTheme")}>
-                        {THEME_PREFERENCES.map((value) => {
-                          const checked = appearance.theme === value;
-                          const Icon = themeIcons[value];
-                          return (
-                            <label
+                      <div className="theme-mode" role="radiogroup" aria-label={t("appearanceTheme")}>
+                        <div className="theme-mode-pills">
+                          {THEME_PREFERENCES.map((value) => {
+                            const checked = appearance.theme === value;
+                            const Icon = themeIcons[value];
+                            return (
+                              <label
+                                key={value}
+                                className="theme-pill"
+                                data-checked={checked ? "true" : "false"}
+                                data-theme-option={value}
+                              >
+                                <input
+                                  type="radio"
+                                  name="settings-theme"
+                                  value={value}
+                                  checked={checked}
+                                  aria-label={themeLabels[value]}
+                                  onChange={() => updateAppearance({ theme: value })}
+                                />
+                                <Icon size={15} aria-hidden="true" />
+                                <span>{themeLabels[value]}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <div className="theme-preview-deck" aria-hidden="true">
+                          {THEME_PREFERENCES.map((value) => (
+                            <div
                               key={value}
-                              className="choice-card theme-card"
-                              data-checked={checked ? "true" : "false"}
-                              data-theme-option={value}
+                              className={`theme-preview-tile ${appearance.theme === value ? "selected" : ""}`.trim()}
+                              data-preview={value}
                             >
-                              <input
-                                type="radio"
-                                name="settings-theme"
-                                value={value}
-                                checked={checked}
-                                aria-label={themeLabels[value]}
-                                onChange={() => updateAppearance({ theme: value })}
-                              />
-                              <div className="theme-preview" data-preview={value} aria-hidden="true">
+                              <div className="theme-preview" data-preview={value}>
                                 <div className="theme-preview-bar" />
                                 <div className="theme-preview-body">
                                   <span className="theme-preview-dot" />
@@ -626,20 +636,10 @@ export default function SettingsPanel({
                                   </span>
                                 </div>
                               </div>
-                              <div className="choice-card-body">
-                                <div className="theme-card-head">
-                                  <span className="choice-card-title">
-                                    <Icon size={16} aria-hidden="true" /> {themeLabels[value]}
-                                  </span>
-                                  <span className="choice-check" aria-hidden="true">
-                                    {checked && <Check size={12} strokeWidth={2.6} />}
-                                  </span>
-                                </div>
-                                {value === "system" && <span className="choice-card-desc">{t("themeSystemHint")}</span>}
-                              </div>
-                            </label>
-                          );
-                        })}
+                              <span className="theme-preview-caption">{themeLabels[value]}</span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     </div>
 

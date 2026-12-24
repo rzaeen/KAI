@@ -67,6 +67,22 @@ describe("ChatView", () => {
   });
 });
 
+describe("ChatView stage", () => {
+  it("renders assistant replies as plain text without an avatar and puts context in the composer top row", () => {
+    renderChat({
+      messages: [
+        { id: "u1", role: "user", content: "سؤال" },
+        { id: "a1", role: "assistant", content: "جواب مباشر" },
+      ],
+    });
+    expect(document.querySelector(".msg-row .msg-avatar")).toBeNull();
+    expect(document.querySelector(".msg-assistant .markdown")).not.toBeNull();
+    expect(document.querySelector(".msg-user-bubble")?.textContent).toBe("سؤال");
+    expect(document.querySelector(".composer-top .agent-toggle")).not.toBeNull();
+    expect(document.querySelector(".composer-bar .agent-toggle")).toBeNull();
+  });
+});
+
 describe("Sidebar", () => {
   it("renders KAI brand, all navigation entries and triggers navigation", () => {
     const onView = vi.fn();
@@ -87,5 +103,59 @@ describe("Sidebar", () => {
     expect(onView).toHaveBeenCalledWith("tasks");
     fireEvent.click(screen.getByText("محادثة جديدة"));
     expect(onNewChat).toHaveBeenCalled();
+  });
+
+  it("renders the icon rail, conversation search/pins and flat composer top row", () => {
+    const onView = vi.fn();
+    const onToggleAgent = vi.fn();
+    const onToggleTheme = vi.fn();
+    const onToggleLanguage = vi.fn();
+    const sessions = [
+      { id: "s1", title: "محادثة مثبتة", created_at: 1, updated_at: 1 },
+      { id: "s2", title: "محادثة حديثة", created_at: 2, updated_at: 2 },
+      { id: "s3", title: "محادثة قديمة", created_at: 3, updated_at: 3 },
+    ];
+    render(
+      <I18nProvider>
+        <Sidebar open view="plans" sessions={sessions} currentSessionId={null} agentMode={false} theme="dark"
+          pinned={["s1"]} connected running={false} statusText="جاهز"
+          onView={onView} onNewChat={vi.fn()} onOpenSession={vi.fn()} onDeleteSession={vi.fn()}
+          onTogglePin={vi.fn()} onToggleAgent={onToggleAgent} onToggleTheme={onToggleTheme}
+          onToggleLanguage={onToggleLanguage} version="0.2.0" />
+      </I18nProvider>,
+    );
+
+    expect(document.querySelector(".icon-rail .icon-rail-logo svg")).not.toBeNull();
+    const plansRail = screen.getByRole("button", { name: "الخطط" });
+    expect(plansRail).toHaveClass("rail-item", "active");
+    expect(plansRail).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "المحادثة" })).not.toHaveClass("active");
+    fireEvent.click(screen.getByRole("button", { name: "المهارات" }));
+    expect(onView).toHaveBeenCalledWith("skills");
+    fireEvent.click(screen.getByRole("button", { name: "المظهر" }));
+    expect(onToggleTheme).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "اللغة" }));
+    expect(onToggleLanguage).toHaveBeenCalledTimes(1);
+
+    // The history page link keeps the E2E-critical .nav-item text and opens history.
+    const historyLink = document.querySelector(".nav-item") as HTMLElement;
+    expect(historyLink.textContent).toContain("سجل المحادثات");
+    fireEvent.click(historyLink);
+    expect(onView).toHaveBeenCalledWith("history");
+
+    expect(screen.getByText("مثبتة")).toBeInTheDocument();
+    expect(screen.getByText("الأخيرة")).toBeInTheDocument();
+    const search = screen.getByLabelText("ابحث في المحادثات");
+    fireEvent.change(search, { target: { value: "حديثة" } });
+    expect(screen.getByText("محادثة حديثة")).toBeInTheDocument();
+    expect(screen.queryByText("محادثة مثبتة")).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "لا يوجد" } });
+    expect(screen.getByText("لا توجد محادثات مطابقة")).toBeInTheDocument();
+
+    const agentToggle = screen.getByRole("button", { name: /وضع الوكيل/ });
+    expect(agentToggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(agentToggle);
+    expect(onToggleAgent).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("جاهز")).toBeInTheDocument();
   });
 });

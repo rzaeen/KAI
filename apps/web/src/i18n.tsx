@@ -1000,6 +1000,11 @@ export const ar = {
   botsRevokedSkillsNotice: "مهارات مسحوبة غير متاحة للاختيار",
   botsRevokedSkillsHint: "تظهر هنا كتنبيه فقط؛ لا يمكن تفعيلها أو اختيارها لأي بوت.",  skillRevokedSourceLabel: "المصادر المحظورة",
   skillSourceRevocationTitle: "مصدر مهارة محظور",
+  navChat: "المحادثة",
+  navHistory: "السجل",
+  sidebarSubtitle: "مساحة عمل هادئة للوكيل",
+  sidebarPinned: "مثبتة",
+  sidebarRecent: "الأخيرة",
 } as const;
 
 export type Key = keyof typeof ar;
@@ -2002,6 +2007,11 @@ export const en: Record<Key, string> = {
   botsRevokedSkillsNotice: "Revoked skills are not selectable",
   botsRevokedSkillsHint: "Shown here as warnings only; they cannot be enabled or selected for any bot.",  skillRevokedSourceLabel: "Revoked sources",
   skillSourceRevocationTitle: "Revoked skill source",
+  navChat: "Chat",
+  navHistory: "History",
+  sidebarSubtitle: "A quiet workspace for your agent",
+  sidebarPinned: "Pinned",
+  sidebarRecent: "Recent",
 };
 
 const dicts: Record<Lang, Record<Key, string>> = { ar, en };

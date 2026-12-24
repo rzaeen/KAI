@@ -73,6 +73,7 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>("dark");
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("general");
+  const [settingsReturnView, setSettingsReturnView] = useState<View>("chat");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [routeNotice, setRouteNotice] = useState<RouteChangedNotice | null>(null);
   const [evidence, setEvidence] = useState<EvidenceState | null>(null);
@@ -660,12 +661,17 @@ export default function App() {
 
   const openSettings = useCallback((group: SettingsGroup = "general") => {
     if (runningRef.current) { notify(t("running"), true); return false; }
+    if (view !== "settings") setSettingsReturnView(view);
     setSettingsGroup(group);
     setView("settings");
     if (isMobile) setSidebarOpen(false);
     refreshSystem();
     return true;
-  }, [isMobile, notify, refreshSystem, t]);
+  }, [isMobile, notify, refreshSystem, t, view]);
+
+  const closeSettings = useCallback(() => {
+    setView(settingsReturnView === "settings" ? "chat" : settingsReturnView);
+  }, [settingsReturnView]);
 
   const switchLanguage = useCallback(async () => {
     if (langBusy) return;
@@ -722,13 +728,16 @@ export default function App() {
       } else if (mod && !e.shiftKey && !e.altKey && key === "b") {
         e.preventDefault();
         toggleSidebar();
+      } else if (e.key === "Escape" && view === "settings" && !paletteOpen) {
+        e.preventDefault();
+        closeSettings();
       } else if (e.key === "Escape" && runningRef.current && !document.querySelector("[role='dialog']")) {
         stopRun();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [newChat, openSettings, stopRun, toggleSidebar]);
+  }, [closeSettings, newChat, openSettings, paletteOpen, stopRun, toggleSidebar, view]);
 
   const submitRename = async () => {
     if (!renameTarget) return;
@@ -902,6 +911,44 @@ export default function App() {
     } catch { return new Date(ts * 1000).toLocaleString(); }
   };
 
+  const composerTop = (
+    <>
+      <BotSwitcher
+        bots={bots}
+        defaultBotId={defaultBotId}
+        selectedBotId={selectedBotId}
+        disabled={running}
+        onSelect={selectBot}
+        onNew={openNewBot}
+      />
+      <div className="model-pill" title={t("topBarModel")}>
+        <span className={`status-dot ${activeModelKey ? "ok" : "err"}`} aria-hidden="true" />
+        <select
+          aria-label={t("selectModel")}
+          value={activeModelKey}
+          disabled={!modelsData || modelsData.models.length === 0}
+          onChange={(e) => changeModel(e.target.value)}
+        >
+          {!activeModelKey && <option value="">{modelsData?.models.length ? t("selectModel") : t("noModels")}</option>}
+          {Object.entries(groupedModels).map(([provider, models]) => (
+            <optgroup key={provider} label={provider}>
+              {models.map((m) => <option key={m.key} value={`${m.provider}:${m.id}`}>{m.id}{m.local ? " · local" : ""}</option>)}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+      <button
+        type="button"
+        className={`agent-toggle composer-agent ${agentMode ? "on" : ""}`.trim()}
+        onClick={toggleAgent}
+        aria-pressed={agentMode}
+        title={agentMode ? t("agentOn") : t("agentOff")}
+      >
+        <Sparkles size={14} aria-hidden="true" /> {agentMode ? t("agentMode") : t("agentOff")}
+      </button>
+    </>
+  );
+
   if (connected === false) {
     return (
       <div className="app-shell" style={{ alignItems: "center", justifyContent: "center", padding: "1rem" }}>
@@ -932,7 +979,10 @@ export default function App() {
         onTogglePin={togglePin}
         onView={(v) => {
           if (runningRef.current && v !== "chat") { notify(t("running"), true); return; }
-          if (v === "settings") setSettingsGroup("general");
+          if (v === "settings") {
+            if (view !== "settings") setSettingsReturnView(view);
+            setSettingsGroup("general");
+          }
           setView(v);
           if (isMobile) setSidebarOpen(false);
           refreshSystem();
@@ -942,11 +992,15 @@ export default function App() {
         onDeleteSession={removeSession}
         onToggleAgent={toggleAgent}
         onToggleTheme={toggleTheme}
+        onToggleLanguage={() => { void switchLanguage(); }}
         onCloseMobile={isMobile ? () => setSidebarOpen(false) : undefined}
         version={system?.kai_version || "0.1.0"}
+        connected={connected}
+        running={running}
+        statusText={statusText}
       />
 
-      <main style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", height: "100%" }}>
+      <main className="app-main">
         <header className="topbar">
           <button
             type="button"
@@ -968,63 +1022,26 @@ export default function App() {
           >
             {collapsed ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
           </button>
-          <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", minWidth: 0 }}>
+          <div className="topbar-heading">
             <span className="topbar-title" title={title}>{title}</span>
-            <span className={`badge agent-badge-top ${agentMode ? "badge-accent" : ""}`}>
-              {agentMode ? <Sparkles size={11} aria-hidden="true" /> : <Bot size={11} aria-hidden="true" />} {agentMode ? t("agentMode") : t("agentOff")}
-            </span>
           </div>
           <div style={{ flex: 1 }} />
-          <BotSwitcher
-            bots={bots}
-            defaultBotId={defaultBotId}
-            selectedBotId={selectedBotId}
-            disabled={running}
-            onSelect={selectBot}
-            onNew={openNewBot}
-          />
-          <div className="model-pill" title={t("topBarModel")}>
-            <span className={`status-dot ${activeModelKey ? "ok" : "err"}`} aria-hidden="true" />
-            <select
-              aria-label={t("selectModel")}
-              value={activeModelKey}
-              disabled={!modelsData || modelsData.models.length === 0}
-              onChange={(e) => changeModel(e.target.value)}
-            >
-              {!activeModelKey && <option value="">{modelsData?.models.length ? t("selectModel") : t("noModels")}</option>}
-              {Object.entries(groupedModels).map(([provider, models]) => (
-                <optgroup key={provider} label={provider}>
-                  {models.map((m) => <option key={m.key} value={`${m.provider}:${m.id}`}>{m.id}{m.local ? " · local" : ""}</option>)}
-                </optgroup>
-              ))}
-            </select>
-          </div>
           <div
+            className="topbar-status"
             role="status"
             aria-live="polite"
-            style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexShrink: 0 }}
             title={wsReady ? t("connectedTo") : t("connecting")}
           >
             <span className={`status-dot ${running ? "busy" : wsReady ? "ok" : "err"}`} aria-hidden="true" />
             <span className="status-label">{statusText}</span>
           </div>
-          <div className="topbar-divider" aria-hidden="true" />
-          <button
-            type="button"
-            className="btn btn-ghost lang-btn"
-            onClick={switchLanguage}
-            disabled={langBusy}
-            aria-label={t("language")}
-            title={t("language")}
-          >
-            {lang === "ar" ? "EN" : "ع"}
-          </button>
         </header>
 
         {connected === true && !wsReady && (
           <div className="connection-banner" role="status">{t("reconnecting")}</div>
         )}
 
+        <div className={`app-stage stage-${view}`}>
         {view === "chat" && (
           <ChatView
             messages={messages} live={live} connected={connected === true && wsReady} running={running}
@@ -1036,6 +1053,7 @@ export default function App() {
             onEnqueue={enqueueMessage} onRemoveQueued={removeQueued}
             onSendQueued={sendQueuedNow} onResumeQueue={resumeQueue}
             routeNotice={routeNotice} evidence={evidence} sessionId={sessionId}
+            composerTop={composerTop}
           />
         )}
         {view === "history" && (
@@ -1143,12 +1161,26 @@ export default function App() {
         {view === "models" && <ModelsPanel notify={notify} onChanged={() => { refreshModels(); refreshSystem(); }} />}
         {view === "tools" && <ToolsPanel notify={notify} />}
         {view === "settings" && (
-          <SettingsPanel
-            settings={settings} system={system} workspace={workspace} dataDir={dataDir} notify={notify}
-            models={modelsData?.models} group={settingsGroup} onGroupChange={setSettingsGroup}
-            onSaved={(s) => { applySettings(s); refreshSystem(); refreshModels(); }}
-          />
+          <div className="settings-overlay">
+            <section className="settings-frame" aria-label={t("settings")}>
+              <button
+                type="button"
+                className="settings-overlay-close"
+                onClick={closeSettings}
+                aria-label={t("close")}
+                title={t("close")}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+              <SettingsPanel
+                settings={settings} system={system} workspace={workspace} dataDir={dataDir} notify={notify}
+                models={modelsData?.models} group={settingsGroup} onGroupChange={setSettingsGroup}
+                onSaved={(s) => { applySettings(s); refreshSystem(); refreshModels(); }}
+              />
+            </section>
+          </div>
         )}
+        </div>
       </main>
 
       <Modal
