@@ -96,9 +96,19 @@ class BotDispatcher:
         routing_enabled: bool | None = None,
         routing_chains: dict[str, list[str]] | None = None,
         memory_recall_tokens: int | None = None,
+        tool_allowlist: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
     ) -> AgentLoop:
         profile = self._resolve_profile(bot_id)
         workspace, skill_view, tools_view, allowed_names = self._runtime(profile)
+        if tool_allowlist is not None:
+            # Session/TUI filtering: a per-call registry view that never mutates
+            # the shared container registry or user settings. Bot profile limits
+            # still apply first, so this can only narrow, never widen, tools.
+            allow = {str(name) for name in tool_allowlist}
+            excluded = set(tools_view.names()) - allow
+            if excluded:
+                tools_view = tools_view.without(excluded)
+            allowed_names = [name for name in allowed_names if name in allow]
         if skills is not None:
             # Explicit override still cannot escape the bot's skill scope.
             skill_view = bot_skill_provider(profile, skills)
@@ -170,6 +180,7 @@ class BotDispatcher:
         external_bot_id: str | None = None,
         session_source: str = "chat",
         skills_auto_route: bool | None = None,
+        tool_allowlist: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         profile = self._resolve_profile(
             bot_id if bot_id is not None else self.service.resolve_bot(
@@ -187,7 +198,7 @@ class BotDispatcher:
             )
         loop = self.build_loop(
             profile, approval_callback=approval_callback, auto_approve=auto_approve,
-            skills_auto_route=skills_auto_route,
+            skills_auto_route=skills_auto_route, tool_allowlist=tool_allowlist,
         )
         model_ref = self._model_ref(profile, model)
         workspace, skill_view, tools_view, allowed_roots = (

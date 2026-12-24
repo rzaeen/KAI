@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "KAI application assembly and CLI"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-dependencies = ['fastapi', 'uvicorn', 'httpx', 'PyYAML', 'croniter', 'kai-skills', 'kai-channels', 'kai-bots', 'kai-agents']
+dependencies = ['fastapi', 'uvicorn', 'httpx', 'PyYAML', 'croniter', 'rich>=13.0', 'kai-skills', 'kai-channels', 'kai-bots', 'kai-agents']
 
 [tool.setuptools.packages.find]
 include = ["kai_api*"]

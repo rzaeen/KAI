@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -35,10 +36,22 @@ class DelegationManager:
     def __init__(self, runner: ChildRunner, limits: DelegationLimits | None = None) -> None:
         self.runner = runner
         self.limits = limits or DelegationLimits()
+        self._active: dict[str, dict[str, Any]] = {}
+
+    def active_agents(self) -> list[dict[str, Any]]:
+        """Snapshot of real in-flight subagent child runs (for TUI /agents)."""
+        return [dict(item) for item in list(self._active.values())]
 
     async def _run_one(self, task: str, parent_session_id: str, sem: asyncio.Semaphore) -> DelegationResult:
         child_id = f"{parent_session_id}-sub-{uuid.uuid4().hex[:8]}"
         async with sem:
+            self._active[child_id] = {
+                "id": child_id,
+                "task": str(task or "")[:160],
+                "parent_session_id": str(parent_session_id or ""),
+                "started_at": time.time(),
+                "status": "running",
+            }
             try:
                 output = await asyncio.wait_for(self.runner(task, child_id), timeout=self.limits.timeout_seconds)
                 return DelegationResult(task=task, ok=True, output=output, child_session_id=child_id)
@@ -46,6 +59,8 @@ class DelegationManager:
                 return DelegationResult(task=task, ok=False, error=f"subagent timed out after {self.limits.timeout_seconds:.0f}s", child_session_id=child_id)
             except Exception as e:
                 return DelegationResult(task=task, ok=False, error=f"{type(e).__name__}: {e}", child_session_id=child_id)
+            finally:
+                self._active.pop(child_id, None)
 
     async def run_parallel(self, tasks: list[str], parent_session_id: str) -> list[DelegationResult]:
         clean = [t.strip() for t in tasks if t and t.strip()]

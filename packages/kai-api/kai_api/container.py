@@ -593,6 +593,7 @@ class AppContainer:
         agent_mode: bool = True, cancel_event: asyncio.Event | None = None,
         skill_names: list[str] | None = None, auto_approve: set[str] | None = None,
         bot_id: str | None = None,
+        tool_allowlist: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         token = self._approval_cb_var.set(approval_callback)
         auto_token = self._auto_approve_var.set(auto_approve)
@@ -601,6 +602,7 @@ class AppContainer:
                 bot_id=bot_id, session_key=session_id, text=text,
                 approval_callback=approval_callback, model=model, agent_mode=agent_mode,
                 cancel_event=cancel_event, skill_names=skill_names, auto_approve=auto_approve,
+                tool_allowlist=tool_allowlist,
             ):
                 yield ev
         finally:
@@ -609,10 +611,12 @@ class AppContainer:
 
     async def chat_once(self, session_id: str, text: str, *, model: str | None = None, agent_mode: bool = True,
                         skill_names: list[str] | None = None,
-                        bot_id: str | None = None) -> dict[str, Any]:
+                        bot_id: str | None = None,
+                        tool_allowlist: set[str] | frozenset[str] | list[str] | tuple[str, ...] | None = None) -> dict[str, Any]:
         content, events, resolved_bot_id = "", [], bot_id
         async for ev in self.run_chat(session_id, text, approval_callback=None, model=model,
-                                      agent_mode=agent_mode, skill_names=skill_names, bot_id=bot_id):
+                                      agent_mode=agent_mode, skill_names=skill_names, bot_id=bot_id,
+                                      tool_allowlist=tool_allowlist):
             if ev["type"] == "token":
                 content += ev["text"]
             elif ev["type"] == "done":

@@ -9,6 +9,23 @@ import uuid
 from typing import Any
 
 from .container import KAI_VERSION
+from .cli_ui import KaiArgumentParser, make_console, print_error, print_json, set_no_color_override
+from .tui_app import cmd_tui
+from .cli_commands import (
+    cmd_completion,
+    cmd_config,
+    cmd_connections,
+    cmd_gateway,
+    cmd_help,
+    cmd_logs,
+    cmd_memory,
+    cmd_schedule,
+    cmd_setup,
+    cmd_status,
+    cmd_tasks,
+    cmd_tools,
+    cmd_update,
+)
 
 
 def _utf8_stdio() -> None:
@@ -1138,14 +1155,118 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_ui_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--no-color", action="store_true", dest="no_color",
+                        default=argparse.SUPPRESS, help="disable colored output")
+    parser.add_argument("--quiet", action="store_true", dest="quiet",
+                        default=argparse.SUPPRESS, help="suppress non-essential human output")
+
+
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="kai", description="KAI — Arabic-first autonomous AI agent framework")
+    p = KaiArgumentParser(prog="kai", description="KAI — Arabic-first autonomous AI agent framework")
+    p._kai_root = True
     p.add_argument("--data-dir", default=None, help="KAI data directory (default: %%APPDATA%%\\KAI or ~/.kai)")
     p.add_argument("--workspace", default=None, help="Workspace folder the agent may work in")
+    p.add_argument("--no-color", action="store_true", dest="no_color", default=False,
+                   help="disable colored output")
+    p.add_argument("--quiet", action="store_true", dest="quiet", default=False,
+                   help="suppress non-essential human output")
     sub = p.add_subparsers(dest="command")
+
+    hlp = sub.add_parser("help", help="show help for a command")
+    hlp.add_argument("command_path", nargs="*", help="command path (e.g. config set)")
+    hlp.set_defaults(func=cmd_help)
 
     v = sub.add_parser("version", help="print version")
     v.set_defaults(func=cmd_version)
+
+    tui_p = sub.add_parser("tui", help="full-screen interactive KAI TUI (or --snapshot preview)")
+    tui_p.add_argument("--snapshot", action="store_true", help="render a static screen snapshot and exit (no TTY needed)")
+    tui_p.add_argument("--screen", choices=["dashboard", "chat", "tools"], default="dashboard",
+                       help="snapshot screen (default dashboard)")
+    tui_p.add_argument("--width", type=int, default=100, help="snapshot width in columns (default 100)")
+    tui_p.add_argument("--height", type=int, default=32, help="snapshot height in rows (default 32)")
+    tui_p.add_argument("--plain", action="store_true", help="snapshot without ANSI colors")
+    _add_ui_flags(tui_p)
+    tui_p.set_defaults(func=cmd_tui)
+
+    st = sub.add_parser("status", help="show KAI status dashboard (read-only)")
+    st.add_argument("--json", action="store_true", dest="status_json", default=False, help="print clean JSON")
+    _add_ui_flags(st)
+    st.set_defaults(func=cmd_status)
+
+    su = sub.add_parser("setup", help="check Ollama/models and choose a default model")
+    su.add_argument("--check", action="store_true", help="check only; write nothing")
+    su.add_argument("--model", default=None, help="non-interactive model: PROVIDER:MODEL (or MODEL for Ollama)")
+    su.add_argument("--json", action="store_true", dest="setup_json", default=False, help="print clean JSON")
+    _add_ui_flags(su)
+    su.set_defaults(func=cmd_setup)
+
+    tl = sub.add_parser("tools", help="list registered tools and permissions")
+    tl.add_argument("tools_action", nargs="?", choices=["list"], default="list", help="action: list")
+    tl.add_argument("--json", action="store_true", dest="tools_json", default=False, help="print clean JSON")
+    _add_ui_flags(tl)
+    tl.set_defaults(func=cmd_tools)
+
+    mem = sub.add_parser("memory", help="memory stats, search and list")
+    mem.add_argument("memory_action", nargs="?", choices=["stats", "search", "list"], default="stats", help="action: stats, search or list")
+    mem.add_argument("query", nargs="?", default=None, help="search query text")
+    mem.add_argument("--limit", type=int, default=20, help="maximum results (1-50)")
+    mem.add_argument("--kind", default=None, help="filter by memory kind")
+    mem.add_argument("--scope", default=None, help="filter by scope: global, project or session")
+    mem.add_argument("--json", action="store_true", dest="memory_json", default=False, help="print clean JSON")
+    _add_ui_flags(mem)
+    mem.set_defaults(func=cmd_memory)
+
+    tk = sub.add_parser("tasks", help="list real scheduled tasks")
+    tk.add_argument("tasks_action", nargs="?", choices=["list"], default="list", help="action: list")
+    tk.add_argument("--json", action="store_true", dest="tasks_json", default=False, help="print clean JSON")
+    _add_ui_flags(tk)
+    tk.set_defaults(func=cmd_tasks)
+
+    sch = sub.add_parser("schedule", help="show real task schedules")
+    sch.add_argument("schedule_action", nargs="?", choices=["list"], default="list", help="action: list")
+    sch.add_argument("--json", action="store_true", dest="schedule_json", default=False, help="print clean JSON")
+    _add_ui_flags(sch)
+    sch.set_defaults(func=cmd_schedule)
+
+    cn = sub.add_parser("connections", help="show connections/channels status")
+    cn.add_argument("connections_action", nargs="?", choices=["status"], default="status", help="action: status")
+    cn.add_argument("--json", action="store_true", dest="connections_json", default=False, help="print clean JSON")
+    _add_ui_flags(cn)
+    cn.set_defaults(func=cmd_connections)
+
+    gw = sub.add_parser("gateway", help="show local gateway status")
+    gw.add_argument("gateway_action", nargs="?", choices=["status"], default="status", help="action: status")
+    gw.add_argument("--json", action="store_true", dest="gateway_json", default=False, help="print clean JSON")
+    _add_ui_flags(gw)
+    gw.set_defaults(func=cmd_gateway)
+
+    cfg = sub.add_parser("config", help="show, get or set settings")
+    cfg.add_argument("config_action", nargs="?", choices=["show", "get", "set"], default="show", help="action: show, get or set")
+    cfg.add_argument("key", nargs="?", default=None, help="setting key")
+    cfg.add_argument("value", nargs="?", default=None, help="new value for set")
+    cfg.add_argument("--json", action="store_true", dest="config_json", default=False, help="print clean JSON")
+    _add_ui_flags(cfg)
+    cfg.set_defaults(func=cmd_config)
+
+    lg = sub.add_parser("logs", help="show recent local KAI logs")
+    lg.add_argument("--lines", type=int, default=50, help="number of trailing lines (1-500)")
+    lg.add_argument("--json", action="store_true", dest="logs_json", default=False, help="print clean JSON")
+    _add_ui_flags(lg)
+    lg.set_defaults(func=cmd_logs)
+
+    up = sub.add_parser("update", help="check for KAI updates (no automatic install)")
+    up.add_argument("--check", action="store_true", help="check only; never installs")
+    up.add_argument("--json", action="store_true", dest="update_json", default=False, help="print clean JSON")
+    _add_ui_flags(up)
+    up.set_defaults(func=cmd_update)
+
+    comp = sub.add_parser("completion", help="generate shell completion (powershell|bash|zsh)")
+    comp.add_argument("shell", help="powershell, bash or zsh")
+    comp.add_argument("--json", action="store_true", dest="completion_json", default=False, help="print script as JSON")
+    _add_ui_flags(comp)
+    comp.set_defaults(func=cmd_completion)
 
     d = sub.add_parser("doctor", help="check installation, database and Ollama")
     d.add_argument("--json", action="store_true")
@@ -1406,12 +1527,30 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     _utf8_stdio()
+    raw = list(sys.argv[1:] if argv is None else argv)
+    no_color_flag = "--no-color" in raw
+    quiet_flag = "--quiet" in raw
+    parse_argv = [item for item in raw if item not in ("--no-color", "--quiet")]
+    set_no_color_override(True if no_color_flag else None)
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(parse_argv)
+    args.no_color = bool(no_color_flag or getattr(args, "no_color", False))
+    args.quiet = bool(quiet_flag or getattr(args, "quiet", False))
+    args._parser = parser
     if not getattr(args, "func", None):
+        from .tui_app import _tui_can_run_interactive
+        if _tui_can_run_interactive():
+            return int(cmd_tui(args))
         parser.print_help()
         return 0
-    return int(args.func(args) or 0)
+    try:
+        return int(args.func(args) or 0)
+    except KeyboardInterrupt:
+        try:
+            print()
+        except Exception:
+            pass
+        return 130
 
 
 if __name__ == "__main__":

@@ -663,6 +663,33 @@ class PlanStore:
                 return None
         return self.get_goal(goal_id)
 
+    def update_goal_details(self, goal_id: int, *, goal: Any = None,
+                            done_criteria: Any = None) -> dict[str, Any] | None:
+        """Update a goal's text/criteria (used by TUI /subgoal) with validation."""
+        if self.get_goal(goal_id) is None:
+            return None
+        fields: list[str] = []
+        params: list[Any] = []
+        if goal is not None:
+            if not isinstance(goal, str) or not (1 <= len(goal.strip()) <= 2000):
+                raise GoalValidationError("goal must be 1-2000 characters")
+            fields.append("goal=?")
+            params.append(goal.strip())
+        if done_criteria is not None:
+            if not isinstance(done_criteria, str) or not (1 <= len(done_criteria.strip()) <= 2000):
+                raise GoalValidationError("done_criteria must be 1-2000 characters")
+            fields.append("done_criteria=?")
+            params.append(done_criteria.strip())
+        if not fields:
+            return self.get_goal(goal_id)
+        fields.append("updated_at=?")
+        params.append(time.time())
+        params.append(int(goal_id))
+        with self._lock:
+            self._conn.execute(f"UPDATE goal_runs SET {', '.join(fields)} WHERE id=?", params)
+            self._conn.commit()
+        return self.get_goal(goal_id)
+
     def add_goal_round(self, goal_id: int, *, round_no: int | None = None, approach: str = "direct",
                        prompt: str = "", output: str = "", evidence_status: str = "", ok: bool = False,
                        failure_signature: str = "", tokens: int = 0, seconds: float = 0.0,
