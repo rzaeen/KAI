@@ -6,9 +6,10 @@ import {
 import { api } from "../api";
 import { useI18n, type Key } from "../i18n";
 import type {
-  ConnectionInfo, ConnectionTestResult, ConnectionUpdate, PendingConnectionRequest,
+  ChannelStatus, ConnectionInfo, ConnectionTestResult, ConnectionUpdate, PendingConnectionRequest,
 } from "../types";
 import { ErrorState, Modal, SkeletonCards, Spinner } from "../components/ui";
+import ChannelCard from "./ChannelCard";
 
 type Notify = (msg: string, isError?: boolean) => void;
 type BusyAction = null | "toggle" | "save" | "disconnect";
@@ -546,7 +547,11 @@ export default function ConnectionsPanel({ notify }: { notify: Notify }) {
   const [connections, setConnections] = useState<ConnectionInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [channels, setChannels] = useState<ChannelStatus[]>([]);
+  const [channelsLoading, setChannelsLoading] = useState(false);
+  const [channelsError, setChannelsError] = useState("");
   const pollInFlight = useRef(false);
+  const hasChannelApi = typeof api.channels === "function";
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -561,7 +566,27 @@ export default function ConnectionsPanel({ notify }: { notify: Notify }) {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  const loadChannels = useCallback(async (silent = false) => {
+    if (typeof api.channels !== "function") return;
+    if (!silent) setChannelsLoading(true);
+    try {
+      const data = await api.channels();
+      setChannels(Array.isArray(data.channels) ? data.channels : []);
+      if (!silent) setChannelsError("");
+    } catch (e) {
+      if (!silent) setChannelsError((e as Error).message);
+    } finally {
+      if (!silent) setChannelsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); void loadChannels(); }, [load, loadChannels]);
+
+  const updateUnifiedChannel = useCallback((updated: ChannelStatus) => {
+    setChannels((prev) => prev.some((item) => item.id === updated.id)
+      ? prev.map((item) => item.id === updated.id ? updated : item)
+      : [...prev, updated]);
+  }, []);
 
   const shouldPoll = connections.some((conn) => conn.id === "telegram" && conn.available && conn.enabled);
   useEffect(() => {
@@ -584,6 +609,8 @@ export default function ConnectionsPanel({ notify }: { notify: Notify }) {
   const available = connections.filter((conn) => conn.available);
   const upcoming = connections.filter((conn) => !conn.available);
   const hasAny = connections.length > 0;
+  const extraChannels = channels.filter((channel) => channel.available && channel.id !== "telegram");
+  const extraChannelIds = new Set(extraChannels.map((channel) => channel.id));
 
   return (
     <div className="panel-scroll">
@@ -594,7 +621,7 @@ export default function ConnectionsPanel({ notify }: { notify: Notify }) {
             <p className="panel-sub">{t("connectionsSub")}</p>
           </div>
           <div className="panel-actions">
-            <button type="button" className="btn" onClick={() => load()} disabled={loading} aria-label={t("refresh")}>
+            <button type="button" className="btn" onClick={() => { void load(); void loadChannels(); }} disabled={loading || channelsLoading} aria-label={t("refresh")}>
               <RefreshCw size={15} className={loading ? "spin" : ""} aria-hidden="true" /> {t("refresh")}
             </button>
           </div>
@@ -622,7 +649,7 @@ export default function ConnectionsPanel({ notify }: { notify: Notify }) {
               <div className="conn-grid">
                 {available.map((conn) => conn.id === "telegram" ? (
                   <TelegramCard key={conn.id} conn={conn} onUpdate={updateConnection} notify={notify} />
-                ) : (
+                ) : extraChannelIds.has(conn.id) ? null : (
                   <article key={conn.id} className="card conn-card" aria-labelledby={`conn-${conn.id}-heading`}>
                     <div className="conn-card-head">
                       <div className="conn-card-icon" aria-hidden="true"><Link2 size={20} /></div>
@@ -636,6 +663,45 @@ export default function ConnectionsPanel({ notify }: { notify: Notify }) {
                   </article>
                 ))}
               </div>
+            )}
+
+            {hasChannelApi && (
+              <section className="channels-unified-section" aria-labelledby="unified-channels-heading">
+                <h2 id="unified-channels-heading" className="conn-coming-section-title">
+                  <ShieldCheck size={17} aria-hidden="true" /> {t("chAdditionalTitle")}
+                </h2>
+                <p className="conn-coming-hint">{t("chAdditionalSub")}</p>
+                {channelsLoading && channels.length === 0 ? (
+                  <SkeletonCards count={2} lines={2} />
+                ) : channelsError && channels.length === 0 ? (
+                  <ErrorState message={channelsError} onRetry={() => { void loadChannels(); }} />
+                ) : (
+                  <>
+                    {channelsError && (
+                      <div style={{ marginBottom: "0.8rem" }}>
+                        <ErrorState message={channelsError} onRetry={() => { void loadChannels(); }} />
+                      </div>
+                    )}
+                    {extraChannels.length === 0 ? (
+                      <div className="empty-state">
+                        <ShieldCheck size={26} aria-hidden="true" />
+                        <span>{t("chNoChannels")}</span>
+                      </div>
+                    ) : (
+                      <div className="conn-grid channels-grid">
+                        {extraChannels.map((channel) => (
+                          <ChannelCard
+                            key={channel.id}
+                            channel={channel}
+                            notify={notify}
+                            onUpdated={updateUnifiedChannel}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
             )}
 
             {upcoming.length > 0 && (

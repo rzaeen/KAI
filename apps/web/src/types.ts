@@ -134,6 +134,24 @@ export interface ProviderInfo {
   models: string[];
   enabled: boolean;
   requires_key: boolean;
+  key_count?: number;
+  last4?: string[];
+}
+
+export interface ProviderStatus {
+  id: string;
+  configured: boolean;
+  key_count: number;
+  last4: string[];
+}
+
+export interface ProvidersStatusResponse {
+  providers: ProviderStatus[];
+}
+
+export interface ProviderKeyResponse {
+  provider?: ProviderInfo | Record<string, unknown>;
+  status?: ProvidersStatusResponse;
 }
 
 export interface ModelsResponse {
@@ -712,6 +730,16 @@ export interface Settings {
   routing_enabled?: boolean;
   routing_chains?: Partial<RoutingChains>;
   memory_recall_tokens?: number;
+  context_compression?: boolean;
+  context_compression_ratio?: number;
+  context_keep_recent?: number;
+  model_fallback?: string[];
+  subagent_profiles?: Record<string, SubagentProfile>;
+  subagent_auto_resume?: boolean;
+  learning_loop_enabled?: boolean;
+  memory_nudges?: boolean;
+  memory_nudge_interval?: number;
+  session_summaries?: boolean;
   active_provider?: string;
   active_model?: string;
   auto_approve: string[];
@@ -901,4 +929,223 @@ export interface PluginMutationResponse {
   last_error?: string | null;
   valid?: boolean;
   errors?: string[];
+}
+
+export interface SubagentProfile {
+  provider?: string;
+  model?: string;
+  max_steps?: number;
+  max_seconds?: number;
+  max_tool_calls?: number;
+  max_tokens?: number;
+  temperature?: number;
+  max_output_tokens?: number;
+}
+
+export interface LearningStatus {
+  learning_loop_enabled: boolean;
+  memory_nudges: boolean;
+  session_summaries: boolean;
+  pending_memory_reviews: number;
+  pending_skill_drafts: number;
+}
+
+export interface SkillDraft {
+  id: number;
+  name: string;
+  base_skill?: string;
+  kind: "new" | "improvement" | string;
+  description?: string;
+  instructions?: string;
+  tags?: string;
+  status: "pending" | "approved" | "refused" | string;
+  source_session_id?: string;
+  source_run_id?: string;
+  reason?: string;
+  reviewer?: string;
+  created_at?: number;
+  decided_at?: number | null;
+}
+
+export interface SkillDraftActivation {
+  ok: boolean;
+  skill?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface SkillDraftDecisionResponse {
+  draft: SkillDraft;
+  activation?: SkillDraftActivation | null;
+}
+
+export interface SkillDraftsResponse {
+  drafts: SkillDraft[];
+  skill_drafts?: SkillDraft[];
+}
+
+export interface ApprovalLease {
+  id: number;
+  tool: string;
+  session_id: string;
+  level: "write" | "execute" | string;
+  reason?: string;
+  created_by?: string;
+  created_at: number;
+  expires_at: number;
+  revoked_at?: number | null;
+  active?: boolean;
+}
+
+export interface ApprovalLeaseCreatePayload {
+  tool: string;
+  session_id: string;
+  level: "write" | "execute";
+  ttl_seconds: number;
+  reason?: string;
+}
+
+export interface ApprovalLeasesResponse {
+  leases: ApprovalLease[];
+}
+
+export interface ApprovalLeaseCreateResponse {
+  lease?: ApprovalLease;
+  [key: string]: unknown;
+}
+
+export interface ApprovalLeaseMutationResponse {
+  revoked: boolean | number;
+  lease?: ApprovalLease;
+}
+
+export interface PairingIssuePayload {
+  user_id: number;
+  chat_id?: number;
+  ttl_seconds: number;
+}
+
+export interface PairingIssued {
+  id: number;
+  platform: string;
+  user_id: number;
+  chat_id: number | null;
+  code: string;
+  created_at: number;
+  expires_at: number;
+  ttl_seconds?: number;
+}
+
+export interface PairingCode {
+  id: number;
+  platform: string;
+  user_id: number;
+  chat_id: number | null;
+  created_at: number;
+  expires_at: number;
+  expired: boolean;
+  used: boolean;
+  revoked: boolean;
+}
+
+export interface PairingCodesResponse {
+  codes: PairingCode[];
+}
+
+export interface ChannelSecretInfo {
+  set: boolean;
+  last4: string;
+}
+
+export interface ChannelStatus {
+  id: string;
+  name: string;
+  description: string;
+  available: boolean;
+  configured?: boolean;
+  configured_enabled?: boolean;
+  enabled?: boolean;
+  running?: boolean;
+  token_set?: boolean;
+  last4?: string;
+  secrets?: Record<string, ChannelSecretInfo>;
+  errors?: string[];
+  pending_requests?: unknown[];
+  last_error?: string | null;
+  bot_profile_id?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ChannelsResponse {
+  channels: ChannelStatus[];
+}
+
+export interface ChannelResponse {
+  channel: ChannelStatus;
+}
+
+export interface ChannelTestResult {
+  ok: boolean;
+  id?: string;
+  message?: string;
+  error?: string | null;
+  latency_ms?: number | null;
+  details?: Record<string, unknown>;
+}
+
+export interface ChannelSendResponse {
+  ok: boolean;
+  message_id?: string | null;
+}
+
+export interface MediaCapabilityConfig {
+  base_url: string;
+  model: string;
+  mime: string;
+  timeout: number;
+  api_key_set: boolean;
+  api_key_last4: string;
+  configured: boolean;
+  size?: string;
+  voice?: string;
+  language?: string;
+}
+
+export interface MediaConfigResponse {
+  media: {
+    image: MediaCapabilityConfig;
+    tts: MediaCapabilityConfig;
+    stt: MediaCapabilityConfig;
+  };
+}
+
+export interface MediaConfigPayload {
+  image?: Record<string, unknown>;
+  tts?: Record<string, unknown>;
+  stt?: Record<string, unknown>;
+}
+
+export interface MediaOperationResult {
+  ok: boolean;
+  error?: string | null;
+  output?: string;
+  path?: string;
+  relative_path?: string;
+  name?: string;
+  mime?: string;
+  bytes?: number;
+  metadata?: Record<string, unknown>;
+  text?: string;
+  [key: string]: unknown;
+}
+
+export interface MediaFileInfo {
+  name: string;
+  relative_path: string;
+  size: number;
+  modified_at: number;
+  mime: string;
+}
+
+export interface MediaFilesResponse {
+  files: MediaFileInfo[];
 }

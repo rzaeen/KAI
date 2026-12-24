@@ -202,3 +202,142 @@ describe("Hermes parity API contracts", () => {
     }
   });
 });
+
+describe("Batch A provider, learning, lease and pairing API contracts", () => {
+  it("calls the real endpoints with expected methods, bodies and encoded ids", async () => {
+    localStorage.clear();
+    const calls: { url: string; init: RequestInit }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init || {} });
+      return new Response(JSON.stringify({ providers: [] }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      await api.providersStatus();
+      await api.addProviderKey("openai", "sk-unit-test");
+      await api.removeProviderKey("openai", 2);
+      await api.learningStatus();
+      await api.learningDrafts("pending");
+      await api.skillDrafts();
+      await api.approveSkillDraft(7, "موافق");
+      await api.refuseSkillDraft(8, "غير مناسب");
+      await api.approvalLeases();
+      await api.approvalLeases(true);
+      await api.createApprovalLease({
+        tool: "file_manager", session_id: "s1", level: "write", ttl_seconds: 120, reason: "اختبار",
+      });
+      await api.revokeApprovalLease(5);
+      await api.revokeAllApprovalLeases("s1");
+      await api.revokeAllApprovalLeases();
+      await api.pairingCodes();
+      await api.pairingCodes(true);
+      await api.issuePairing({ user_id: 123, chat_id: -1001, ttl_seconds: 600 });
+      await api.revokePairing(3);
+
+      const urls = calls.map((call) => call.url);
+      expect(urls).toEqual([
+        "/api/providers/status",
+        "/api/providers/openai/keys",
+        "/api/providers/openai/keys/2",
+        "/api/learning/status",
+        "/api/learning/drafts?status=pending",
+        "/api/skills/drafts",
+        "/api/learning/drafts/7/approve",
+        "/api/learning/drafts/8/refuse",
+        "/api/approval-leases",
+        "/api/approval-leases?active_only=false",
+        "/api/approval-leases",
+        "/api/approval-leases/5",
+        "/api/approval-leases/revoke-all",
+        "/api/approval-leases/revoke-all",
+        "/api/pairing",
+        "/api/pairing?include_inactive=true",
+        "/api/pairing",
+        "/api/pairing/3",
+      ]);
+      expect(calls[1].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[1].init.body))).toEqual({ key: "sk-unit-test" });
+      expect(calls[2].init.method).toBe("DELETE");
+      expect(calls[6].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[6].init.body))).toEqual({ reason: "موافق" });
+      expect(JSON.parse(String(calls[7].init.body))).toEqual({ reason: "غير مناسب" });
+      expect(calls[10].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[10].init.body))).toEqual({
+        tool: "file_manager", session_id: "s1", level: "write", ttl_seconds: 120, reason: "اختبار",
+      });
+      expect(calls[11].init.method).toBe("DELETE");
+      expect(JSON.parse(String(calls[12].init.body))).toEqual({ session_id: "s1" });
+      expect(JSON.parse(String(calls[13].init.body))).toEqual({});
+      expect(JSON.parse(String(calls[16].init.body))).toEqual({ user_id: 123, chat_id: -1001, ttl_seconds: 600 });
+      expect(calls[17].init.method).toBe("DELETE");
+      for (const call of calls) {
+        if (call.init.body) {
+          expect((call.init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+        }
+      }
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+});
+
+describe("Batch B channels and media API contracts", () => {
+  it("calls unified channel and media endpoints with expected methods and bodies", async () => {
+    localStorage.clear();
+    const calls: { url: string; init: RequestInit }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init || {} });
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      await api.channels();
+      await api.updateChannel("discord", { bot_token: "x", enabled: true });
+      await api.testChannel("discord");
+      await api.testChannel("discord", "tok");
+      await api.sendChannelMessage("whatsapp", "1234", "مرحبا");
+      await api.mediaConfig();
+      await api.saveMediaConfig({ image: { base_url: "https://api.example.com/v1", model: "m" } });
+      await api.mediaFiles();
+      await api.generateMediaImage({ prompt: "cat", size: "512x512" });
+      await api.mediaTts({ text: "hi", voice: "nova", format: "mp3" });
+      await api.mediaStt({ path: "uploads/a.mp3", language: "ar" });
+
+      expect(calls.map((c) => c.url)).toEqual([
+        "/api/channels",
+        "/api/channels/discord",
+        "/api/channels/discord/test",
+        "/api/channels/discord/test",
+        "/api/channels/whatsapp/send",
+        "/api/media/config",
+        "/api/media/config",
+        "/api/media/files",
+        "/api/media/image",
+        "/api/media/tts",
+        "/api/media/stt",
+      ]);
+      expect(calls[1].init.method).toBe("PUT");
+      expect(JSON.parse(String(calls[1].init.body))).toEqual({ bot_token: "x", enabled: true });
+      expect(calls[2].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[2].init.body))).toEqual({});
+      expect(JSON.parse(String(calls[3].init.body))).toEqual({ token: "tok" });
+      expect(calls[4].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[4].init.body))).toEqual({ to: "1234", text: "مرحبا" });
+      expect(calls[6].init.method).toBe("PUT");
+      expect(JSON.parse(String(calls[6].init.body))).toEqual({ image: { base_url: "https://api.example.com/v1", model: "m" } });
+      expect(calls[8].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[8].init.body))).toEqual({ prompt: "cat", size: "512x512" });
+      expect(JSON.parse(String(calls[9].init.body))).toEqual({ text: "hi", voice: "nova", format: "mp3" });
+      expect(JSON.parse(String(calls[10].init.body))).toEqual({ path: "uploads/a.mp3", language: "ar" });
+      for (const call of calls) {
+        if (call.init.body) expect((call.init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+      }
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+});

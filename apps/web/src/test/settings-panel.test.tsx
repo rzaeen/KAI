@@ -131,7 +131,7 @@ describe("SettingsPanel groups and existing fields", () => {
     renderPanel();
 
     const tablist = screen.getByRole("tablist", { name: "أقسام الإعدادات" });
-    expect(within(tablist).getAllByRole("tab")).toHaveLength(8);
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(9);
     expect(within(tablist).getByRole("tab", { name: /عام/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("صحة النظام")).toBeInTheDocument();
     expect(screen.getByText("42%")).toBeInTheDocument();
@@ -175,7 +175,7 @@ describe("SettingsPanel groups and existing fields", () => {
     expect(screen.getByText("لا توجد أقسام مطابقة")).toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: "" } });
-    expect(screen.getAllByRole("tab")).toHaveLength(8);
+    expect(screen.getAllByRole("tab")).toHaveLength(9);
   });
 
   it("keeps numeric validation and saves existing security and agent fields", async () => {

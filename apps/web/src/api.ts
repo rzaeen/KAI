@@ -14,6 +14,12 @@ import type {
   SkillInstallPayload, SkillMutationResult, SkillsCatalogResponse, SkillsResponse, SkillStateResponse,
   SessionExportFormat, SessionExportResult, SessionImportResponse,
   SkillUpdatePayload, StoredMessage, SystemInfo, TaskInfo, ToolInfo,
+  ProvidersStatusResponse, ProviderKeyResponse,
+  LearningStatus, SkillDraftsResponse, SkillDraftDecisionResponse,
+  ApprovalLeaseCreatePayload, ApprovalLeasesResponse, ApprovalLeaseCreateResponse, ApprovalLeaseMutationResponse,
+  PairingIssuePayload, PairingIssued, PairingCodesResponse,
+  ChannelsResponse, ChannelResponse, ChannelTestResult, ChannelSendResponse,
+  MediaConfigPayload, MediaConfigResponse, MediaOperationResult, MediaFilesResponse,
 } from "./types";
 
 const isTauri = typeof location !== "undefined" && (location.protocol === "tauri:" || location.hostname === "tauri.localhost");
@@ -143,6 +149,39 @@ export const api = {
   saveProvider: (payload: { id: string; kind?: string; label?: string; base_url?: string; api_key?: string; models?: string[]; enabled?: boolean }) => request<{ provider: unknown }>("/api/providers", { method: "POST", body: JSON.stringify(payload) }),
   deleteProvider: (id: string) => request<{ deleted: boolean }>(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE" }),
   testProvider: (id: string) => request<{ ok: boolean; message: string; latency_ms: number | null; provider: string }>(`/api/providers/${encodeURIComponent(id)}/test`, { method: "POST" }),
+  providersStatus: () => request<ProvidersStatusResponse>("/api/providers/status"),
+  addProviderKey: (id: string, key: string) => request<ProviderKeyResponse>(`/api/providers/${encodeURIComponent(id)}/keys`, {
+    method: "POST",
+    body: JSON.stringify({ key }),
+  }),
+  removeProviderKey: (id: string, index: number) => request<ProviderKeyResponse>(`/api/providers/${encodeURIComponent(id)}/keys/${encodeURIComponent(String(index))}`, { method: "DELETE" }),
+  learningStatus: () => request<LearningStatus>("/api/learning/status"),
+  learningDrafts: (status?: string) => request<SkillDraftsResponse>(`/api/learning/drafts${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  skillDrafts: (status?: string) => request<SkillDraftsResponse>(`/api/skills/drafts${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+  approveSkillDraft: (id: number | string, reason: string) => request<SkillDraftDecisionResponse>(`/api/learning/drafts/${encodeURIComponent(String(id))}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  }),
+  refuseSkillDraft: (id: number | string, reason: string) => request<SkillDraftDecisionResponse>(`/api/learning/drafts/${encodeURIComponent(String(id))}/refuse`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  }),
+  approvalLeases: (includeInactive: boolean = false) => request<ApprovalLeasesResponse>(`/api/approval-leases${includeInactive ? "?active_only=false" : ""}`),
+  createApprovalLease: (payload: ApprovalLeaseCreatePayload) => request<ApprovalLeaseCreateResponse>("/api/approval-leases", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  revokeApprovalLease: (id: number) => request<ApprovalLeaseMutationResponse>(`/api/approval-leases/${encodeURIComponent(String(id))}`, { method: "DELETE" }),
+  revokeAllApprovalLeases: (sessionId?: string) => request<{ revoked: number }>("/api/approval-leases/revoke-all", {
+    method: "POST",
+    body: JSON.stringify(sessionId ? { session_id: sessionId } : {}),
+  }),
+  pairingCodes: (includeInactive: boolean = false) => request<PairingCodesResponse>(`/api/pairing${includeInactive ? "?include_inactive=true" : ""}`),
+  issuePairing: (payload: PairingIssuePayload) => request<PairingIssued>("/api/pairing", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  revokePairing: (id: number) => request<{ revoked: boolean }>(`/api/pairing/${encodeURIComponent(String(id))}`, { method: "DELETE" }),
   memories: (kind?: string, scope?: string) => {
     const params = new URLSearchParams();
     if (kind) params.set("kind", kind);
@@ -203,6 +242,37 @@ export const api = {
   createSkill: (payload: { name: string; description: string; instructions: string; version?: string; tools?: string[]; dependencies?: string[] }) => request<{ skill: SkillFull }>("/api/skills", { method: "POST", body: JSON.stringify(payload) }),
   deleteSkill: (name: string, path?: string) => request<{ deleted: boolean }>(`/api/skills/${encodeURIComponent(name)}${skillTargetQuery(path)}`, { method: "DELETE" }),
   connections: () => request<ConnectionsResponse>("/api/connections"),
+  channels: () => request<ChannelsResponse>("/api/channels"),
+  updateChannel: (id: string, payload: Record<string, unknown>) => request<ChannelResponse>(`/api/channels/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  }),
+  testChannel: (id: string, token?: string) => request<ChannelTestResult>(`/api/channels/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+    body: JSON.stringify(token ? { token } : {}),
+  }),
+  sendChannelMessage: (id: string, to: string, text: string) => request<ChannelSendResponse>(`/api/channels/${encodeURIComponent(id)}/send`, {
+    method: "POST",
+    body: JSON.stringify({ to, text }),
+  }),
+  mediaConfig: () => request<MediaConfigResponse>("/api/media/config"),
+  saveMediaConfig: (payload: MediaConfigPayload) => request<MediaConfigResponse>("/api/media/config", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  }),
+  mediaFiles: () => request<MediaFilesResponse>("/api/media/files"),
+  generateMediaImage: (payload: { prompt: string; size?: string }) => request<MediaOperationResult>("/api/media/image", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  mediaTts: (payload: { text: string; voice?: string; format?: string }) => request<MediaOperationResult>("/api/media/tts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
+  mediaStt: (payload: { path: string; language?: string }) => request<MediaOperationResult>("/api/media/stt", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  }),
   bots: () => request<BotsResponse>("/api/bots"),
   botTemplates: () => request<BotTemplatesResponse>("/api/bots/templates"),
   bot: (id: string) => request<BotResponse>(`/api/bots/${encodeURIComponent(id)}`),

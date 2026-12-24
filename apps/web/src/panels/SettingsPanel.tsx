@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  Activity, AlertTriangle, AlignJustify, Check, Cpu, Database, Eye, FolderInput, GitBranch, HardDrive, Info, Keyboard,
-  Languages, List, MessageSquarePlus, Monitor, Moon, Palette, PanelLeftClose, RotateCcw, Save,
-  Search, Settings as SettingsIcon, Shield, SlidersHorizontal, Sparkles, Sun, X, type LucideIcon,
+  Activity, AlertTriangle, AlignJustify, ArrowDown, ArrowUp, Check, Cpu, Database, Eye, FolderInput, GitBranch, HardDrive,
+  Info, KeyRound, Keyboard, Languages, List, MessageSquarePlus, Monitor, Moon, Palette, PanelLeftClose, Plus,
+  RotateCcw, Save, Search, Settings as SettingsIcon, Shield, SlidersHorizontal, Sparkles, Sun, Trash2, X, type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n, type Lang } from "../i18n";
 import type {
-  AppearanceSettings, ModelEntry, RoutePreviewResponse, RouteTaskClass, Settings, SystemInfo,
+  AppearanceSettings, ModelEntry, ProviderInfo, RoutePreviewResponse, RouteTaskClass, Settings, SystemInfo,
 } from "../types";
 import {
   ACCENT_NAMES, FONT_SCALES, SIDEBAR_DENSITIES, THEME_PREFERENCES, applyAppearance, normalizeAppearance,
@@ -16,13 +16,19 @@ import {
   ROUTING_TASKS, normalizeRoutingChains, normalizeRoutingEnabled, parseAllRoutingChains,
   parseRoutingChainInput, routeClassDescriptionKey, routeClassLabel, routingChainsToText,
 } from "../lib/routing";
+import {
+  CONTEXT_DEFAULTS, CONTEXT_KEEP_MAX, CONTEXT_KEEP_MIN, CONTEXT_RATIO_MAX, CONTEXT_RATIO_MIN,
+  MAX_MODEL_FALLBACK, isValidContextRatio, isValidKeepRecent, normalizeContextSettings,
+  normalizeModelFallback, parseModelRef,
+} from "../lib/featureSettings";
 import { Spinner } from "../components/ui";
 import IconTile from "../components/IconTile";
 import { KaiMark } from "../components/Brand";
+import ProviderKeysSection from "./ProviderKeysSection";
 
 type Notify = (msg: string, isError?: boolean) => void;
 
-export type SettingsGroup = "general" | "appearance" | "routing" | "agent" | "security" | "data" | "shortcuts" | "about";
+export type SettingsGroup = "general" | "appearance" | "routing" | "providers" | "agent" | "security" | "data" | "shortcuts" | "about";
 
 interface Props {
   settings: Settings | null;
@@ -34,6 +40,7 @@ interface Props {
   group?: SettingsGroup;
   onGroupChange?: (group: SettingsGroup) => void;
   models?: ModelEntry[];
+  providers?: ProviderInfo[];
   onOpenDesign?: () => void;
   onOpenImport?: () => void;
 }
@@ -53,6 +60,7 @@ const NUM_RULES: Record<NumKey, { min: number; max: number; integer: boolean }> 
 function snapshot(s: Settings): string {
   const appearance = normalizeAppearance(s);
   const routingChains = normalizeRoutingChains(s.routing_chains);
+  const context = normalizeContextSettings(s as Record<string, unknown>);
   return JSON.stringify([
     s.language,
     appearance.theme, appearance.accent, appearance.font_scale, appearance.sidebar_density, appearance.reduce_motion,
@@ -61,6 +69,8 @@ function snapshot(s: Settings): string {
     [...(s.auto_approve || [])].sort(),
     Number(s.max_steps), Number(s.max_seconds), Number(s.max_tool_calls), Number(s.max_tokens),
     Number(s.temperature), Number(s.max_output_tokens), Number(s.max_context_tokens),
+    context.context_compression, context.context_compression_ratio, context.context_keep_recent,
+    normalizeModelFallback(s.model_fallback),
   ]);
 }
 
@@ -72,7 +82,7 @@ interface GroupDef {
 }
 
 export default function SettingsPanel({
-  settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange, models, onOpenDesign, onOpenImport,
+  settings, system, workspace, dataDir, onSaved, notify, group: groupProp, onGroupChange, models, providers = [], onOpenDesign, onOpenImport,
 }: Props) {
   const { t, setLang } = useI18n();
   const [draft, setDraft] = useState<Settings | null>(settings);
@@ -92,6 +102,8 @@ export default function SettingsPanel({
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewResult, setPreviewResult] = useState<RoutePreviewResponse | null>(null);
   const [previewError, setPreviewError] = useState("");
+  const [fallbackInput, setFallbackInput] = useState("");
+  const [fallbackError, setFallbackError] = useState("");
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const tRef = useRef(t);
@@ -114,8 +126,12 @@ export default function SettingsPanel({
       keywords: "routing توجيه chains سلاسل models نماذج chat research code tools-heavy summarize معاينة preview",
     },
     {
+      id: "providers", label: t("settingsGroupProviders"), icon: KeyRound,
+      keywords: "models providers connections keys api مفاتيح مزودين نماذج اتصالات احتياط fallback key rotation",
+    },
+    {
       id: "agent", label: t("settingsGroupAgent"), icon: Sparkles,
-      keywords: "agent وكيل behaviour سلوك steps خطوات seconds ثواني tool calls أدوات tokens رموز temperature إبداع context سياق",
+      keywords: "agent وكيل behaviour سلوك steps خطوات seconds ثواني tool calls أدوات tokens رموز temperature إبداع context سياق compression ضغط ratio نسبة",
     },
     {
       id: "security", label: t("settingsGroupSecurity"), icon: Shield,
@@ -165,6 +181,8 @@ export default function SettingsPanel({
     setRoutingText(routingChainsToText(settings?.routing_chains));
     setPreviewResult(null);
     setPreviewError("");
+    setFallbackInput("");
+    setFallbackError("");
     if (settings) applyAppearance(settings);
   }, [settings]);
 
@@ -202,7 +220,7 @@ export default function SettingsPanel({
   }, []);
 
   useEffect(() => {
-    if (activeGroup !== "routing" || modelsLoaded || modelsFetchRef.current) return;
+    if ((activeGroup !== "routing" && activeGroup !== "providers") || modelsLoaded || modelsFetchRef.current) return;
     if (models && models.length > 0) {
       setAvailableModels(models);
       setModelsLoaded(true);
@@ -226,6 +244,12 @@ export default function SettingsPanel({
   }, [draft, t]);
 
   const appearance = useMemo<AppearanceSettings>(() => normalizeAppearance(draft), [draft]);
+  const contextSettings = useMemo(() => normalizeContextSettings(draft as Record<string, unknown> | null), [draft]);
+  const contextRatioValue = draft?.context_compression_ratio ?? contextSettings.context_compression_ratio;
+  const contextKeepValue = draft?.context_keep_recent ?? contextSettings.context_keep_recent;
+  const contextRatioInvalid = !isValidContextRatio(contextRatioValue);
+  const contextKeepInvalid = !isValidKeepRecent(contextKeepValue);
+  const fallbackRefs = useMemo(() => normalizeModelFallback(draft?.model_fallback), [draft]);
   const routingParsed = useMemo(() => {
     const out = {} as Record<RouteTaskClass, { models: string[]; invalid: string[]; tooMany: boolean }>;
     for (const task of ROUTING_TASKS) out[task] = parseRoutingChainInput(routingText[task] || "");
@@ -252,7 +276,7 @@ export default function SettingsPanel({
     return out;
   }, [availableModels]);
   const dirty = Boolean(draft && settings && (snapshot(draft) !== snapshot(settings) || routingTextDirty));
-  const hasErrors = Object.keys(errors).length > 0 || routingHasErrors;
+  const hasErrors = Object.keys(errors).length > 0 || routingHasErrors || contextRatioInvalid || contextKeepInvalid;
 
   if (!draft) {
     return (
@@ -309,6 +333,52 @@ export default function SettingsPanel({
     markTouched();
   };
 
+  const updateContext = (patch: Partial<{ context_compression: boolean; context_compression_ratio: number; context_keep_recent: number }>) => {
+    setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+    markTouched();
+  };
+
+  const addFallbackRef = () => {
+    const raw = fallbackInput.trim();
+    if (!raw) {
+      setFallbackError(t("providerModelFallbackInvalid"));
+      return;
+    }
+    const ref = parseModelRef(raw);
+    if (!ref) {
+      setFallbackError(t("providerModelFallbackInvalid"));
+      return;
+    }
+    if (fallbackRefs.includes(ref)) {
+      setFallbackError(t("providerModelFallbackDuplicate"));
+      return;
+    }
+    if (fallbackRefs.length >= MAX_MODEL_FALLBACK) {
+      setFallbackError(t("providerModelFallbackLimit"));
+      return;
+    }
+    setDraft({ ...draft, model_fallback: [...fallbackRefs, ref] });
+    setFallbackInput("");
+    setFallbackError("");
+    markTouched();
+  };
+
+  const removeFallbackRef = (index: number) => {
+    setDraft({ ...draft, model_fallback: fallbackRefs.filter((_, idx) => idx !== index) });
+    setFallbackError("");
+    markTouched();
+  };
+
+  const moveFallbackRef = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= fallbackRefs.length) return;
+    const next = [...fallbackRefs];
+    [next[index], next[target]] = [next[target], next[index]];
+    setDraft({ ...draft, model_fallback: next });
+    setFallbackError("");
+    markTouched();
+  };
+
   const runPreview = async () => {
     const text = previewText.trim();
     if (!text || previewBusy) return;
@@ -337,6 +407,8 @@ export default function SettingsPanel({
     setSaveError("");
     setPreviewResult(null);
     setPreviewError("");
+    setFallbackInput("");
+    setFallbackError("");
     applyAppearance(settings);
     if (settings.language === "ar" || settings.language === "en") setLang(settings.language);
   };
@@ -367,6 +439,10 @@ export default function SettingsPanel({
         temperature: Number(draft.temperature),
         max_output_tokens: Number(draft.max_output_tokens),
         max_context_tokens: Number(draft.max_context_tokens),
+        context_compression: Boolean(draft.context_compression ?? contextSettings.context_compression),
+        context_compression_ratio: Number(draft.context_compression_ratio ?? contextSettings.context_compression_ratio),
+        context_keep_recent: Number(draft.context_keep_recent ?? contextSettings.context_keep_recent),
+        model_fallback: fallbackRefs,
       });
       const merged: Settings = { ...draft, ...(res?.settings || {}) };
       const mergedAppearance = normalizeAppearance(merged);
@@ -377,8 +453,15 @@ export default function SettingsPanel({
       merged.reduce_motion = mergedAppearance.reduce_motion;
       merged.routing_enabled = normalizeRoutingEnabled(merged.routing_enabled ?? sentRoutingEnabled);
       merged.routing_chains = normalizeRoutingChains(merged.routing_chains ?? sentRoutingChains);
+      const mergedContext = normalizeContextSettings(merged as Record<string, unknown>);
+      merged.context_compression = mergedContext.context_compression;
+      merged.context_compression_ratio = mergedContext.context_compression_ratio;
+      merged.context_keep_recent = mergedContext.context_keep_recent;
+      merged.model_fallback = Array.isArray(merged.model_fallback) ? normalizeModelFallback(merged.model_fallback) : fallbackRefs;
       if (merged.language !== "ar" && merged.language !== "en") merged.language = draft.language;
       setDraft(merged);
+      setFallbackInput("");
+      setFallbackError("");
       setRoutingText(routingChainsToText(merged.routing_chains));
       setTouched(false);
       setPreviewResult(null);
@@ -968,19 +1051,179 @@ export default function SettingsPanel({
                   </>
                 )}
 
+                {activeGroup === "providers" && (
+                  <>
+                    <section className="card settings-card" aria-labelledby={`${uid}-providers-keys-title`}>
+                      {sectionHead(KeyRound, t("providersKeysTitle"), t("providersKeysHint"), `${uid}-providers-keys-title`)}
+                      <ProviderKeysSection providers={providers} notify={notify} />
+                    </section>
+
+                    <section className="card settings-card" aria-labelledby={`${uid}-fallback-title`}>
+                      {sectionHead(GitBranch, t("providerModelFallbackTitle"), t("providerModelFallbackHint"), `${uid}-fallback-title`)}
+                      <form className="provider-fallback-add" onSubmit={(event) => { event.preventDefault(); addFallbackRef(); }}>
+                        <div className="field">
+                          <label className="label" htmlFor={`${uid}-fallback-input`}>{t("providerModelFallbackPlaceholder")}</label>
+                          <input
+                            id={`${uid}-fallback-input`}
+                            className="input mono"
+                            dir="ltr"
+                            type="text"
+                            autoComplete="off"
+                            spellCheck={false}
+                            placeholder={t("providerModelFallbackPlaceholder")}
+                            list={modelSuggestions.length > 0 ? `${uid}-model-options` : undefined}
+                            value={fallbackInput}
+                            aria-invalid={Boolean(fallbackError)}
+                            aria-describedby={fallbackError ? `${uid}-fallback-error` : `${uid}-fallback-hint`}
+                            onChange={(event) => {
+                              setFallbackInput(event.target.value);
+                              if (fallbackError) setFallbackError("");
+                            }}
+                          />
+                          {fallbackError ? (
+                            <div id={`${uid}-fallback-error`} className="field-error" role="alert">{fallbackError}</div>
+                          ) : (
+                            <div id={`${uid}-fallback-hint`} className="field-hint">
+                              {t("providerModelFallbackHint")} ({fallbackRefs.length}/{MAX_MODEL_FALLBACK})
+                            </div>
+                          )}
+                        </div>
+                        <button type="submit" className="btn" disabled={busy}>
+                          <Plus size={15} aria-hidden="true" /> {t("providerModelFallbackAdd")}
+                        </button>
+                      </form>
+
+                      <div className="provider-fallback-list-head">
+                        <h3 className="settings-field-label">{t("providerModelFallbackTitle")}</h3>
+                        <span className="badge mono" dir="ltr">{fallbackRefs.length}/{MAX_MODEL_FALLBACK}</span>
+                      </div>
+                      {fallbackRefs.length === 0 ? (
+                        <p className="import-empty-note">{t("providerModelFallbackEmpty")}</p>
+                      ) : (
+                        <ol className="provider-fallback-list">
+                          {fallbackRefs.map((ref, index) => (
+                            <li key={ref} className="provider-fallback-item">
+                              <span className="provider-fallback-index mono" aria-hidden="true">{index + 1}</span>
+                              <bdi className="mono provider-fallback-ref" dir="ltr">{ref}</bdi>
+                              <div className="provider-fallback-actions">
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-icon"
+                                  onClick={() => moveFallbackRef(index, -1)}
+                                  disabled={index === 0 || busy}
+                                  aria-label={`${t("providerModelFallbackMoveUp")}: ${ref}`}
+                                  title={t("providerModelFallbackMoveUp")}
+                                >
+                                  <ArrowUp size={14} aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-icon"
+                                  onClick={() => moveFallbackRef(index, 1)}
+                                  disabled={index === fallbackRefs.length - 1 || busy}
+                                  aria-label={`${t("providerModelFallbackMoveDown")}: ${ref}`}
+                                  title={t("providerModelFallbackMoveDown")}
+                                >
+                                  <ArrowDown size={14} aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-danger btn-icon"
+                                  onClick={() => removeFallbackRef(index)}
+                                  disabled={busy}
+                                  aria-label={`${t("providerModelFallbackRemove")}: ${ref}`}
+                                  title={t("providerModelFallbackRemove")}
+                                >
+                                  <Trash2 size={14} aria-hidden="true" />
+                                </button>
+                              </div>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                      <p className="settings-field-hint" role="note">{t("providerModelFallbackSavedHint")}</p>
+                    </section>
+                  </>
+                )}
+
                 {activeGroup === "agent" && (
-                  <section className="card settings-card" aria-labelledby={`${uid}-agent-title`}>
-                    {sectionHead(SlidersHorizontal, t("agentBehaviour"), t("settingsAgentSub"), `${uid}-agent-title`)}
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: "0.8rem" }}>
-                      {num("max_steps", "maxSteps", 1)}
-                      {num("max_seconds", "maxSeconds", 5)}
-                      {num("max_tool_calls", "maxToolCalls", 1)}
-                      {num("max_tokens", "maxTokens", 1000)}
-                      {num("max_output_tokens", "maxOutputTokens", 128)}
-                      {num("max_context_tokens", "maxContextTokens", 1000)}
-                      {num("temperature", "temperature", 0.1)}
-                    </div>
-                  </section>
+                  <>
+                    <section className="card settings-card" aria-labelledby={`${uid}-agent-title`}>
+                      {sectionHead(SlidersHorizontal, t("agentBehaviour"), t("settingsAgentSub"), `${uid}-agent-title`)}
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: "0.8rem" }}>
+                        {num("max_steps", "maxSteps", 1)}
+                        {num("max_seconds", "maxSeconds", 5)}
+                        {num("max_tool_calls", "maxToolCalls", 1)}
+                        {num("max_tokens", "maxTokens", 1000)}
+                        {num("max_output_tokens", "maxOutputTokens", 128)}
+                        {num("max_context_tokens", "maxContextTokens", 1000)}
+                        {num("temperature", "temperature", 0.1)}
+                      </div>
+                    </section>
+                    <section className="card settings-card" aria-labelledby={`${uid}-compression-title`}>
+                      {sectionHead(AlignJustify, t("compressionTitle"), t("compressionHint"), `${uid}-compression-title`)}
+                      <div className="setting-toggle-row" style={{ marginBottom: "0.85rem" }}>
+                        <div className="setting-toggle-text">
+                          <div id={`${uid}-compression-label`} className="setting-toggle-label">{t("compressionEnabledLabel")}</div>
+                          <div id={`${uid}-compression-hint`} className="setting-toggle-hint">{t("compressionHint")}</div>
+                        </div>
+                        <span className={`badge ${contextSettings.context_compression ? "badge-accent" : ""}`}>
+                          {contextSettings.context_compression ? t("stateOn") : t("stateOff")}
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={contextSettings.context_compression}
+                          aria-labelledby={`${uid}-compression-label`}
+                          aria-describedby={`${uid}-compression-hint`}
+                          className={`switch ${contextSettings.context_compression ? "on" : ""}`}
+                          onClick={() => updateContext({ context_compression: !contextSettings.context_compression })}
+                        />
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: "0.8rem" }}>
+                        <div className="field">
+                          <label className="label" htmlFor="st-context-ratio">{t("compressionRatioLabel")}</label>
+                          <input
+                            id="st-context-ratio"
+                            className="input mono"
+                            type="number"
+                            step={0.05}
+                            min={CONTEXT_RATIO_MIN}
+                            max={CONTEXT_RATIO_MAX}
+                            value={String(contextRatioValue)}
+                            aria-invalid={contextRatioInvalid}
+                            aria-describedby={contextRatioInvalid ? "st-context-ratio-err" : "st-context-ratio-hint"}
+                            onChange={(event) => updateContext({ context_compression_ratio: Number(event.target.value) })}
+                          />
+                          {contextRatioInvalid ? (
+                            <div id="st-context-ratio-err" className="field-error" role="alert">{t("compressionRatioInvalid")}</div>
+                          ) : (
+                            <div id="st-context-ratio-hint" className="field-hint">{t("compressionRatioHint")}</div>
+                          )}
+                        </div>
+                        <div className="field">
+                          <label className="label" htmlFor="st-context-keep">{t("compressionKeepRecentLabel")}</label>
+                          <input
+                            id="st-context-keep"
+                            className="input mono"
+                            type="number"
+                            step={1}
+                            min={CONTEXT_KEEP_MIN}
+                            max={CONTEXT_KEEP_MAX}
+                            value={String(contextKeepValue)}
+                            aria-invalid={contextKeepInvalid}
+                            aria-describedby={contextKeepInvalid ? "st-context-keep-err" : "st-context-keep-hint"}
+                            onChange={(event) => updateContext({ context_keep_recent: Number(event.target.value) })}
+                          />
+                          {contextKeepInvalid ? (
+                            <div id="st-context-keep-err" className="field-error" role="alert">{t("compressionKeepRecentInvalid")}</div>
+                          ) : (
+                            <div id="st-context-keep-hint" className="field-hint">{t("compressionKeepRecentHint")}</div>
+                          )}
+                        </div>
+                      </div>
+                    </section>
+                  </>
                 )}
 
                 {activeGroup === "security" && (
@@ -1139,7 +1382,7 @@ export default function SettingsPanel({
               {dirty && !hasErrors && <span className="badge badge-warn" role="status">{t("unsavedChanges")}</span>}
               {touched && hasErrors && (
                 <span className="field-error" role="alert">
-                  {routingHasErrors ? t("routingFixErrors") : t("invalidNumber")}
+                  {routingHasErrors ? t("routingFixErrors") : (contextRatioInvalid || contextKeepInvalid) ? t("settingsFixErrors") : t("invalidNumber")}
                 </span>
               )}
               <span className="settings-actions-meta">

@@ -26,6 +26,16 @@ vi.mock("../api", () => ({
     plugins: vi.fn(),
     enablePlugin: vi.fn(),
     disablePlugin: vi.fn(),
+    learningStatus: vi.fn(),
+    skillDrafts: vi.fn(),
+    approveSkillDraft: vi.fn(),
+    refuseSkillDraft: vi.fn(),
+    memoryReviews: vi.fn(),
+    admitMemoryReview: vi.fn(),
+    refuseMemoryReview: vi.fn(),
+    providersStatus: vi.fn(),
+    addProviderKey: vi.fn(),
+    removeProviderKey: vi.fn(),
   },
   wsUrl: (path: string) => `ws://test${path}`,
 }));
@@ -130,6 +140,13 @@ beforeEach(() => {
   vi.mocked(api.importSources).mockResolvedValue({ sources: [] });
   vi.mocked(api.importPreview).mockResolvedValue({ source: "openclaw", items: {}, warnings: [] });
   vi.mocked(api.importApply).mockResolvedValue({ imported: {}, skipped: [], warnings: [] });
+  vi.mocked(api.learningStatus).mockResolvedValue({
+    learning_loop_enabled: false, memory_nudges: false, session_summaries: false,
+    pending_memory_reviews: 0, pending_skill_drafts: 0,
+  });
+  vi.mocked(api.skillDrafts).mockResolvedValue({ drafts: [] });
+  vi.mocked(api.memoryReviews).mockResolvedValue({ reviews: [] });
+  vi.mocked(api.providersStatus).mockResolvedValue({ providers: [] });
   applyAppearance(baseSettings);
   vi.stubGlobal("WebSocket", FakeWebSocket);
 });
@@ -246,10 +263,11 @@ describe("App command palette integration", () => {
     expect(input).toHaveFocus();
 
     const options = within(dialog).getAllByRole("option");
-    expect(options.length).toBe(19);
+    expect(options.length).toBe(22);
     for (const name of [
       /محادثة جديدة/, /فتح سجل المحادثات/, /فتح التحليلات/, /فتح المهام/, /فتح الخطط/, /فتح المهارات/, /فتح البوتات/,
-      /فتح الربط/, /فتح الذاكرة/, /فتح النماذج/, /فتح الأدوات/, /فتح الإضافات/, /فتح الإعدادات/, /فتح نظام التصميم/,
+      /فتح الربط/, /فتح الذاكرة/, /فتح التعلم/, /فتح الوصول والوكلاء/, /فتح النماذج/, /فتح الأدوات/, /فتح الوسائط/, /فتح الإضافات/,
+      /فتح الإعدادات/, /فتح نظام التصميم/,
       /اختصارات لوحة المفاتيح/, /تبديل اللغة/, /تبديل الوضع الداكن\/الفاتح/, /معالج الاستيراد/, /استيراد محادثة/,
     ]) {
       expect(within(dialog).getByRole("option", { name })).toBeInTheDocument();
@@ -364,6 +382,31 @@ describe("App command palette integration", () => {
     expect(openImport).toBeEnabled();
     fireEvent.click(openImport);
     expect(await screen.findByRole("dialog", { name: "معالج الاستيراد" })).toBeInTheDocument();
+  });
+
+  it("opens Learning and Access & agents from the palette", async () => {
+    await renderApp();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    let dialog = await screen.findByRole("dialog", { name: "لوحة الأوامر" });
+    let input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "التعلم" } });
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByRole("heading", { level: 1, name: "التعلم" })).toBeInTheDocument();
+    expect(api.learningStatus).toHaveBeenCalled();
+    expect(api.skillDrafts).toHaveBeenCalled();
+    expect(api.memoryReviews).toHaveBeenCalledWith("deferred");
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    dialog = await screen.findByRole("dialog", { name: "لوحة الأوامر" });
+    input = within(dialog).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "الوصول والوكلاء" } });
+    expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByRole("heading", { level: 1, name: "الوصول والوكلاء" })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /الوكلاء الفرعيون/ })).toBeInTheDocument();
   });
 
 });

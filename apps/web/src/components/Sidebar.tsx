@@ -1,13 +1,14 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  BarChart3, Blocks, Brain, BookOpen, Bot, CalendarClock, Cpu, History, Languages, Link2, MessageSquare, MessageSquarePlus,
-  Moon, Pin, Search, Settings as SettingsIcon, Sparkles, Sun, Trash2, Workflow, Wrench, X,
+  BarChart3, Blocks, Brain, BookOpen, Bot, CalendarClock, Cpu, GraduationCap, History, Image as ImageIcon, Languages, Link2,
+  MessageSquare, MessageSquarePlus, Moon, Pin, Search, Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Trash2,
+  Workflow, Wrench, X,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type { SessionInfo } from "../types";
 import { KaiMark } from "./Brand";
 
-export type View = "chat" | "history" | "insights" | "plugins" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "models" | "tools" | "settings" | "design";
+export type View = "chat" | "history" | "insights" | "plugins" | "tasks" | "plans" | "skills" | "bots" | "connections" | "memory" | "learning" | "access" | "models" | "tools" | "media" | "settings" | "design";
 
 interface Props {
   open: boolean;
@@ -62,8 +63,11 @@ export default function Sidebar(props: Props) {
     { id: "bots", icon: <Bot size={19} aria-hidden="true" />, label: t("bots") },
     { id: "connections", icon: <Link2 size={19} aria-hidden="true" />, label: t("connections") },
     { id: "memory", icon: <Brain size={19} aria-hidden="true" />, label: t("memory") },
+    { id: "learning", icon: <GraduationCap size={19} aria-hidden="true" />, label: t("learning") },
+    { id: "access", icon: <ShieldCheck size={19} aria-hidden="true" />, label: t("access") },
     { id: "models", icon: <Cpu size={19} aria-hidden="true" />, label: t("models") },
     { id: "tools", icon: <Wrench size={19} aria-hidden="true" />, label: t("tools") },
+    { id: "media", icon: <ImageIcon size={19} aria-hidden="true" />, label: t("media") },
     { id: "plugins", icon: <Blocks size={19} aria-hidden="true" />, label: t("plugins") },
   ];
 

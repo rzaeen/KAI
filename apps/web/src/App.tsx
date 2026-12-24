@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle, BarChart3, Blocks, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, FolderInput, History, Keyboard, Languages, Link2, Menu,
+  AlertTriangle, BarChart3, Blocks, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, FolderInput, GraduationCap, History, Image as ImageIcon, Keyboard, Languages, Link2, Menu,
   MessageSquarePlus, MessagesSquare, Moon, Palette, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
-  Settings as SettingsIcon, Sparkles, Sun, Upload, Workflow, Wrench, X,
+  Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Upload, Workflow, Wrench, X,
 } from "lucide-react";
 import { api, wsUrl } from "./api";
 import { useI18n, type Lang } from "./i18n";
@@ -38,6 +38,9 @@ import DesignSystemPanel from "./panels/DesignSystemPanel";
 import InsightsPanel from "./panels/InsightsPanel";
 import PluginsPanel from "./panels/PluginsPanel";
 import ImportWizard from "./panels/ImportWizard";
+import LearningPanel from "./panels/LearningPanel";
+import AccessPanel from "./panels/AccessPanel";
+import MediaPanel from "./panels/MediaPanel";
 
 const EMPTY_LIVE: LiveState = { sessionId: null, content: "", tools: [], error: "", status: "idle", usage: null };
 const MOBILE_QUERY = "(max-width: 860px)";
@@ -871,6 +874,18 @@ export default function App() {
       onRun: () => navigateToPanel("memory"),
     },
     {
+      id: "view-learning", group: t("commandGroupPanels"), icon: GraduationCap,
+      label: `${t("cmdOpen")} ${t("learning")}`,
+      keywords: "learning drafts skills memory review التعلم مسودات المهارات مقترحات",
+      onRun: () => navigateToPanel("learning"),
+    },
+    {
+      id: "view-access", group: t("commandGroupPanels"), icon: ShieldCheck,
+      label: `${t("cmdOpen")} ${t("access")}`,
+      keywords: "access subagents profiles leases pairing approvals الوصول الوكلاء الحيازات الاقتران",
+      onRun: () => navigateToPanel("access"),
+    },
+    {
       id: "view-models", group: t("commandGroupPanels"), icon: Cpu,
       label: `${t("cmdOpen")} ${t("models")}`,
       keywords: "models providers النماذج نماذج مزودين",
@@ -887,6 +902,12 @@ export default function App() {
       label: `${t("cmdOpen")} ${t("plugins")}`,
       keywords: "plugins extensions الإضافات إضافات ملحقات",
       onRun: () => navigateToPanel("plugins"),
+    },
+    {
+      id: "view-media", group: t("commandGroupPanels"), icon: ImageIcon,
+      label: `${t("cmdOpen")} ${t("media")}`,
+      keywords: "media image tts stt voice speech الوسائط الصور الصوت الكلام",
+      onRun: () => navigateToPanel("media"),
     },
     {
       id: "view-settings", group: t("commandGroupPanels"), icon: SettingsIcon,
@@ -1227,8 +1248,11 @@ export default function App() {
         {view === "plugins" && <PluginsPanel notify={notify} />}
         {view === "connections" && <ConnectionsPanel notify={notify} />}
         {view === "memory" && <MemoryPanel notify={notify} />}
+        {view === "learning" && <LearningPanel notify={notify} />}
+        {view === "access" && <AccessPanel notify={notify} />}
         {view === "models" && <ModelsPanel notify={notify} onChanged={() => { refreshModels(); refreshSystem(); }} />}
         {view === "tools" && <ToolsPanel notify={notify} />}
+        {view === "media" && <MediaPanel notify={notify} />}
         {view === "design" && (
           <DesignSystemPanel theme={resolvedTheme} accent={settings?.accent || "cyan"} />
         )}
@@ -1246,7 +1270,7 @@ export default function App() {
               </button>
               <SettingsPanel
                 settings={settings} system={system} workspace={workspace} dataDir={dataDir} notify={notify}
-                models={modelsData?.models} group={settingsGroup} onGroupChange={setSettingsGroup}
+                models={modelsData?.models} providers={modelsData?.providers} group={settingsGroup} onGroupChange={setSettingsGroup}
                 onSaved={(s) => { applySettings(s); refreshSystem(); refreshModels(); }}
                 onOpenDesign={() => { setView("design"); }}
                 onOpenImport={() => { openImportWizard(); }}
