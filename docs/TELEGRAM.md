@@ -75,7 +75,7 @@ export KAI_TELEGRAM_TOKEN="123456789:ABCdef..."
 ### من داخل التطبيق (قسم «الربط»)
 
 1. ثبّت الحزمتين أعلاه ثم شغّل `kai serve --open`.
-2. افتح **الربط** في القائمة الجانبية، وفي بطاقة تلغرام أدخل توكن BotFather وقائمة السماح، ثم اضغط **اختبار الاتصال** (`getMe`).
+2. افتح **الربط** من رف الأيقونات (أيقونة الربط)، وفي بطاقة تلغرام أدخل توكن BotFather وقائمة السماح، ثم اضغط **اختبار الاتصال** (`getMe`).
 3. فعّل مفتاح التشغيل واحفظ. إن كانت القناة `enabled=true` مع توكن محفوظ في `<data_dir>/telegram.json` يبدأ الجسر تلقائياً داخل عملية `kai serve` ويتوقف عند إغلاقها؛ ويمكن الإيقاف/التشغيل من البطاقة دون طرفية.
 4. الحسابات غير المصرّح لها تظهر في «طلبات تحتاج سماحاً» مع زر **«سماح»** لإضافتها إلى القائمة. **«قطع الاتصال»** يوقف البوت ويمسح التوكن المحفوظ.
 
@@ -153,4 +153,4 @@ PYTHONIOENCODING=utf-8 python -m pytest tests/unit/test_telegram_unit.py tests/s
 
 تغطي: استقبال `getUpdates` وحفظ `offset` واستعادته بعد إعادة التشغيل، قائمة السماح (مستخدم/محادثة/قائمة فارغة)، عزل الجلسات لكل محادثة و`/new`، أوامر `/start` و`/help`، دورة الموافقة (موافقة، رفض، مهلة، محاولة من غير مصرح له، محاولة من مستخدم آخر، تجاوز `auto_approve`)، تقطيع الرسائل الطويلة، تقنيع الأسرار والمسارات، عدم تسريب التوكن في الأخطاء والسجلات، ملف الحالة التالف، وسلامة أوامر CLI و`kai doctor`.
 
-طبقة القنوات وقسم الربط يغطيهما: `tests/unit/test_channels.py`، `tests/integration/test_connections_api.py`، `tests/security/test_connections_security.py`، و`apps/web/src/test/connections-panel.test.tsx`. المجموع الحالي: **613 اختبار pytest ناجحاً + 3 مُتخطّيات** (خارج E2E)، **178 اختبار Vitest**، **9 E2E**.
+طبقة القنوات وقسم الربط يغطيهما: `tests/unit/test_channels.py`، `tests/integration/test_connections_api.py`، `tests/security/test_connections_security.py`، و`apps/web/src/test/connections-panel.test.tsx`. المجموع الحالي: **613 اختبار pytest ناجحاً + 3 مُتخطّيات** (خارج E2E)، **181 اختبار Vitest**، **9 E2E**.
