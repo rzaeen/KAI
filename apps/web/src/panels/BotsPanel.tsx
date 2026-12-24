@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import {
-  AlertTriangle, Bot, BookOpen, Check, Clock, Code2, Cpu, FileText, FolderOpen, LayoutTemplate,
+  AlertTriangle, Ban, Bot, BookOpen, Check, Clock, Code2, Cpu, FileText, FolderOpen, LayoutTemplate,
   LifeBuoy, Link2, Mail, MessageSquare, Pencil, Plus, RefreshCw, RotateCcw, Star, Trash2,
   type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n, type Lang } from "../i18n";
 import type {
-  BotConversation, BotCreatePayload, BotInfo, BotResponse, BotsResponse, BotTemplate, SkillSummary,
+  BotConversation, BotCreatePayload, BotInfo, BotResponse, BotsResponse, BotTemplate, RevokedSkill,
+  SkillSummary,
 } from "../types";
+import { dedupeSkills, dedupeSkillsByName, mergeRevokedWarnings, revokedTargetLabel, revokedWarningKey } from "../lib/skills";
 import { ErrorState, Modal, SkeletonCards, Spinner } from "../components/ui";
 import IconTile from "../components/IconTile";
 
@@ -298,13 +300,14 @@ function TemplatePicker({
 }
 
 function BotFormDialog({
-  mode, bot, templates, skills, skillsLoading, skillsLoaded, skillsError,
+  mode, bot, templates, skills, revokedSkills, skillsLoading, skillsLoaded, skillsError,
   onRetrySkills, onClose, onSaved,
 }: {
   mode: BotFormMode;
   bot?: BotInfo | null;
   templates: BotTemplate[];
   skills: SkillSummary[];
+  revokedSkills: RevokedSkill[];
   skillsLoading: boolean;
   skillsLoaded: boolean;
   skillsError: string;
@@ -722,6 +725,24 @@ function BotFormDialog({
               ))}
             </div>
           )}
+          {skillsLoaded && revokedSkills.length > 0 && (
+            <div className="inline-alert warn bot-revoked-skills" role="status">
+              <Ban size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+              <div className="grow">
+                <strong>{t("botsRevokedSkillsNotice")}</strong>
+                <p className="skill-note">{t("botsRevokedSkillsHint")}</p>
+                <ul className="skill-error-list bot-revoked-list">
+                  {revokedSkills.map((entry) => (
+                    <li key={revokedWarningKey(entry)} dir="auto">
+                      <span className="mono" dir="ltr">{revokedTargetLabel(entry)}</span>
+                      {" — "}
+                      <span>{entry.reason?.trim() ? entry.reason : "—"}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
           {skillsLoaded && templateMissing.length > 0 && (
             <div className="inline-alert warn" role="status" style={{ marginTop: "0.5rem", alignItems: "flex-start" }}>
               <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
@@ -1003,6 +1024,7 @@ export default function BotsPanel({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [revokedSkills, setRevokedSkills] = useState<RevokedSkill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(true);
   const [skillsLoaded, setSkillsLoaded] = useState(false);
   const [skillsError, setSkillsError] = useState("");
@@ -1037,15 +1059,18 @@ export default function BotsPanel({
     setSkillsLoading(true);
     try {
       const res = await api.skills();
-      const revokedNames = new Set((res.revoked || []).map((entry) => entry.name));
-      const available = (res.skills || []).filter((skill) => (
+      const rawSkills = Array.isArray(res.skills) ? res.skills : [];
+      const revokedWarnings = mergeRevokedWarnings(Array.isArray(res.revoked) ? res.revoked : [], rawSkills);
+      const revokedNames = new Set(revokedWarnings.map((entry) => entry.name).filter(Boolean));
+      const available = dedupeSkillsByName(dedupeSkills(rawSkills).filter((skill) => (
         !revokedNames.has(skill.name)
         && skill.revoked !== true
         && skill.enabled !== false
         && skill.disabled !== true
         && skill.source_trusted !== false
-      ));
+      )));
       setSkills(available);
+      setRevokedSkills(revokedWarnings);
       setSkillsError("");
       setSkillsLoaded(true);
     } catch (e) {
@@ -1217,6 +1242,7 @@ export default function BotsPanel({
             bot={formDialog.mode === "edit" ? formDialog.bot : null}
             templates={templates}
             skills={skills}
+            revokedSkills={revokedSkills}
             skillsLoading={skillsLoading}
             skillsLoaded={skillsLoaded}
             skillsError={skillsError}

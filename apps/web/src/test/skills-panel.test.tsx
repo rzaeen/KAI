@@ -86,6 +86,11 @@ function cardFor(name: string): HTMLElement {
   return article;
 }
 
+function cardsByName(name: string): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(".skill-card:not(.skill-card-revoked)"))
+    .filter((card) => card.querySelector(".skill-card-title")?.textContent?.trim() === name);
+}
+
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
@@ -699,6 +704,244 @@ describe("SkillsPanel", () => {
     expect(await screen.findByText("الكتالوج فارغ")).toBeInTheDocument();
     const panel = screen.getByRole("tabpanel", { name: /الكتالوج/ });
     expect(within(panel).getByRole("button", { name: /تثبيت مهارة/ })).toBeInTheDocument();
+  });
+
+  it("deduplicates installed skill rows by name + real folder without hiding distinct revocation warnings", async () => {
+    const dupA = makeSkill({ name: "same-skill", path: "C:\\Skills\\Shared\\same-skill", source: "local" });
+    const dupAlias = makeSkill({
+      name: "same-skill", path: "c:/skills/shared/same-skill/", source: "local", description: "alias copy",
+    });
+    const dupOtherFolder = makeSkill({
+      name: "same-skill", path: "D:\\Skills\\Other\\same-skill", source: "local", description: "other folder copy",
+    });
+    const revokedRow = makeSkill({
+      name: "risky-skill", path: "/data/skills/risky", source: "local", revoked: true,
+      revocation_reason: "Row flagged revocation reason", enabled: false,
+    });
+    vi.mocked(api.skills).mockResolvedValue(makeResponse({
+      skills: [
+        baseSkill, dupA, dupAlias, dupOtherFolder, revokedRow, revokedRow,
+      ],
+      revoked: [
+        { name: "risky-skill", reason: "First revocation warning", revoked_at: "2026-12-20", versions: ["1.0.0"] },
+        { name: "risky-skill", reason: "Second distinct revocation warning", revoked_at: "2026-12-21", versions: ["1.1.0"] },
+      ],
+      errors: { "risky-skill": ["skill 'risky-skill' is revoked: First revocation warning"] },
+    }));
+
+    renderPanel();
+    await screen.findByText("file-management");
+
+    const duplicateCards = cardsByName("same-skill");
+    expect(duplicateCards).toHaveLength(2);
+    expect(duplicateCards[0]).toHaveTextContent("C:\\Skills\\Shared\\same-skill");
+    expect(duplicateCards[1]).toHaveTextContent("D:\\Skills\\Other\\same-skill");
+    expect(screen.queryByText("alias copy")).not.toBeInTheDocument();
+
+    const loadedRegion = screen.getByRole("region", { name: /المهارات المحمّلة/ });
+    expect(within(loadedRegion).getByRole("heading", { name: /المهارات المحمّلة/ }).querySelector(".badge")).toHaveTextContent("3");
+    expect(within(loadedRegion).queryByText("risky-skill")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /المثبتة/ })).toHaveTextContent("3");
+
+    const revokedRegion = screen.getByRole("region", { name: /المهارات المسحوبة/ });
+    expect(within(revokedRegion).getByText("First revocation warning")).toBeInTheDocument();
+    expect(within(revokedRegion).getByText("Second distinct revocation warning")).toBeInTheDocument();
+    expect(within(revokedRegion).getByText("Row flagged revocation reason")).toBeInTheDocument();
+    expect(within(revokedRegion).getAllByText("risky-skill")).toHaveLength(3);
+    expect(within(revokedRegion).queryAllByRole("button")).toHaveLength(0);
+    expect(within(revokedRegion).queryByText(/is revoked/)).not.toBeInTheDocument();
+  });
+
+  it("deduplicates catalog rows by name + real folder, keeps revoked warnings non-actionable and applies name-wide revocation", async () => {
+    const activeA = makeSkill({
+      name: "dup-cat", path: "/skills/a/dup-cat", source: "local", builtin: false,
+      installed: false, managed: false, enabled: false, disabled: false, revoked: false,
+    });
+    const activeAlias = makeSkill({
+      name: "dup-cat", path: "/skills/a/dup-cat/", source: "local", builtin: false,
+      installed: false, managed: false, enabled: false, disabled: false, revoked: false,
+    });
+    const activeB = makeSkill({
+      name: "dup-cat", path: "/skills/b/dup-cat", source: "local", builtin: false,
+      installed: false, managed: false, enabled: false, disabled: false, revoked: false,
+    });
+    const revokedA = makeSkill({
+      name: "bad-cat", path: "/skills/a/bad-cat", source: "local", builtin: false,
+      installed: true, managed: false, enabled: false, revoked: true,
+      revocation_reason: "First catalog revocation reason with full detail",
+    });
+    const revokedAlias = makeSkill({
+      name: "bad-cat", path: "/skills/a/bad-cat", source: "local", builtin: false,
+      installed: true, managed: false, enabled: false, revoked: true,
+      revocation_reason: "First catalog revocation reason with full detail",
+    });
+    const revokedB = makeSkill({
+      name: "bad-cat", path: "/skills/b/bad-cat", source: "local", builtin: false,
+      installed: true, managed: false, enabled: false, revoked: true,
+      revocation_reason: "Second catalog revocation reason with different detail",
+    });
+    const sameNameActive = makeSkill({
+      name: "bad-cat", path: "/skills/c/bad-cat", source: "local", builtin: false,
+      installed: false, managed: false, enabled: false, disabled: false, revoked: false,
+    });
+    vi.mocked(api.skillCatalog).mockResolvedValue(makeCatalog({
+      skills: [activeA, activeAlias, activeB, revokedA, revokedAlias, revokedB, sameNameActive],
+    }));
+
+    renderPanel();
+    await screen.findByText("file-management");
+    fireEvent.click(screen.getByRole("tab", { name: /الكتالوج/ }));
+    const panel = screen.getByRole("tabpanel", { name: /الكتالوج/ });
+    await waitFor(() => expect(within(panel).getAllByRole("heading", { level: 3, name: "dup-cat" })).toHaveLength(2));
+
+    expect(within(panel).getAllByRole("heading", { level: 3, name: "dup-cat" })).toHaveLength(2);
+    const badCards = within(panel).getAllByRole("heading", { level: 3, name: "bad-cat" })
+      .map((heading) => heading.closest("article") as HTMLElement);
+    expect(badCards).toHaveLength(3);
+    for (const card of badCards) {
+      expect(card).toHaveClass("skill-card-revoked");
+      expect(within(card).queryAllByRole("button")).toHaveLength(0);
+    }
+    expect(within(panel).getAllByText("First catalog revocation reason with full detail").length).toBeGreaterThanOrEqual(2);
+    expect(within(panel).getByText("Second catalog revocation reason with different detail")).toBeInTheDocument();
+    expect(within(panel).getByText("5 / 5")).toBeInTheDocument();
+
+    fireEvent.change(within(panel).getByLabelText("الحالة"), { target: { value: "revoked" } });
+    expect(within(panel).getAllByRole("heading", { level: 3, name: "bad-cat" })).toHaveLength(3);
+    expect(within(panel).queryByRole("heading", { name: "dup-cat" })).not.toBeInTheDocument();
+  });
+
+  it("renders full long revocation reasons and warning text without truncation in Arabic and English", async () => {
+    const longReason = `سبب سحب طويل: ${"تفاصيل مهمة يجب عرضها كاملة ".repeat(45)}\n${"UNBROKEN_".repeat(70)}END`;
+    const longWarning = `تحذير قائمة السحب: ${"نص تحذير طويل ".repeat(45)}\n${"WARNNOTE_".repeat(65)}END`;
+    const sourceReason = `حظر مصدر طويل: ${"تفاصيل المصدر المحظور ".repeat(35)}\n${"SOURCETOKEN_".repeat(50)}END`;
+    vi.mocked(api.skills).mockResolvedValue(makeResponse({
+      skills: [baseSkill],
+      revoked: [
+        { name: "long-revoked", reason: longReason, revoked_at: "2026-12-24", versions: ["1.0.0"] },
+        { name: "", reason: sourceReason, repos: ["acme/evil-skill"], urls: ["https://example.test/evil"] },
+      ],
+      errors: { revoked_skills: [longWarning] },
+      revocation_errors: [longWarning],
+    }));
+    const first = renderPanel();
+    await screen.findByText("file-management");
+    const revokedRegion = screen.getByRole("region", { name: /المهارات المسحوبة/ });
+    const reasonEl = within(revokedRegion).getByText((_, element) => (
+      element?.tagName === "P" && element.textContent === longReason
+    ));
+    expect(reasonEl).toHaveClass("skill-reason-text");
+    expect(reasonEl.textContent).toBe(longReason);
+    const warningEl = screen.getByText((_, element) => (
+      element?.tagName === "LI" && element.textContent === longWarning
+    ));
+    expect(warningEl.textContent).toBe(longWarning);
+    expect(warningEl.closest(".skill-revocation-warning")).not.toBeNull();
+    expect(within(revokedRegion).getByRole("heading", { name: "مصدر مهارة محظور" })).toBeInTheDocument();
+    expect(within(revokedRegion).getByText("acme/evil-skill")).toBeInTheDocument();
+    expect(within(revokedRegion).getByText("https://example.test/evil")).toBeInTheDocument();
+    expect(within(revokedRegion).getByText((_, element) => (
+      element?.tagName === "P" && element.textContent === sourceReason
+    )).textContent).toBe(sourceReason);
+    first.unmount();
+
+    const enReason = `Security revocation: ${"full details must remain visible ".repeat(45)}\n${"LONGTOKEN_".repeat(70)}END`;
+    localStorage.clear();
+    vi.mocked(api.skills).mockResolvedValue(makeResponse({
+      skills: [baseSkill],
+      revoked: [
+        { name: "long-revoked", reason: enReason },
+        { name: "", reason: "Revoked repository source reason", repos: ["acme/revoked-repo"] },
+      ],
+    }));
+    renderPanel("en");
+    expect(await screen.findByRole("heading", { name: /Revoked skills/ })).toBeInTheDocument();
+    expect(screen.getAllByText("Revocation reason").length).toBeGreaterThanOrEqual(2);
+    const enReasonEl = screen.getByText((_, element) => (
+      element?.tagName === "P" && element.textContent === enReason
+    ));
+    expect(enReasonEl.textContent).toBe(enReason);
+    expect(screen.getByRole("heading", { name: "Revoked skill source" })).toBeInTheDocument();
+    expect(screen.getByText("acme/revoked-repo")).toBeInTheDocument();
+    expect(screen.getByText("Revoked repository source reason")).toBeInTheDocument();
+  });
+
+  it("targets duplicate-name skills by real path for details, files, toggle and delete while unique names stay name-only", async () => {
+    const dupA = makeSkill({
+      name: "dup-skill", path: "C:\\skills\\A\\dup-skill", source: "local", builtin: false,
+      installed: true, managed: false, enabled: true, description: "Copy A",
+    });
+    const dupB = makeSkill({
+      name: "dup-skill", path: "D:\\skills\\B\\dup-skill", source: "local", builtin: false,
+      installed: true, managed: false, enabled: true, description: "Copy B",
+    });
+    const unique = makeSkill({
+      name: "unique-skill", path: "/data/skills/unique-skill", source: "local", builtin: false,
+      installed: true, managed: false, enabled: true, description: "Unique",
+    });
+    vi.mocked(api.skills).mockResolvedValue(makeResponse({ skills: [dupA, dupB, unique] }));
+    vi.mocked(api.skill).mockImplementation(async (name: string, path?: string) => ({
+      skill: makeFull({
+        name,
+        path: path || "/data/skills/unique-skill",
+        source: "local",
+        builtin: false,
+        description: `detail for ${path || "unique"}`,
+      }),
+    }));
+    vi.mocked(api.skillFiles).mockResolvedValue({
+      name: "dup-skill", files: [], references_count: 0, enabled: true, disabled: false,
+    });
+    vi.mocked(api.disableSkill).mockImplementation(async (name: string, path?: string) => ({
+      name,
+      enabled: false,
+      disabled: true,
+      skill: makeSkill({
+        name, path: path || "/data/skills/unique-skill", source: "local", builtin: false,
+        enabled: false, disabled: true,
+      }),
+    }));
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.mocked(api.deleteSkill).mockResolvedValue({ deleted: true });
+
+    renderPanel();
+    await screen.findByText("unique-skill");
+    const dupCards = cardsByName("dup-skill");
+    expect(dupCards).toHaveLength(2);
+    const second = dupCards.find((card) => card.textContent?.includes("D:\\skills\\B\\dup-skill"));
+    if (!second) throw new Error("second duplicate card not found");
+    const firstCard = dupCards.find((card) => card.textContent?.includes("C:\\skills\\A\\dup-skill"));
+    if (!firstCard) throw new Error("first duplicate card not found");
+    expect(within(firstCard).getByText("Copy A")).toBeInTheDocument();
+    expect(within(second).getByText("Copy B")).toBeInTheDocument();
+
+    fireEvent.click(within(second).getByRole("button", { name: "عرض التفاصيل: dup-skill" }));
+    const dialog = await screen.findByRole("dialog", { name: /تفاصيل المهارة/ });
+    await waitFor(() => expect(api.skill).toHaveBeenCalledWith("dup-skill", "D:\\skills\\B\\dup-skill"));
+    expect(api.skillFiles).toHaveBeenCalledWith("dup-skill", "D:\\skills\\B\\dup-skill");
+    expect(await within(dialog).findByText("D:\\skills\\B\\dup-skill")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "إغلاق" }));
+
+    fireEvent.click(within(second).getByRole("button", { name: "تعطيل: dup-skill" }));
+    await waitFor(() => expect(api.disableSkill).toHaveBeenCalledWith("dup-skill", "D:\\skills\\B\\dup-skill"));
+    expect(await within(second).findByText("معطلة")).toBeInTheDocument();
+    expect(within(firstCard).queryByText("معطلة")).not.toBeInTheDocument();
+
+    const uniqueCard = cardsByName("unique-skill")[0];
+    fireEvent.click(within(uniqueCard).getByRole("button", { name: "عرض التفاصيل: unique-skill" }));
+    const uniqueDialog = await screen.findByRole("dialog", { name: /تفاصيل المهارة/ });
+    await waitFor(() => expect(api.skill).toHaveBeenCalledWith("unique-skill"));
+    expect(vi.mocked(api.skill).mock.calls.find((call) => call[0] === "unique-skill")).toHaveLength(1);
+    expect(vi.mocked(api.skillFiles).mock.calls.find((call) => call[0] === "unique-skill")).toHaveLength(1);
+    fireEvent.click(within(uniqueDialog).getByRole("button", { name: "إغلاق" }));
+
+    fireEvent.click(within(uniqueCard).getByRole("button", { name: "تعطيل: unique-skill" }));
+    await waitFor(() => expect(api.disableSkill).toHaveBeenCalledWith("unique-skill"));
+    expect(vi.mocked(api.disableSkill).mock.calls.find((call) => call[0] === "unique-skill")).toHaveLength(1);
+
+    fireEvent.click(within(second).getByRole("button", { name: "حذف: dup-skill" }));
+    await waitFor(() => expect(api.deleteSkill).toHaveBeenCalledWith("dup-skill", "D:\\skills\\B\\dup-skill"));
+    expect(confirmSpy).toHaveBeenCalled();
   });
 
   it("renders English labels in LTR and does not duplicate the revoked refusal as a validation error", async () => {

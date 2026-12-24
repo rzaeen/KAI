@@ -133,11 +133,36 @@ def _str_field(meta: dict[str, Any], key: str) -> str:
     return str(value)
 
 
+def folder_identity(path: str | Path) -> tuple[Any, ...]:
+    """Stable real-folder identity for deduplicating skill discovery rows.
+
+    Uses ``(st_dev, st_ino)`` when the filesystem provides a usable inode;
+    otherwise falls back to ``realpath`` with ``normcase``. Symlink aliases to
+    the same directory share the same identity.
+    """
+    folder = Path(path)
+    try:
+        st = os.stat(folder)
+        ino = getattr(st, "st_ino", None)
+        dev = getattr(st, "st_dev", None)
+        if ino not in (None, 0):
+            return ("inode", int(dev or 0), int(ino))
+    except OSError:
+        pass
+    try:
+        real = os.path.realpath(str(folder))
+    except OSError:
+        real = str(folder)
+    return ("path", os.path.normcase(real))
+
+
 def discover_skill_files(root: str | Path) -> list[tuple[Path, str]]:
     """Find SKILL.md files in a skills root.
 
     Returns sorted ``(skill_md_path, category_hint)`` pairs. Both the legacy
     ``<name>/SKILL.md`` and ``<category>/<name>/SKILL.md`` layouts are found.
+    Duplicate rows that point at the same real folder (overlapping/symlinked
+    roots or directory aliases) are collapsed by real folder identity.
     """
     base = Path(root)
     if not base.is_dir():
@@ -148,7 +173,15 @@ def discover_skill_files(root: str | Path) -> list[tuple[Path, str]]:
     for md in base.glob("*/*/SKILL.md"):
         found.append((md.relative_to(base).as_posix(), md, md.parent.parent.name))
     found.sort(key=lambda item: item[0])
-    return [(md, hint) for _, md, hint in found]
+    seen: set[tuple[Any, ...]] = set()
+    out: list[tuple[Path, str]] = []
+    for _, md, hint in found:
+        key = (folder_identity(md.parent), md.name)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((md, hint))
+    return out
 
 
 def scan_skill_resources(skill_dir: str | Path) -> list[dict[str, Any]]:

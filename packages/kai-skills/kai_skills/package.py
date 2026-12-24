@@ -478,6 +478,41 @@ def _skill_from_package_files(files: Mapping[str, bytes], source: str) -> Skill:
     )
 
 
+def _install_source_values(source: str, identifier: str, commit: str | None = None) -> list[str]:
+    """Source repository/URL candidates for revocation checks.
+
+    For ``github`` packages this expands ``owner/repo@ref`` into both the repo
+    slug and its web URL so revocation lists can match either form. Local
+    absolute paths are intentionally not treated as repository identities.
+    """
+    values: list[str] = []
+    if isinstance(identifier, str) and identifier.strip():
+        values.append(identifier.strip())
+    src = str(source or "").strip().lower()
+    if src == "github" and isinstance(identifier, str):
+        try:
+            owner, repo, _ref = parse_github_identifier(identifier, commit=commit, allow_branch=True)
+            values.extend([f"{owner}/{repo}", f"https://github.com/{owner}/{repo}"])
+        except Exception:
+            from .source_identity import identity_for
+            raw = identifier.strip()
+            candidates = [raw]
+            if raw.startswith("git@github.com:"):
+                raw = raw[len("git@github.com:"):]
+                candidates.append(raw)
+            if "@" in raw and "://" not in raw:
+                candidates.append(raw.rsplit("@", 1)[0])
+            for candidate in candidates:
+                for repo in identity_for(candidate).repos:
+                    values.extend([repo, f"https://github.com/{repo}"])
+    elif src == "local" and isinstance(identifier, str):
+        try:
+            values.append(str(Path(identifier).expanduser().resolve()))
+        except Exception:
+            pass
+    return values
+
+
 def fetch_package(source: str, identifier: str, *, commit: str | None = None,
                   allow_branch: bool = False, github_fetcher: GithubFetcher | None = None) -> tuple[dict[str, bytes], dict[str, str]]:
     src = (source or "").strip().lower()
@@ -592,6 +627,11 @@ class SkillPackageManager:
     def install(self, source: str, identifier: str, *, commit: str | None = None,
                 allow_branch: bool = False, allow_dangerous: bool = False,
                 github_fetcher: GithubFetcher | None = None) -> tuple[Skill, ScanResult]:
+        source_values = _install_source_values(source, identifier, commit)
+        source_revoked = self.registry.revocations.source_reason(sources=source_values)
+        if source_revoked:
+            from .revocation import source_revocation_refusal
+            raise SkillPackageError(source_revocation_refusal(source_revoked))
         fetcher = github_fetcher if github_fetcher is not None else getattr(self.registry, "github_fetcher", None)
         files, meta = fetch_package(
             source, identifier, commit=commit, allow_branch=allow_branch, github_fetcher=fetcher,
@@ -600,7 +640,12 @@ class SkillPackageManager:
         errs = validate_skill(candidate, known_tools=self.registry.known_tools)
         if errs:
             raise SkillPackageError("invalid skill package: " + "; ".join(errs))
-        revoked = self.registry.revocation_reason(candidate.name, version=candidate.version)
+        source_values = source_values + [
+            str(meta.get("identifier") or ""), str(meta.get("source") or ""), str(candidate.source or ""),
+        ] + self.registry._skill_source_candidates(candidate, meta)
+        revoked = self.registry.revocation_reason(
+            candidate.name, version=candidate.version, sources=source_values,
+        )
         if revoked:
             from .revocation import revocation_refusal
             raise SkillPackageError(revocation_refusal(candidate.name, revoked))
@@ -681,6 +726,11 @@ class SkillPackageManager:
         fetcher = github_fetcher if github_fetcher is not None else getattr(self.registry, "github_fetcher", None)
         commit = entry.get("commit") or None
         allow_branch = entry["source"] == "github" and bool(commit) and not _SHA_REF_RE.match(commit)
+        source_values = _install_source_values(entry.get("source", ""), entry.get("identifier", ""), commit)
+        source_revoked = self.registry.revocations.source_reason(sources=source_values)
+        if source_revoked:
+            from .revocation import source_revocation_refusal
+            raise SkillPackageError(source_revocation_refusal(source_revoked))
         files, meta = fetch_package(
             entry["source"], entry["identifier"], commit=commit, allow_branch=allow_branch, github_fetcher=fetcher,
         )
@@ -692,7 +742,12 @@ class SkillPackageManager:
         errs = validate_skill(candidate, known_tools=self.registry.known_tools)
         if errs:
             raise SkillPackageError("invalid skill package: " + "; ".join(errs))
-        revoked = self.registry.revocation_reason(candidate.name, version=candidate.version)
+        source_values = source_values + [
+            str(meta.get("identifier") or ""), str(meta.get("source") or ""), str(candidate.source or ""),
+        ] + self.registry._skill_source_candidates(candidate, meta)
+        revoked = self.registry.revocation_reason(
+            candidate.name, version=candidate.version, sources=source_values,
+        )
         if revoked:
             from .revocation import revocation_refusal
             raise SkillPackageError(revocation_refusal(candidate.name, revoked))

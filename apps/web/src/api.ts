@@ -88,6 +88,11 @@ export function wsUrl(path: string): string {
   return `${proto}//${url.host}${path}${token ? `?token=${encodeURIComponent(token)}` : ""}`;
 }
 
+function skillTargetQuery(path?: string): string {
+  const value = typeof path === "string" ? path.trim() : "";
+  return value ? `?path=${encodeURIComponent(value)}` : "";
+}
+
 export const api = {
   health: () => request<{ status: string; version: string }>("/api/health"),
   system: () => request<SystemInfo>("/api/system"),
@@ -172,14 +177,14 @@ export const api = {
   stopPlan: (id: string | number) => request<PlanResponse>(`/api/plans/${encodeURIComponent(String(id))}/stop`, { method: "POST" }),
   skills: () => request<SkillsResponse>("/api/skills"),
   skillCatalog: () => request<SkillsCatalogResponse>("/api/skills/catalog"),
-  skill: (name: string) => request<{ skill: SkillFull }>(`/api/skills/${encodeURIComponent(name)}`),
-  skillFiles: (name: string) => request<SkillFilesResponse>(`/api/skills/${encodeURIComponent(name)}/files`),
+  skill: (name: string, path?: string) => request<{ skill: SkillFull }>(`/api/skills/${encodeURIComponent(name)}${skillTargetQuery(path)}`),
+  skillFiles: (name: string, path?: string) => request<SkillFilesResponse>(`/api/skills/${encodeURIComponent(name)}/files${skillTargetQuery(path)}`),
   installSkill: (payload: SkillInstallPayload) => request<SkillMutationResult>("/api/skills/install", { method: "POST", body: JSON.stringify(payload) }),
-  updateSkill: (name: string, payload: SkillUpdatePayload = {}) => request<SkillMutationResult>(`/api/skills/${encodeURIComponent(name)}/update`, { method: "POST", body: JSON.stringify(payload) }),
-  enableSkill: (name: string) => request<SkillStateResponse>(`/api/skills/${encodeURIComponent(name)}/enable`, { method: "POST" }),
-  disableSkill: (name: string) => request<SkillStateResponse>(`/api/skills/${encodeURIComponent(name)}/disable`, { method: "POST" }),
+  updateSkill: (name: string, payload: SkillUpdatePayload = {}, path?: string) => request<SkillMutationResult>(`/api/skills/${encodeURIComponent(name)}/update${skillTargetQuery(path)}`, { method: "POST", body: JSON.stringify(payload) }),
+  enableSkill: (name: string, path?: string) => request<SkillStateResponse>(`/api/skills/${encodeURIComponent(name)}/enable${skillTargetQuery(path)}`, { method: "POST" }),
+  disableSkill: (name: string, path?: string) => request<SkillStateResponse>(`/api/skills/${encodeURIComponent(name)}/disable${skillTargetQuery(path)}`, { method: "POST" }),
   createSkill: (payload: { name: string; description: string; instructions: string; version?: string; tools?: string[]; dependencies?: string[] }) => request<{ skill: SkillFull }>("/api/skills", { method: "POST", body: JSON.stringify(payload) }),
-  deleteSkill: (name: string) => request<{ deleted: boolean }>(`/api/skills/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  deleteSkill: (name: string, path?: string) => request<{ deleted: boolean }>(`/api/skills/${encodeURIComponent(name)}${skillTargetQuery(path)}`, { method: "DELETE" }),
   connections: () => request<ConnectionsResponse>("/api/connections"),
   bots: () => request<BotsResponse>("/api/bots"),
   botTemplates: () => request<BotTemplatesResponse>("/api/bots/templates"),

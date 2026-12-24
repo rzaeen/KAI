@@ -11,6 +11,10 @@ import type {
 import { ErrorState, Modal, SkeletonCards, Spinner } from "../components/ui";
 import { Markdown } from "../components/Brand";
 import { SkillInstallDialog, SkillUpdateDialog } from "../components/SkillActionDialogs";
+import {
+  ambiguousSkillNames, catalogRowKey, dedupeSkills, mergeRevokedWarnings, realSkillPath,
+  revokedTargetLabel, revokedWarningKey, skillIdentity, targetForSkill, type SkillTarget,
+} from "../lib/skills";
 
 type Notify = (msg: string, isError?: boolean) => void;
 
@@ -217,7 +221,7 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
 
   // تفاصيل المهارة والملفات
   const [detailOpen, setDetailOpen] = useState(false);
-  const [detailName, setDetailName] = useState("");
+  const [detailTarget, setDetailTarget] = useState<SkillTarget | null>(null);
   const [detail, setDetail] = useState<SkillFull | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
@@ -237,14 +241,19 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
   const [busyToggle, setBusyToggle] = useState<string | null>(null);
   const [toggleAction, setToggleAction] = useState<"enable" | "disable" | null>(null);
   const [installOpen, setInstallOpen] = useState(false);
-  const [updatingName, setUpdatingName] = useState<string | null>(null);
+  const [updatingTarget, setUpdatingTarget] = useState<SkillTarget | null>(null);
 
   const loadInstalled = useCallback(async (silent = false) => {
     if (!silent) setInstalledLoading(true);
     try {
       const data = await api.skills();
-      const loadedSkills = Array.isArray(data.skills) ? data.skills : [];
-      const loadedRevoked = (Array.isArray(data.revoked) ? data.revoked : []).filter((entry) => entry && entry.name);
+      const rawSkills = Array.isArray(data.skills) ? data.skills : [];
+      const loadedRevokedRaw = (Array.isArray(data.revoked) ? data.revoked : []).filter(Boolean);
+      const loadedRevoked = mergeRevokedWarnings(loadedRevokedRaw, rawSkills);
+      const revokedNameSet = new Set(loadedRevoked.map((entry) => entry.name).filter(Boolean));
+      const loadedSkills = dedupeSkills(rawSkills).filter((skill) => (
+        skill.revoked !== true && !revokedNameSet.has(skill.name)
+      ));
       const rawErrors = normalizeErrorMap(data.errors);
       const revokedListErrors = uniqueMessages([
         ...toMessages(data.revocation_errors),
@@ -280,7 +289,29 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     if (!silent) setCatalogLoading(true);
     try {
       const data = await api.skillCatalog();
-      const items = Array.isArray(data.skills) ? data.skills : [];
+      const rawItems = Array.isArray(data.skills) ? data.skills : [];
+      const prepared = rawItems.map((entry) => {
+        const reason = typeof entry.revocation_reason === "string" ? entry.revocation_reason.trim() : "";
+        return reason ? { ...entry, revoked: true, revocation_reason: reason } : entry;
+      });
+      const deduped = dedupeSkills(prepared);
+      const revokedReasons = new Map<string, string>();
+      for (const entry of deduped) {
+        if (entry.revoked !== true) continue;
+        const reason = typeof entry.revocation_reason === "string" ? entry.revocation_reason.trim() : "";
+        if (!revokedReasons.has(entry.name) || (!revokedReasons.get(entry.name) && reason)) {
+          revokedReasons.set(entry.name, reason);
+        }
+      }
+      // أي نسخة أخرى بنفس الاسم تُعتبر مسحوبة أيضاً (السحب بالاسم عالمي في KAI)
+      // وتبقى تنبيهات السحب ظاهرة بلا إجراءات.
+      const items = deduped.map((entry) => {
+        if (entry.revoked === true) return entry;
+        const reason = revokedReasons.get(entry.name);
+        return reason !== undefined
+          ? { ...entry, revoked: true, revocation_reason: reason, enabled: false }
+          : entry;
+      });
       const rawErrors = normalizeErrorMap(data.errors);
       const revokedListErrors = uniqueMessages([
         ...toMessages(data.revocation_errors),
@@ -311,12 +342,12 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     await Promise.all([loadInstalled(), loadCatalog()]);
   }, [loadInstalled, loadCatalog]);
 
-  const loadFiles = useCallback((name: string, requestId = detailRequest.current) => {
+  const loadFiles = useCallback((name: string, requestId = detailRequest.current, path?: string) => {
     setFilesLoading(true);
     setFilesError("");
     setSelectedFile(null);
     try {
-      api.skillFiles(name)
+      (path ? api.skillFiles(name, path) : api.skillFiles(name))
         .then((data) => {
           if (requestId !== detailRequest.current) return;
           setFiles(Array.isArray(data.files) ? data.files : []);
@@ -337,10 +368,10 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     }
   }, []);
 
-  const openDetail = useCallback((name: string) => {
+  const openDetail = useCallback((target: SkillTarget) => {
     const requestId = ++detailRequest.current;
     setDetailOpen(true);
-    setDetailName(name);
+    setDetailTarget(target);
     setDetail(null);
     setDetailError("");
     setDetailLoading(true);
@@ -350,7 +381,7 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     setFilesLoading(true);
     setSelectedFile(null);
     setShowRaw(false);
-    api.skill(name)
+    (target.path ? api.skill(target.name, target.path) : api.skill(target.name))
       .then((data) => {
         if (requestId !== detailRequest.current) return;
         setDetail(data.skill);
@@ -363,7 +394,7 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
         if (requestId !== detailRequest.current) return;
         setDetailLoading(false);
       });
-    loadFiles(name, requestId);
+    loadFiles(target.name, requestId, target.path);
   }, [loadFiles]);
 
   const closeDetail = useCallback(() => {
@@ -383,11 +414,11 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     setFilesLoading(false);
   }, [detailOpen]);
 
-  const startUpdate = useCallback((name: string) => {
-    if (busyToggle !== null || updatingName !== null) return;
+  const startUpdate = useCallback((target: SkillTarget) => {
+    if (busyToggle !== null || updatingTarget !== null) return;
     closeDetailForAction();
-    setUpdatingName(name);
-  }, [busyToggle, updatingName, closeDetailForAction]);
+    setUpdatingTarget(target);
+  }, [busyToggle, updatingTarget, closeDetailForAction]);
 
   const openInstall = useCallback(() => {
     closeDetailForAction();
@@ -399,56 +430,74 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     void loadCatalog(true);
   }, [loadInstalled, loadCatalog]);
 
-  const handleUpdated = useCallback((result: SkillMutationResult) => {
+  const handleUpdated = useCallback((result: SkillMutationResult, target?: SkillTarget) => {
     const updated = result.skill;
+    const updatedKey = updated ? skillIdentity(updated) : "";
     if (updated?.name) {
+      const updatedPath = realSkillPath(updated);
+      const matches = (item: SkillSummary) => {
+        if (target && skillIdentity(item) === target.key) return true;
+        if (updatedKey && skillIdentity(item) === updatedKey) return true;
+        return !updatedPath && item.name === updated.name;
+      };
       setSkills((prev) => prev.map((skill) => (
-        skill.name === updated.name
+        matches(skill)
           ? { ...skill, ...updated, enabled: skill.enabled, disabled: skill.disabled }
           : skill
       )));
       setCatalog((prev) => prev.map((entry) => (
-        entry.name === updated.name
+        matches(entry)
           ? { ...entry, ...updated, builtin: entry.builtin, installed: entry.installed, managed: entry.managed }
           : entry
       )));
-      setDetail((prev) => (prev && prev.name === updated.name ? { ...prev, ...updated } : prev));
+      setDetail((prev) => {
+        if (!prev) return prev;
+        const matchTarget = target ? (detailTarget?.key === target.key || skillIdentity(prev) === target.key)
+          : (skillIdentity(prev) === updatedKey || prev.name === updated.name);
+        return matchTarget ? { ...prev, ...updated } : prev;
+      });
     }
     void loadInstalled(true);
     void loadCatalog(true);
-  }, [loadInstalled, loadCatalog]);
+  }, [loadInstalled, loadCatalog, detailTarget]);
 
-  const toggleSkill = async (skill: SkillSummary | SkillFull) => {
-    const name = skill.name;
-    if (busyToggle !== null) return;
+  const toggleSkill = async (skill: SkillSummary | SkillFull, target?: SkillTarget) => {
+    if (skill.revoked === true || busyToggle !== null) return;
+    const name = target?.name || skill.name;
+    const targetKey = target?.key || skillIdentity(skill);
+    const targetPath = target?.path;
     const currentlyEnabled = isSkillEnabled(skill);
     const nextEnabled = !currentlyEnabled;
     const previousSkills = skills;
     const previousCatalog = catalog;
-    const previousDetail = detail && detail.name === name ? detail : null;
-    setBusyToggle(name);
+    const previousDetail = detail && (detailTarget?.key === targetKey || skillIdentity(detail) === targetKey)
+      ? detail : null;
+    const matches = (item: SkillSummary) => skillIdentity(item) === targetKey;
+    setBusyToggle(targetKey);
     setToggleAction(nextEnabled ? "enable" : "disable");
     setSkills((prev) => prev.map((item) => (
-      item.name === name ? { ...item, enabled: nextEnabled, disabled: !nextEnabled } : item
+      matches(item) ? { ...item, enabled: nextEnabled, disabled: !nextEnabled } : item
     )));
     setCatalog((prev) => prev.map((item) => (
-      item.name === name ? { ...item, enabled: nextEnabled, disabled: !nextEnabled } : item
+      matches(item) ? { ...item, enabled: nextEnabled, disabled: !nextEnabled } : item
     )));
     if (previousDetail) {
-      setDetail((prev) => (prev && prev.name === name ? { ...prev, enabled: nextEnabled, disabled: !nextEnabled } : prev));
+      setDetail((prev) => (prev ? { ...prev, enabled: nextEnabled, disabled: !nextEnabled } : prev));
     }
     try {
-      const res = nextEnabled ? await api.enableSkill(name) : await api.disableSkill(name);
+      const res = nextEnabled
+        ? (targetPath ? await api.enableSkill(name, targetPath) : await api.enableSkill(name))
+        : (targetPath ? await api.disableSkill(name, targetPath) : await api.disableSkill(name));
       setSkills((prev) => prev.map((item) => (
-        item.name === name
+        matches(item)
           ? { ...item, ...(res.skill || {}), enabled: res.enabled, disabled: res.disabled }
           : item
       )));
       setCatalog((prev) => prev.map((item) => (
-        item.name === name ? { ...item, enabled: res.enabled, disabled: res.disabled } : item
+        matches(item) ? { ...item, enabled: res.enabled, disabled: res.disabled } : item
       )));
       if (previousDetail) {
-        setDetail((prev) => (prev && prev.name === name
+        setDetail((prev) => (prev
           ? { ...prev, ...(res.skill || {}), enabled: res.enabled, disabled: res.disabled }
           : prev));
       }
@@ -490,11 +539,12 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
     setForm({ ...form, tools: next.join(", ") });
   };
 
-  const remove = async (name: string) => {
-    if (!window.confirm(`${t("deleteSkillConfirm")} ${name}`)) return;
+  const remove = async (target: SkillTarget) => {
+    if (!window.confirm(`${t("deleteSkillConfirm")} ${target.name}`)) return;
     try {
-      await api.deleteSkill(name);
-      if (detailName === name) closeDetail();
+      if (target.path) await api.deleteSkill(target.name, target.path);
+      else await api.deleteSkill(target.name);
+      if (detailTarget?.key === target.key) closeDetail();
       await Promise.all([loadInstalled(true), loadCatalog(true)]);
       notify(t("saved"));
     } catch (e) { notify((e as Error).message, true); }
@@ -502,7 +552,9 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
 
   const selectedTools = form.tools.split(",").map((x) => x.trim()).filter(Boolean);
 
-  const revokedNames = useMemo(() => new Set(revoked.map((entry) => entry.name)), [revoked]);
+  const revokedNames = useMemo(() => new Set(revoked.map((entry) => entry.name).filter(Boolean)), [revoked]);
+  const ambiguousNames = useMemo(() => ambiguousSkillNames([...skills, ...catalog]), [skills, catalog]);
+  const detailName = detailTarget?.name || "";
   const installedErrors = useMemo(() => splitSkillErrors(errors, revokedNames), [errors, revokedNames]);
   const catalogRevokedNames = useMemo(
     () => new Set(catalog.filter((entry) => entry.revoked).map((entry) => entry.name)),
@@ -560,7 +612,7 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
   const detailRawSource = (detail?.source || "").trim();
   const detailBuiltin = detail ? isBuiltinSkill(detail) : false;
   const detailManaged = detail ? managedNames.has(detail.name) : false;
-  const detailToggling = Boolean(detail && busyToggle === detail.name);
+  const detailToggling = Boolean(detailTarget && busyToggle === detailTarget.key);
   const detailActionIsDisable = detailToggling ? toggleAction === "disable" : detailEnabled;
   const detailToggleLabel = detailToggling
     ? (toggleAction === "enable" ? t("skillEnabling") : t("skillDisabling"))
@@ -755,15 +807,39 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                         <p className="skill-section-hint">{t("skillRevokedHint")}</p>
                       </div>
                       <div className="skill-grid">
-                        {revoked.map((entry, index) => {
+                        {revoked.map((entry) => {
                           const versions = Array.isArray(entry.versions) ? entry.versions : [];
+                          const targetLabel = revokedTargetLabel(entry);
+                          const sources = [...(entry.repos || []), ...(entry.urls || [])];
                           return (
-                            <article key={`${entry.name}-${index}`} className="card skill-card skill-card-revoked">
+                            <article key={revokedWarningKey(entry)} className="card skill-card skill-card-revoked">
                               <div className="skill-card-head">
                                 <Ban size={17} color="var(--danger)" aria-hidden="true" />
-                                <h3 className="skill-card-title mono">{entry.name}</h3>
+                                <h3 className="skill-card-title mono" dir="auto">
+                                  {entry.name?.trim() ? entry.name : t("skillSourceRevocationTitle")}
+                                </h3>
                                 <span className="badge badge-danger">{t("skillRevokedBadge")}</span>
                               </div>
+                              {!entry.name?.trim() && sources.length > 0 && (
+                                <div className="skill-revoked-sources">
+                                  <span className="skill-reason-label">{t("skillRevokedSourceLabel")}</span>
+                                  <div className="skill-chip-row">
+                                    {sources.map((source) => (
+                                      <span key={source} className="badge mono" dir="ltr">{source}</span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                              {targetLabel && entry.name?.trim() && sources.length > 0 && (
+                                <div className="skill-revoked-sources">
+                                  <span className="skill-reason-label">{t("skillRevokedSourceLabel")}</span>
+                                  <div className="skill-chip-row">
+                                    {sources.map((source) => (
+                                      <span key={source} className="badge mono" dir="ltr">{source}</span>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                               <div className="skill-reason">
                                 <span className="skill-reason-label">{t("skillRevocationReason")}</span>
                                 <p className="skill-reason-text" dir="auto">{entry.reason?.trim() ? entry.reason : "—"}</p>
@@ -812,14 +888,18 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                           const enabled = isSkillEnabled(s);
                           const builtin = isBuiltinSkill(s);
                           const managed = managedNames.has(s.name);
-                          const toggling = busyToggle === s.name;
+                          const target = targetForSkill(s, ambiguousNames);
+                          const rowKey = target.key;
+                          const realPath = realSkillPath(s);
+                          const showPath = ambiguousNames.has(s.name) && Boolean(realPath);
+                          const toggling = busyToggle === rowKey;
                           const actionIsDisable = toggling ? toggleAction === "disable" : enabled;
                           const pendingToggleLabel = toggleAction === "enable" ? t("skillEnabling") : t("skillDisabling");
                           const toggleLabel = toggling
                             ? pendingToggleLabel
                             : (enabled ? t("skillToggleDisable") : t("skillToggleEnable"));
                           return (
-                            <article key={s.name} className={`card skill-card ${!enabled ? "skill-card-disabled" : ""}`}>
+                            <article key={rowKey} className={`card skill-card ${!enabled ? "skill-card-disabled" : ""}`}>
                               <div className="skill-card-head">
                                 <FileText size={17} color="var(--accent)" aria-hidden="true" />
                                 <h3 className="skill-card-title mono">{s.name}</h3>
@@ -842,6 +922,12 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                                 )}
                               </div>
                               <p className="skill-card-desc" dir="auto">{s.description}</p>
+                              {showPath && (
+                                <div className="skill-path-note">
+                                  <FolderOpen size={13} aria-hidden="true" />
+                                  <span>{t("skillPathLabel")}: <bdi className="mono" dir="ltr">{realPath}</bdi></span>
+                                </div>
+                              )}
                               {s.tools.length > 0 && (
                                 <div className="skill-chip-row" aria-label={t("tools")}>
                                   {s.tools.map((tool) => (
@@ -855,7 +941,7 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                                 <button
                                   type="button"
                                   className="btn btn-sm"
-                                  onClick={() => { void toggleSkill(s); }}
+                                  onClick={() => { void toggleSkill(s, target); }}
                                   disabled={busyToggle !== null}
                                   aria-busy={toggling}
                                   aria-label={`${toggleLabel}: ${s.name}`}
@@ -869,18 +955,18 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                                   <button
                                     type="button"
                                     className="btn btn-sm"
-                                    onClick={() => startUpdate(s.name)}
-                                    disabled={busyToggle !== null || updatingName !== null}
+                                    onClick={() => startUpdate(target)}
+                                    disabled={busyToggle !== null || updatingTarget !== null}
                                     aria-label={`${t("skillUpdate")}: ${s.name}`}
                                   >
-                                    {updatingName === s.name ? <Spinner /> : <RefreshCw size={13} aria-hidden="true" />}
-                                    {updatingName === s.name ? t("skillUpdating") : t("skillUpdate")}
+                                    {updatingTarget?.key === rowKey ? <Spinner /> : <RefreshCw size={13} aria-hidden="true" />}
+                                    {updatingTarget?.key === rowKey ? t("skillUpdating") : t("skillUpdate")}
                                   </button>
                                 )}
                                 <button
                                   type="button"
                                   className="btn btn-sm"
-                                  onClick={() => openDetail(s.name)}
+                                  onClick={() => openDetail(target)}
                                   aria-label={`${t("showDetails")}: ${s.name}`}
                                 >
                                   {t("showDetails")}
@@ -889,7 +975,7 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                                   <button
                                     type="button"
                                     className="btn btn-sm btn-danger btn-icon"
-                                    onClick={() => { void remove(s.name); }}
+                                    onClick={() => { void remove(target); }}
                                     aria-label={`${t("delete")}: ${s.name}`}
                                     title={t("delete")}
                                   >
@@ -1006,8 +1092,11 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                             const installed = Boolean(entry.installed && !entry.builtin);
                             const disabled = Boolean(entry.disabled) && !entry.revoked;
                             const canInstallHere = !entry.builtin && !entry.installed && !entry.revoked;
+                            const target = targetForSkill(entry, ambiguousNames);
+                            const realPath = realSkillPath(entry);
+                            const showPath = !entry.revoked && ambiguousNames.has(entry.name) && Boolean(realPath);
                             return (
-                              <article key={entry.name} className={`card skill-card ${entry.revoked ? "skill-card-revoked" : ""} ${entry.disabled ? "skill-card-disabled" : ""}`}>
+                              <article key={catalogRowKey(entry)} className={`card skill-card ${entry.revoked ? "skill-card-revoked" : ""} ${entry.disabled ? "skill-card-disabled" : ""}`}>
                                 <div className="skill-card-head">
                                   <FileText size={17} color="var(--accent)" aria-hidden="true" />
                                   <h3 className="skill-card-title mono">{entry.name}</h3>
@@ -1037,6 +1126,12 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                                   )}
                                 </div>
                                 <p className="skill-card-desc" dir="auto">{entry.description}</p>
+                                {showPath && (
+                                  <div className="skill-path-note">
+                                    <FolderOpen size={13} aria-hidden="true" />
+                                    <span>{t("skillPathLabel")}: <bdi className="mono" dir="ltr">{realPath}</bdi></span>
+                                  </div>
+                                )}
                                 {entry.tags && entry.tags.length > 0 && (
                                   <div className="skill-chip-row">
                                     {entry.tags.slice(0, 4).map((tag) => (
@@ -1056,7 +1151,7 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                                     <button
                                       type="button"
                                       className="btn btn-sm"
-                                      onClick={() => openDetail(entry.name)}
+                                      onClick={() => openDetail(target)}
                                       aria-label={`${t("showDetails")}: ${entry.name}`}
                                     >
                                       {t("showDetails")}
@@ -1094,7 +1189,7 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
             <span>{t("skillDetailLoading")}</span>
           </div>
         ) : detailError ? (
-          <ErrorState message={detailError} onRetry={() => openDetail(detailName)} />
+          <ErrorState message={detailError} onRetry={() => { if (detailTarget) openDetail(detailTarget); }} />
         ) : detail ? (
           <div className="skill-detail">
             <p className="skill-detail-desc" dir="auto">{detail.description}</p>
@@ -1154,8 +1249,8 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => { void toggleSkill(detail); }}
-                disabled={busyToggle !== null}
+                onClick={() => { if (detailTarget) void toggleSkill(detail, detailTarget); }}
+                disabled={busyToggle !== null || !detailTarget}
                 aria-busy={detailToggling}
                 aria-label={`${detailToggleLabel}: ${detail.name}`}
               >
@@ -1168,8 +1263,8 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                 <button
                   type="button"
                   className="btn btn-sm"
-                  onClick={() => startUpdate(detail.name)}
-                  disabled={busyToggle !== null || updatingName !== null}
+                  onClick={() => { if (detailTarget) startUpdate(detailTarget); }}
+                  disabled={busyToggle !== null || updatingTarget !== null || !detailTarget}
                   aria-label={`${t("skillUpdate")}: ${detail.name}`}
                 >
                   <RefreshCw size={13} aria-hidden="true" /> {t("skillUpdate")}
@@ -1179,8 +1274,8 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
                 <button
                   type="button"
                   className="btn btn-sm btn-danger"
-                  onClick={() => { void remove(detail.name); }}
-                  disabled={busyToggle !== null}
+                  onClick={() => { if (detailTarget) void remove(detailTarget); }}
+                  disabled={busyToggle !== null || !detailTarget}
                   aria-label={`${t("delete")}: ${detail.name}`}
                 >
                   <Trash2 size={13} aria-hidden="true" /> {t("delete")}
@@ -1323,11 +1418,12 @@ export default function SkillsPanel({ notify }: { notify: Notify }) {
         />
       )}
 
-      {updatingName && (
+      {updatingTarget && (
         <SkillUpdateDialog
-          name={updatingName}
-          onClose={() => setUpdatingName(null)}
-          onUpdated={handleUpdated}
+          name={updatingTarget.name}
+          path={updatingTarget.path}
+          onClose={() => setUpdatingTarget(null)}
+          onUpdated={(result) => handleUpdated(result, updatingTarget)}
           notify={notify}
         />
       )}

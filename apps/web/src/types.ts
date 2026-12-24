@@ -237,11 +237,18 @@ export interface SkillSummary {
   source_trusted?: boolean;
   /** فئة اختيارية إن وفّرها الخادم أو ملف المهارة. */
   category?: string;
+  /** المجلد الحقيقي إن أعاده الخادم (بديل/إضافة إلى path) لإزالة التكرار واستهداف المهارة. */
+  real_path?: string;
+  realpath?: string;
+  resolved_path?: string;
   /** حالة التفعيل من السجل (GET /api/skills و /api/skills/catalog). */
   enabled?: boolean;
   disabled?: boolean;
   revoked?: boolean;
   revocation_reason?: string;
+  /** حقول سحب إضافية إن أعادها الخادم مع صف المهارة. */
+  revoked_at?: string;
+  revoked_versions?: string[];
   tags?: string[];
   triggers?: string[];
   platforms?: string[];
@@ -276,6 +283,9 @@ export interface RevokedSkill {
   reason: string;
   revoked_at?: string;
   versions?: string[];
+  /** قد يعيد الخادم حظر مصدر (repo/url) دون اسم مهارة محدد. */
+  repos?: string[];
+  urls?: string[];
 }
 
 export interface SkillsResponse {

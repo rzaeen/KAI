@@ -23,7 +23,7 @@ from .index import (
     estimate_index_tokens,
     index_stats,
 )
-from .loader import NAME_RE, Skill, discover_skill_files, load_skill_file, validate_skill
+from .loader import NAME_RE, Skill, discover_skill_files, folder_identity, load_skill_file, validate_skill
 from .package import (
     DEFERRED_LOCK_FILENAME,
     LOCK_FILENAME,
@@ -34,6 +34,7 @@ from .package import (
     load_lock,
 )
 from .revocation import SkillRevocations, revocation_refusal
+from .source_identity import identity_for_values
 from .sources import source_refusal_notice, validate_install_source
 
 DISABLED_FILENAME = "disabled_skills.json"
@@ -102,6 +103,7 @@ class SkillsRegistry:
         self._disabled_skills: dict[str, Skill] = {}
         self._disabled_names: list[str] = []
         self.errors: dict[str, list[str]] = {}
+        self._blocked_reasons: dict[str, tuple[str | None, str]] = {}
         self._fixed_revocations: SkillRevocations | None = revocations
         self.revoked_path: Path | None = Path(revoked_path).expanduser() if revoked_path is not None else None
         self.revocations: SkillRevocations = revocations or SkillRevocations()
@@ -150,14 +152,55 @@ class SkillsRegistry:
         self.revoked_path = Path(revoked_path).expanduser() if revoked_path is not None else None
         self.load()
 
-    def revocation_reason(self, name: str, version: str | None = None) -> str:
-        return self.revocations.reason(name, version)
+    def revocation_reason(self, name: str, version: str | None = None, *,
+                          source: Any = None, sources: Any = None) -> str:
+        reason = self.revocations.reason(name, version, source=source, sources=sources)
+        if reason:
+            return reason
+        if source is None and sources is None and isinstance(name, str):
+            blocked = self._blocked_reasons.get(name.strip().lower())
+            if blocked is not None:
+                blocked_version, blocked_reason = blocked
+                if version is None or version == blocked_version:
+                    return blocked_reason
+        return ""
 
     def revocation_entry(self, name: str):
         return self.revocations.entry(name)
 
-    def is_revoked(self, name: str, version: str | None = None) -> bool:
-        return self.revocations.is_revoked(name, version)
+    def is_revoked(self, name: str, version: str | None = None, *,
+                   source: Any = None, sources: Any = None) -> bool:
+        return bool(self.revocation_reason(name, version, source=source, sources=sources))
+
+    @staticmethod
+    def _skill_source_candidates(skill: Skill, lock_entry: dict[str, Any] | None = None) -> list[str]:
+        """Collect source repository/URL strings associated with a loaded skill."""
+        values: list[str] = []
+
+        def add(value: Any) -> None:
+            if isinstance(value, str):
+                text = value.strip()
+                if text and text not in values:
+                    values.append(text)
+            elif isinstance(value, (list, tuple)):
+                for item in value:
+                    add(item)
+
+        if lock_entry:
+            identifier = lock_entry.get("identifier")
+            add(identifier)
+            add(lock_entry.get("source"))
+            if (isinstance(identifier, str) and "@" in identifier
+                    and str(lock_entry.get("source") or "").lower() == "github"):
+                add(identifier.rsplit("@", 1)[0])
+        add(getattr(skill, "source", ""))
+        metadata = getattr(skill, "metadata", None) or {}
+        if isinstance(metadata, dict):
+            for key in ("repo", "repository", "repo_url", "repository_url", "source_url",
+                        "source_repo", "source_repo_url", "source_repository", "url",
+                        "homepage", "code_url", "source_identifier", "install_source"):
+                add(metadata.get(key))
+        return values
 
     def revoked(self) -> list[dict[str, Any]]:
         return self.revocations.list()
@@ -218,6 +261,7 @@ class SkillsRegistry:
         self._skills = {}
         self._disabled_skills = {}
         self.errors = {}
+        self._blocked_reasons = {}
         self._refresh_revocations()
         self._refresh_disabled()
         self._refresh_lock()
@@ -228,39 +272,55 @@ class SkillsRegistry:
         if self.lock_errors:
             self.errors["skills_lock"] = list(self.lock_errors)
         disabled = set(self.disabled_names())
+        seen_identities: set[tuple[Any, ...]] = set()
+        seen_names: set[str] = set()
         for root in self.dirs:
             if not root.is_dir():
                 continue
             for skill_md, category_hint in discover_skill_files(root):
                 fallback_key = skill_md.parent.name
+                identity = folder_identity(skill_md.parent)
+                identity_key = (identity, skill_md.name)
+                if identity_key in seen_identities:
+                    continue  # same real folder reached through overlapping/symlinked roots
+                seen_identities.add(identity_key)
                 try:
                     skill = load_skill_file(skill_md, category_hint=category_hint)
                 except Exception as e:
-                    self.errors[fallback_key] = [str(e)]
+                    if skill_md.parent.name not in seen_names:
+                        self.errors[fallback_key] = [str(e)]
+                    seen_names.add(skill_md.parent.name)
                     continue
+                entry = self.lock_data.get(skill.name)
+                if entry and not skill.source:
+                    skill.source = str(entry.get("source") or "")
+                source_values = self._skill_source_candidates(skill, entry)
                 reason = (
-                    self.revocations.reason(skill.name, version=skill.version)
-                    or self.revocations.reason(skill_md.parent.name, version=skill.version)
+                    self.revocations.reason(skill.name, version=skill.version, sources=source_values)
+                    or self.revocations.reason(skill_md.parent.name, version=skill.version, sources=source_values)
                 )
                 if reason:
                     # Refuse every copy (builtin or user) and keep files on disk
                     # untouched; the name stays globally unusable while revoked.
                     self.errors[skill.name] = [revocation_refusal(skill.name, reason)]
+                    self._blocked_reasons.setdefault(skill.name, (skill.version, reason))
+                    seen_names.add(skill.name)
                     continue
                 errs = validate_skill(skill, known_tools=self.known_tools, skills_root=str(root))
                 if errs:
-                    self.errors[skill.name] = errs
+                    if skill.name not in self.errors:
+                        self.errors[skill.name] = errs
+                    seen_names.add(skill.name)
                     continue
                 if skill.name in self._skills or skill.name in self._disabled_skills:
                     # first directory wins (builtin skills cannot be shadowed by user skills)
                     continue
-                entry = self.lock_data.get(skill.name)
-                if entry and not skill.source:
-                    skill.source = str(entry.get("source") or "")
                 if skill.name in disabled:
                     self._disabled_skills[skill.name] = skill
+                    seen_names.add(skill.name)
                     continue
                 self._skills[skill.name] = skill
+                seen_names.add(skill.name)
 
     def reload(self) -> None:
         self.load()
@@ -313,16 +373,21 @@ class SkillsRegistry:
         builtin_root = (Path(__file__).resolve().parent / "builtin_skills").resolve()
         user_root = self.dirs[-1].resolve() if len(self.dirs) >= 2 else None
         seen: set[str] = set()
+        seen_identities: set[tuple[Any, ...]] = set()
         items: list[dict[str, Any]] = []
         disabled = set(self.disabled_names())
         for root in self.dirs:
             if not root.is_dir():
                 continue
             for skill_md, category_hint in discover_skill_files(root):
+                identity_key = (folder_identity(skill_md.parent), skill_md.name)
+                if identity_key in seen_identities:
+                    continue
                 try:
                     skill = load_skill_file(skill_md, category_hint=category_hint)
                 except Exception:
                     continue
+                seen_identities.add(identity_key)
                 if skill.name in seen:
                     continue
                 seen.add(skill.name)
@@ -332,9 +397,10 @@ class SkillsRegistry:
                 path = Path(skill.path).resolve()
                 builtin = path == builtin_root or path.is_relative_to(builtin_root)
                 installed = bool(user_root is not None and (path == user_root or path.is_relative_to(user_root)))
+                source_values = self._skill_source_candidates(skill, entry)
                 reason = (
-                    self.revocations.reason(skill.name, version=skill.version)
-                    or self.revocations.reason(skill_md.parent.name, version=skill.version)
+                    self.revocations.reason(skill.name, version=skill.version, sources=source_values)
+                    or self.revocations.reason(skill_md.parent.name, version=skill.version, sources=source_values)
                 )
                 is_disabled = skill.name in disabled
                 data = skill.summary()
@@ -391,6 +457,9 @@ class SkillsRegistry:
         overwrite: bool = False,
         source: str = "local",
     ) -> Skill:
+        source_revoked = self.revocations.reason(name, version=version, source=source)
+        if source_revoked:
+            raise SkillError(revocation_refusal(name, source_revoked))
         refusal = validate_install_source(source_id=source, identifier=name)
         if refusal:
             raise SkillError(refusal)

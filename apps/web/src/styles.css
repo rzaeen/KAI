@@ -639,7 +639,7 @@ button:disabled:not(.input):not(.select) { opacity: 0.55; }
 .skill-section-title > svg { color: var(--accent); flex-shrink: 0; }
 .skill-section-hint { margin: 0.3rem 0 0; color: var(--text-muted); font-size: 0.8rem; line-height: 1.65; }
 .skill-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 0.8rem; }
-.skill-card { display: flex; flex-direction: column; gap: 0.5rem; }
+.skill-card { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
 .skill-card-revoked, .skill-card-error { border-color: color-mix(in srgb, var(--danger) 42%, var(--border)); }
 .skill-card-head { display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
 .skill-card-title { margin: 0; font-size: 0.93rem; font-weight: 700; overflow-wrap: anywhere; }
@@ -649,20 +649,36 @@ button:disabled:not(.input):not(.select) { opacity: 0.55; }
 .skill-actions { display: flex; gap: 0.4rem; margin-top: auto; padding-top: 0.15rem; }
 .skill-source-raw { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .skill-reason {
-  display: grid; gap: 0.2rem; padding: 0.55rem 0.7rem;
+  display: grid; gap: 0.2rem; min-width: 0; padding: 0.55rem 0.7rem;
   background: var(--kai-color-danger-soft);
   border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
   border-inline-start: 3px solid var(--danger); border-radius: var(--kai-radius-md);
 }
 .skill-reason-label { font-size: 0.74rem; font-weight: 700; color: var(--danger); }
-.skill-reason-text { margin: 0; font-size: 0.84rem; line-height: 1.6; overflow-wrap: anywhere; color: var(--text); }
+.skill-reason-text {
+  margin: 0; font-size: 0.84rem; line-height: 1.6; color: var(--text);
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;
+  max-height: none; overflow: visible;
+}
 .skill-error-list { display: grid; gap: 0.15rem; margin: 0.15rem 0 0; padding-inline-start: 1.1rem; font-size: 0.82rem; line-height: 1.65; color: var(--text); overflow-wrap: anywhere; }
+.skill-error-list > li { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .skill-facts { display: grid; gap: 0.35rem; margin: 0; font-size: 0.8rem; }
 .skill-facts-compact { gap: 0.2rem; }
 .skill-fact { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
 .skill-fact dt { color: var(--text-faint); font-size: 0.75rem; }
 .skill-fact dd { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
-.skill-revocation-warning { margin-bottom: 1rem; }
+.skill-revocation-warning { margin-bottom: 1rem; min-width: 0; }
+.skill-revocation-warning .grow { min-width: 0; }
+.skill-revoked-sources { display: grid; gap: 0.2rem; min-width: 0; }
+.skill-path-note {
+  display: flex; align-items: flex-start; gap: 0.3rem; min-width: 0;
+  font-size: 0.73rem; line-height: 1.55; color: var(--text-faint);
+}
+.skill-path-note > svg { flex-shrink: 0; margin-top: 2px; color: var(--text-muted); }
+.skill-path-note bdi { overflow-wrap: anywhere; word-break: break-word; }
+.bot-revoked-skills { margin-top: 0.5rem; align-items: flex-start; min-width: 0; }
+.bot-revoked-skills .grow { min-width: 0; }
+.bot-revoked-list { margin-top: 0.3rem; }
 .skill-load-error { margin-bottom: 1rem; }
 .skill-modal-title { display: inline-flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
 .skill-detail { display: grid; gap: 0.75rem; }

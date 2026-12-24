@@ -110,52 +110,86 @@ Module: `packages/kai-tools/kai_tools/builtin/terminal.py` (`run_process` is sha
 
 ## 8. Local skill revocation list
 
-Module: `packages/kai-skills/kai_skills/revocation.py` (KAI-native design and data, no
-upstream list or format copied).
+Module: `packages/kai-skills/kai_skills/revocation.py` plus source normalisation in
+`source_identity.py` (KAI-native design and data, no upstream list, names, text or format copied).
 
 - **File:** JSON at `<data_dir>/revoked_skills.json` by default. Resolution order:
   `AppContainer(revoked_skills_path=...)` > env `KAI_REVOKED_SKILLS` > setting
   `revoked_skills_file` (absolute, or relative to `data_dir`; editable via `PUT /api/settings`,
   which reloads skills immediately) > default path. `KAI_REVOKED_SKILLS` and the setting are
-  handy for administrators/CI.
-- **Format:**
+  handy for administrators/CI. The file is read-only to KAI and never rewritten.
+- **Format (`schema: 1`, backward compatible):**
   ```json
   {
     "schema": 1,
     "revoked": [
       {"name": "some-skill", "reason": "Why it must not be used",
-       "revoked_at": "2026-12-23", "versions": ["1.0.0"]}
+       "revoked_at": "2026-12-23", "versions": ["1.0.0"]},
+      {"repos": ["owner/repository"],
+       "urls": ["https://example.invalid/owner/repository"],
+       "reason": "Source withdrawn"}
     ]
   }
   ```
-  `name` and a written `reason` are required. `revoked_at` is optional metadata. `versions` is
-  optional: omitted or empty revokes every version; otherwise only the listed exact versions
-  are refused (a fixed release can be installed under the same name).
-- **At load:** a revoked skill (builtin or user copy, matched by frontmatter name or folder
-  name) is excluded from `names()/get()/list()` and cannot be activated or narrow tools in the
-  agent loop; `errors[<name>] = ["skill '<name>' is revoked: <reason>"]`. Files on disk are left
-  untouched: it is disabled, not deleted. Other skills load normally.
-- **Create / overwrite:** `SkillsRegistry.create()` and `POST /api/skills` refuse a revoked
-  name/version with HTTP 400 and the revocation reason, even with `overwrite=True`; no file is
-  created or replaced.
+  `repos` and `urls` are optional extensions; they are emitted only when non-empty, so legacy
+  name/version entries keep their exact previous serialised shape. An entry needs a written
+  `reason` and at least one selector (`name`, `repos` or `urls`). `revoked_at` is optional
+  metadata. `versions` is optional: omitted or empty revokes every version; otherwise only the
+  listed exact versions are refused (a fixed release can be installed under the same name).
+- **Source normalisation:** host and path are case-folded, percent-encoding is decoded, query/
+  fragment, duplicate slashes, dot segments and trailing slashes are removed, and a trailing
+  `.git` is stripped. Repository identity is extracted from `owner/repo`, web/raw/API/archive
+  URLs and `git@` forms. `*.github.io` account pages map to `account/account.github.io` and
+  project pages to `account/project`, so they match the corresponding repository selector.
+  Generic HTTP(S) selectors match the same host and path prefix.
+- **Source checks:** at load time KAI matches frontmatter `source`, metadata keys such as
+  `repo`/`repository`/`source_url`/`url`/`homepage`, and lock entry `identifier`/`source`.
+  `SkillsRegistry.create()` checks the source before validation; package install and update
+  check the source before any download and re-check the candidate package/frontmatter before
+  writing. A matching source refuses creation/install/update with HTTP 400 and leaves files
+  untouched.
+- **Refusal message and security notice:** every refusal includes the reason and this warning:
+  the skill may already have executed code, deleting or disabling it does not remove an
+  existing compromise, and the user should change passwords and rotate API keys/tokens from a
+  clean device. Files on disk are left untouched (disabled, not deleted).
+- **At load:** a revoked skill (builtin or user copy, matched by name/version or its source)
+  is excluded from `names()/get()/list()` and cannot be activated or narrow tools in the agent
+  loop; `errors[<name>]` contains the refusal message and `catalog()` keeps one hidden row with
+  `revoked: true` and `revocation_reason`. Other skills load normally.
+- **No copied data:** no revocation JSON or deny-list ships with the package, the existing KAI
+  list is unchanged, and administrators/users supply their own file from an independent source.
+  Copying Hermes Agent's revocation list or any names/text/data from it or any other reference
+  project is explicitly prohibited and a security test scans the package for upstream artifacts.
 - **Corrupt or invalid file:** never disables other skills. A missing file means nothing is
   revoked (not an error). Unreadable JSON, wrong schema/shape, a directory path, or individual
-  bad entries (missing reason, invalid name, bad version) are reported in
+  bad entries (missing reason, invalid name, invalid `repos`/`urls`, bad version) are reported in
   `revocation_errors`, mirrored in `errors["revoked_skills"]`, and any remaining valid entries
   still apply. `errors` keys shown to users are skill names (reserved key `revoked_skills` for
   list-level problems; skill names cannot contain `_`).
-- **API:** `GET /api/skills` returns `skills`, `errors`, `revoked` (entries) and
-  `revocation_errors`; `GET /api/skills/<name>` returns 404 with the revocation reason for a
-  revoked skill; `POST /api/skills` returns 400 with the reason. `kai doctor` already prints
+- **Duplicate discovery rows:** `loader.folder_identity` uses `(st_dev, st_ino)` when usable and
+  falls back to `realpath` + `normcase`. `discover_skill_files` and `SkillsRegistry.load()`/
+  `catalog()` deduplicate overlapping roots and symlink aliases by loaded name and real folder
+  identity. Hidden disabled/revoked catalog rows are retained and saved disabled names in
+  `disabled_skills.json` are preserved.
+- **API:** `GET /api/skills` returns `skills`, `errors`, `revoked` (entries, including optional
+  `repos`/`urls`) and `revocation_errors`; `GET /api/skills/<name>` returns 404 with the
+  revocation reason for a revoked skill; `POST /api/skills` and `POST /api/skills/install`
+  return 400 with the refusal message and security notice. `kai doctor` already prints
   registry errors. `SkillsRegistry.reload()` / `AppContainer.reload_skills()` re-read the list.
 - **Tests:** `tests/security/test_skill_revocation.py` covers load refusal with reason, other
   skills unaffected, shadow attempts, version-scoped entries, create/overwrite refusal, agent
   activation, corrupt/missing/mixed files, container precedence, settings reload, API responses,
-  and the absence of any upstream data artifacts.
+  and the absence of any upstream data artifacts. `tests/unit/test_skill_source_revocation.py`
+  covers URL/repo/`github.io` normalisation, source-aided load/create/install/update refusal
+  before download, the security notice, version-scoped sources, schema compatibility and
+  invalid entries. `tests/unit/test_skill_dedup_discovery.py` covers overlapping roots, symlink
+  aliases (skipped on Windows without symlink privilege), retained disabled/revoked rows and the
+  realpath fallback. `tests/integration/test_skill_revocation_sources_api.py` covers the gateway
+  listing, catalog flags, refusal responses and no-write behaviour.
 
 ## 9. Test commands
 
 ```bash
 PYTHONIOENCODING=utf-8 python -m pytest tests/unit tests/integration tests/security -o addopts="" -q
-# 149 passed, 2 skipped (live Ollama test needs KAI_TEST_OLLAMA=1)
+# 613 passed, 3 skipped (2 live Ollama tests + 1 Windows symlink test without privilege)
 ```

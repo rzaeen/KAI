@@ -997,6 +997,9 @@ export const ar = {
   goalResumedToast: "استُؤنف تشغيل الهدف.",
   goalStoppedToast: "أُوقف الهدف نهائياً.",
 
+  botsRevokedSkillsNotice: "مهارات مسحوبة غير متاحة للاختيار",
+  botsRevokedSkillsHint: "تظهر هنا كتنبيه فقط؛ لا يمكن تفعيلها أو اختيارها لأي بوت.",  skillRevokedSourceLabel: "المصادر المحظورة",
+  skillSourceRevocationTitle: "مصدر مهارة محظور",
 } as const;
 
 export type Key = keyof typeof ar;
@@ -1996,6 +1999,9 @@ export const en: Record<Key, string> = {
   goalResumedToast: "Goal resumed.",
   goalStoppedToast: "Goal stopped.",
 
+  botsRevokedSkillsNotice: "Revoked skills are not selectable",
+  botsRevokedSkillsHint: "Shown here as warnings only; they cannot be enabled or selected for any bot.",  skillRevokedSourceLabel: "Revoked sources",
+  skillSourceRevocationTitle: "Revoked skill source",
 };
 
 const dicts: Record<Lang, Record<Key, string>> = { ar, en };

@@ -538,6 +538,52 @@ describe("BotsPanel", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("deduplicates picker skills, excludes revoked skills from selection and shows them only as full non-actionable warnings", async () => {
+    const longReason = `سبب سحب طويل: ${"يجب عرض التحذير كاملاً ".repeat(50)}\n${"LONGWARN_".repeat(80)}END`;
+    const rowOnlyReason = "سبب سحب من صف المهارة فقط";
+    vi.mocked(api.skills).mockResolvedValue({
+      skills: [
+        skill("file-management", { source: "builtin", source_trusted: true, path: "/data/a/file-management" }),
+        skill("file-management", { source: "builtin", source_trusted: true, path: "/data/a/file-management/" }),
+        skill("file-management", { source: "builtin", source_trusted: true, path: "/data/b/file-management" }),
+        skill("research", { source: "builtin", source_trusted: true }),
+        skill("revoked-skill", { revoked: true, revocation_reason: longReason, enabled: false }),
+        skill("row-only-revoked", { revoked: true, revocation_reason: rowOnlyReason, enabled: false }),
+      ],
+      errors: {},
+      revoked: [
+        { name: "revoked-skill", reason: longReason },
+        { name: "", reason: "سبب حظر مصدر كامل", repos: ["evil/blocked-repo"] },
+      ],
+      revocation_errors: [],
+      disabled: [],
+    });
+    renderPanel();
+    await screen.findByRole("article", { name: "مساعد البريد" });
+    fireEvent.click(screen.getByRole("button", { name: "بوت جديد" }));
+    const dialog = await screen.findByRole("dialog", { name: "إنشاء بوت جديد" });
+
+    expect(within(dialog).getAllByRole("checkbox", { name: /file-management/ })).toHaveLength(1);
+    expect(within(dialog).getByRole("checkbox", { name: /research/ })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("checkbox", { name: /revoked/ })).not.toBeInTheDocument();
+
+    const warning = within(dialog).getByText("مهارات مسحوبة غير متاحة للاختيار").closest(".inline-alert") as HTMLElement;
+    expect(warning).not.toBeNull();
+    expect(within(warning).queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(within(warning).queryAllByRole("button")).toHaveLength(0);
+    const longEl = within(warning).getByText((_, element) => (
+      element?.tagName === "SPAN" && element.textContent === longReason
+    ));
+    expect(longEl.textContent).toBe(longReason);
+    expect(within(warning).getByText((_, element) => (
+      element?.tagName === "SPAN" && element.textContent === rowOnlyReason
+    )).textContent).toBe(rowOnlyReason);
+    expect(within(warning).getByText("revoked-skill")).toBeInTheDocument();
+    expect(within(warning).getByText("row-only-revoked")).toBeInTheDocument();
+    expect(within(warning).getByText("evil/blocked-repo")).toBeInTheDocument();
+    expect(within(warning).getByText("سبب حظر مصدر كامل")).toBeInTheDocument();
+  });
+
   it("shows a skills load error inside the dialog and retries it", async () => {
     vi.mocked(api.skills)
       .mockRejectedValueOnce(new Error("skills offline"))

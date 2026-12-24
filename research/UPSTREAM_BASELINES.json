@@ -1,13 +1,13 @@
 {
-  "updated_at": "2026-12-23T20:10:00Z",
+  "updated_at": "2026-12-24T00:35:00Z",
   "policy": "مرجعان للقراءة والتحليل فقط. يُمنع نسخ أي كود أو أصول أو وثائق محمية منهما. أي ميزة تُنفذ في KAI بكود مستقل مكتوب من الصفر مع اختبارات، مع الالتزام بالتراخيص. بعد التحقق من الاختبارات والبناء تُرفع التحديثات إلى GitHub مع تحديث README باحترافية.",
   "repos": {
     "NousResearch/hermes-agent": {
       "url": "https://github.com/NousResearch/hermes-agent.git",
       "default_branch": "main",
       "license": "MIT (Copyright (c) 2025 Nous Research)",
-      "last_seen_sha": "8b4caefc3c8939509164394f32bfa74999986ecd",
-      "last_seen_at": "2026-12-23T19:55:00Z",
+      "last_seen_sha": "a223631c1d15aa3224aebdb64eb627aaaf1b00c9",
+      "last_seen_at": "2026-12-24T00:35:00Z",
       "analyzed_by_kai_core_sha": "89c52017127ff595ac685f9b314f1cc0a97b338d",
       "local_research_clone": "E:\\KAI\\research\\hermes-agent"
     },

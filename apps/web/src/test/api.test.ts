@@ -121,3 +121,38 @@ describe("session export and import API", () => {
     }
   });
 });
+
+describe("skill path targeting API", () => {
+  it("adds an encoded path query only when a target path is supplied and keeps existing calls name-only", async () => {
+    localStorage.clear();
+    const calls: { url: string; init: RequestInit }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init || {} });
+      return new Response(JSON.stringify({ skill: { name: "dup", path: "/b/dup" }, files: [], references_count: 0, enabled: true, disabled: false, deleted: true }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      await api.skill("dup");
+      await api.skill("dup", "D:\\skills\\B\\dup");
+      await api.skillFiles("dup", "D:\\skills\\B\\dup");
+      await api.updateSkill("dup", { force: true }, "D:\\skills\\B\\dup");
+      await api.enableSkill("dup", "D:\\skills\\B\\dup");
+      await api.disableSkill("dup", "D:\\skills\\B\\dup");
+      await api.deleteSkill("dup", "D:\\skills\\B\\dup");
+      expect(calls[0].url).toBe("/api/skills/dup");
+      expect(calls[1].url).toBe("/api/skills/dup?path=D%3A%5Cskills%5CB%5Cdup");
+      expect(calls[2].url).toBe("/api/skills/dup/files?path=D%3A%5Cskills%5CB%5Cdup");
+      expect(calls[3].url).toBe("/api/skills/dup/update?path=D%3A%5Cskills%5CB%5Cdup");
+      expect(calls[3].init.method).toBe("POST");
+      expect(calls[4].url).toBe("/api/skills/dup/enable?path=D%3A%5Cskills%5CB%5Cdup");
+      expect(calls[5].url).toBe("/api/skills/dup/disable?path=D%3A%5Cskills%5CB%5Cdup");
+      expect(calls[6].url).toBe("/api/skills/dup?path=D%3A%5Cskills%5CB%5Cdup");
+      expect(calls[6].init.method).toBe("DELETE");
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+});

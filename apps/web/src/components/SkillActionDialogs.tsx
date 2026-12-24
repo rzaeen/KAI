@@ -421,9 +421,10 @@ export function SkillInstallDialog({
 
 /** حوار تحديث مهارة مُدارة؛ لا يرسل force أو allow_dangerous إلا بعد تأكيد صريح. */
 export function SkillUpdateDialog({
-  name, onClose, onUpdated, notify,
+  name, path, onClose, onUpdated, notify,
 }: {
   name: string;
+  path?: string;
   onClose: () => void;
   onUpdated: (result: SkillMutationResult) => void;
   notify: Notify;
@@ -445,7 +446,7 @@ export function SkillUpdateDialog({
       const payload: SkillUpdatePayload = {};
       if (options.force) payload.force = true;
       if (options.allowDangerous) payload.allow_dangerous = true;
-      const res = await api.updateSkill(name, payload);
+      const res = path ? await api.updateSkill(name, payload, path) : await api.updateSkill(name, payload);
       setResult(res);
       setPhase("done");
       onUpdated(res);
@@ -461,7 +462,7 @@ export function SkillUpdateDialog({
       setDangerousOk(false);
       notify(message, true);
     }
-  }, [name, notify, onUpdated, t]);
+  }, [name, path, notify, onUpdated, t]);
 
   useEffect(() => {
     if (started.current) return;
