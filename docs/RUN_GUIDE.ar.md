@@ -207,6 +207,39 @@ kai mcp add kai-memory --command kai --arg mcp-memory --transport stdio
 - الأدوات: `memory_search` (قراءة FTS مع `kind`/`scope`/`limit` حتى 50)، `memory_add` (يتطلب موافقة `execute`؛ `content` ≤4000 و`kind` ≤64 و`source` ≤200، يضيف ذكرى نشطة فوراً ويرفض الأسرار)، `memory_summary` (قراءة فقط) و`memory_get`.
 - لا يعيد المحتوى المخزّن أو المسارات داخل الأخطاء، وحد السطر/الرد 2MB. راجع [README.md](../README.md) و[ARCHITECTURE.md](ARCHITECTURE.md).
 
+### 4.8 النسخ الاحتياطي والاستعادة والاسترداد (مهم قبل الترقيات)
+
+- **نسخة احتياطية بأمر واحد (أوقف KAI أولاً):**
+
+```powershell
+kai backup "D:\KAI-Backups\kai-backup.zip"
+# أو لمجلد بيانات مخصص:
+kai --data-dir "D:\KAI-Data" backup "D:\KAI-Backups\kai-backup.zip"
+```
+
+  الأرشيف ZIP بصيغة `kai.backup.v1` مع `manifest.json` وبصمات SHA-256؛ يشمل **ملفات `*.db` في جذر مجلد البيانات** (`kai.db` و`plans.db` و`scheduler.db` وأي `tasks.db` قديم) و`settings.json` و`mcp.json` بعد حذف `headers`/`env`. **لا يشمل** `telegram.json` ولا `providers.json` (الأسرار تبقى محلية ولا تُنسخ) ولا `telegram_state*.json` ولا مجلد `skills/` ولا `workspace/` ولا المرفقات؛ أعد إدخال توكن تلغرام ومفاتيح المزودين وترويسات MCP بعد الاستعادة. الأرشيف غير مشفّر وقد يحوي محادثات وذكريات ومهاماً حساسة، فاحفظه في مكان آمن.
+
+- **الاستعادة (تستبدل قواعد البيانات/الإعدادات المستوردة فقط):**
+
+```powershell
+kai restore "D:\KAI-Backups\kai-backup.zip" --yes
+```
+
+  `--yes` إلزامي؛ بدونه يرفض الأمر (رمز خروج 2) ولا يلمس أي ملف. يتحقق الأمر من البنية والبصمات والأحجام و`PRAGMA integrity_check` قبل الكتابة، ثم يستبدل الملفات عبر مجلدات مؤقتة مع تراجع عند الفشل (بما في ذلك ملفات SQLite الجانبية `-wal`/`-shm`/`-journal`). لا يحذف الملفات غير الموجودة في الأرشيف مثل `providers.json` أو `telegram.json` أو `skills/`، ولا يتحقق من أن البوابة متوقفة، لذا **أوقف KAI قبل الاستعادة**.
+
+- **الاسترداد بعد توقف مفاجئ:** عند تشغيل KAI من جديد تُعلَّم الخطط والأهداف التي كانت قيد التشغيل أو في الانتظار بحالة `interrupted` مع سبب مسجّل؛ تبقى العقد المنجزة والجولات المحفوظة. لا يوجد استئناف تلقائي: استأنف يدوياً:
+
+```powershell
+kai plan resume 1          # يعيد تشغيل خطة محفوظة/مقاطعة من البداية
+kai goal resume 1          # يكمل هدفاً مقاطعاً/متوقفاً من الجولة التالية
+kai goal pause 1           # إيقاف مؤقت عند حد الجولة
+kai goal stop 1            # إيقاف نهائي
+```
+
+  كما يتوفر `POST /api/plans/{id}/resume` و`POST /api/goals/{id}/resume`. واجهة الخطط/الأهداف الحالية لا تعرض حالة `interrupted` ولا زر استئناف بعد. المهام المجدولة النشطة تستعيد موعدها المحفوظ دون إعادة تشغيل مزدوجة، والمحاولة التي قوطعت أثناء التنفيذ تُسجَّل `interrupted` ولا تُعاد تلقائياً (at-most-once). حالة الاسترداد (`recovery_report`) تظهر ضمن `GET /api/system`.
+
+- **أدلة الإنجاز بعد إعادة تحميل المحادثة:** تُحفظ الأدلة المنقّاة مع الجلسة/الرد النهائي في `session_evidence` وتُعاد عبر `GET /api/sessions/{id}` (`evidence_status` و`evidence` و`evidence_runs`) بعد إعادة تشغيل الخادم؛ الجلسات القديمة بلا أدلة تعمل وتعيد قيماً فارغة. شريط الدليل في الواجهة ما زال يعتمد على البث الحي فقط ولا يُعاد رسمه بعد إعادة تحميل الصفحة.
+
 ---
 
 ## 5) التعرف على الواجهة
@@ -277,11 +310,17 @@ kai bots list               # عرض بوتات KAI والقوالب الستة
 kai bots create --template mail-assistant --name "مساعد البريد"
 kai chat --bot mail-assistant   # محادثة ببوت محدد
 kai plan run plan.json      # إنشاء خطة DAG من ملف JSON وانتظار انتهائها
+kai plan resume 1           # إعادة تشغيل خطة محفوظة/مقاطعة من البداية
 kai plan list               # عرض الخطط المحفوظة وحالتها
 kai plan show 1             # تفاصيل خطة وعقدها
 kai goal start --goal "هدف تجريبي" --criteria "نجاح الفحص بدليل" --max-rounds 3  # إنشاء هدف دائم وتشغيله وانتظار النتيجة
+kai goal resume 1           # استئناف هدف مقاطع/متوقف مؤقتاً من الحالة المحفوظة
+kai goal pause 1            # إيقاف مؤقت عند حد الجولة
+kai goal stop 1             # إيقاف نهائي
 kai goal list               # عرض الأهداف الدائمة وتقدمها
 kai goal show 1             # تفاصيل هدف وجولاته
+kai backup "D:\KAI-Backups\kai-backup.zip"   # نسخة احتياطية موثقة (أوقف KAI أولاً؛ الأسرار مستبعدة)
+kai restore "D:\KAI-Backups\kai-backup.zip" --yes   # استعادة موثقة تستبدل ملفات الأرشيف فقط
 kai mcp list                # عرض خوادم MCP المحلية وحالتها
 kai mcp add docs --command demo-mcp --arg=--profile --arg=demo --env DEMO_KEY=...  # إضافة/تحديث خادم MCP
 kai mcp test docs           # اختبار المصافحة والأدوات
@@ -312,6 +351,9 @@ kai --data-dir "D:\KAI-Data" --workspace "D:\KAI-Workspace" serve
 | تطبيق سطح المكتب لا يتصل | تأكد من أن `kai serve` يعمل على المنفذ 8765 |
 | الردود بطيئة | اختر نموذجاً أصغر مثل `qwen2.5:3b` أو قلّل حد السياق من الإعدادات |
 | سكربت PowerShell مرفوض | `Set-ExecutionPolicy -Scope Process Bypass` ثم أعد تشغيل السكربت |
+| انقطعت الكهرباء/أُغلق KAI أثناء خطة أو هدف | عند إعادة التشغيل تصبح الخطة/الهدف `interrupted` مع سبب محفوظ؛ استخدم `kai goal resume <id>` أو `kai plan resume <id>` (الخطة تعاد من البداية) |
+| `kai restore` يرفض العمل | أضف `--yes` صراحةً؛ وتأكد من إيقاف `kai serve` قبل الاستعادة |
+| توقفت مهمة مجدولة فجأة | المحاولة المنقطعة تُسجَّل `interrupted` ولا تُعاد تلقائياً؛ راجع سجل تشغيل المهمة و`GET /api/system` (`recovery_report`)، وشغّلها يدوياً إن لزم |
 
 ---
 

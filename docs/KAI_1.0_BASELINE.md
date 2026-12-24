@@ -1,27 +1,28 @@
 # KAI 1.0 — تقرير خط الأساس (المرحلة 0: التدقيق)
 
-> **النطاق:** تدقيق المستودع كما هو عند `HEAD cd0d399` مقابل المواصفات المعتمدة في [docs/KAI_1.0_SPEC.md](KAI_1.0_SPEC.md) (26 قسماً).
-> **تاريخ التدقيق:** 2026-12-24.
+> **النطاق:** تدقيق المستودع كما هو عند `HEAD 715fad0` مقابل المواصفات المعتمدة في [docs/KAI_1.0_SPEC.md](KAI_1.0_SPEC.md) (26 قسماً).
+> **تاريخ التدقيق:** 2026-12-24 (المراجعة الأولى عند `cd0d399` ثم تحديث الدفعة الثالثة عند `715fad0`).
 > **نوع العمل:** تدقيق وتوثيق فقط؛ لم يُعدَّل أي كود منتج ولا اختبار ولا ملف إعداد.
 > **القاعدة الحاكمة:** لا يُمنح أي متطلب حالة `VERIFIED` في هذا التقرير؛ لم تُجرَ جولة قبول حية شاملة على الأجهزة والمزودين الخارجيين. الحالة العليا التي يمنحها التدقيق هي `TESTED` (منفّذ ومغطى باختبارات آلية ناجحة) أو `IMPLEMENTED` (منفّذ دون تغطية كافية/قبول).
 
 ## 0. الملخص التنفيذي
 
-KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقابل للتطوير: 12 حزمة Python، حلقة وكيل حقيقية مع أدوات وصلاحيات وذاكرة FTS5 ومهارات ووكلاء فرعيين ومجدول ومهام DAG وأهداف دائمة وقنوات تلغرام متعددة وخادم MCP وواجهة عربية RTL وواجهة REST/WS وغلاف Tauri لمُثبّت Windows. اختبارات خط الأساس تمر بالكامل: **653 pytest ناجحاً + 3 متخطّيات** (خارج E2E)، **196 Vitest في 21 ملفاً**، **9 E2E**، بلا فشل.
+KAI عند `715fad0` **ليس KAI 1.0**، لكنه خط أساس عامل وقابل للتطوير: 12 حزمة Python، حلقة وكيل حقيقية مع أدوات وصلاحيات وذاكرة FTS5 ومهارات ووكلاء فرعيين ومجدول ومهام DAG وأهداف دائمة وقنوات تلغرام متعددة وخادم MCP وواجهة عربية RTL وواجهة REST/WS وغلاف Tauri لمُثبّت Windows. أضافت الدفعة الثالثة (`715fad0`) حفظ أدلة الإنجاز والاسترداد اليدوي للخطط/الأهداف بعد التوقف وهجرات مخطط مرقّمة ونسخاً احتياطياً/استعادة عبر CLI. اختبارات خط الأساس تمر بالكامل: **669 pytest ناجحاً + 3 متخطّيات** (خارج E2E)، **196 Vitest في 21 ملفاً**، **9 E2E**، بلا فشل.
 
-الفجوات الكبرى نحو 1.0 واضحة ومصنّفة في هذا التقرير: غياب استرداد/استئناف موحّد للمهام والخطط والأهداف بعد إعادة التشغيل (الموجود عند HEAD محدود بالمجدول)، عدم حفظ أدلة الإنجاز في SQLite، غياب الذاكرة الدلالية/الهجينة وحلقة التعلّم، غياب تطوير المهارات ذاتياً وإصداراتها القابلة للرجوع، غياب فريق الوكلاء ومراسلتهم ولوحة المهام المشتركة، غياب العزل الحقيقي (Docker/WSL/SSH)، غياب الصوت والوسائط، غياب معظم الصفحات الـ24 في المواصفات وبيئة المشاريع وLSP، غياب مدير أسرار مشفّر وسجل تدقيق دائم، غياب المراقبة المتقدمة، غياب مثبتات Linux/macOS والتحديث والنسخ الاحتياطي، وغياب نظام الإضافات.
+الفجوات الكبرى نحو 1.0 واضحة ومصنّفة في هذا التقرير: الاسترداد الحالي **يدوي فقط** (لا استئناف تلقائي للخطط/الأهداف ولا إعادة تشغيل لمهام المجدول المقاطعة، والاستئناف يعمل داخل عملية البوابة بلا خدمة خلفية)؛ واجهة الويب لم تُحدَّث لعرض الأدلة المحفوظة بعد إعادة التحميل أو حالة `interrupted`/زر الاستئناف؛ النسخ الاحتياطي CLI فقط وغير مشفّر وجزئي (لا يشمل المهارات/المساحة/الأسرار)؛ لا توجد هجرات رجعية؛ غياب الذاكرة الدلالية/الهجينة وحلقة التعلّم؛ غياب تطوير المهارات ذاتياً وإصداراتها القابلة للرجوع؛ غياب فريق الوكلاء ومراسلتهم ولوحة المهام المشتركة؛ غياب العزل الحقيقي (Docker/WSL/SSH)؛ غياب الصوت والوسائط؛ غياب معظم الصفحات الـ24 في المواصفات وبيئة المشاريع وLSP؛ غياب مدير أسرار مشفّر وسجل تدقيق دائم؛ غياب المراقبة المتقدمة؛ غياب مثبتات Linux/macOS والتحديث؛ وغياب نظام الإضافات.
 
 ### 0.1 أرقام خط الأساس المؤكدة
 
 | العنصر | القيمة المؤكدة | المصدر/التحقق |
 |---|---|---|
-| التزام الأساس | `cd0d399` | `git log -1` |
+| التزام الأساس | `715fad0` | `git log -1` |
 | حزم Python | 12 حزمة (`kai-core`, `kai-models`, `kai-memory`, `kai-tools`, `kai-skills`, `kai-agents`, `kai-scheduler`, `kai-gateway`, `kai-telegram`, `kai-channels`, `kai-bots`, `kai-api`) | `packages/*/pyproject.toml` |
-| اختبارات Python (غير E2E) | **653 passed, 3 skipped, 9 deselected** | شُغّل في التدقيق: `pytest -m "not e2e" -o addopts="" -q` |
+| اختبارات Python (غير E2E) | **669 passed, 3 skipped, 9 deselected** (منها 16 اختباراً جديداً في الدفعة الثالثة) | شُغّل في التدقيق: `pytest -m "not e2e" -o addopts="" -q` |
 | المتخطّيات الثلاثة | اختبارا Ollama الحيّان (بدون `KAI_TEST_OLLAMA=1`) + اختبار الروابط الرمزية على ويندوز بدون صلاحية | `tests/integration/test_ollama_live.py`، اختبار symlink في `tests/unit/test_skill_dedup_discovery.py` |
 | اختبارات الواجهة | **196 passed في 21 ملفاً** | شُغّل في التدقيق: `npm --prefix apps/web test -- --run` |
-| اختبارات E2E | **9 passed** | شُغّل في التدقيق: `pytest tests/e2e -m e2e -o addopts="" -q` |
+| اختبارات E2E | **9 passed** | شُغّل في التدقيق السابق؛ لا تغيير على الواجهة في `715fad0` (9 E2E كما هي) |
 | الأدوات المدمجة المسجّلة | 11 أداة في سجل الـContainer: `create_default_registry` يسجّل 10 (منها `skills_list` و`skill_view`) و`AppContainer` يضيف `delegate_task` | `packages/kai-tools/kai_tools/__init__.py`، `container.py` |
+| اختبارات الدفعة الثالثة | 16 اختبار Python جديداً: هجرات 5، استرداد 5، حفظ الأدلة 3، نسخ/استعادة 3 | `tests/unit/test_db_migrations.py`، `tests/unit/test_recovery.py`، `tests/integration/test_evidence_persistence_api.py`، `tests/integration/test_backup_restore_cli.py` |
 | المهارات المدمجة | 23 مهارة أصلية (5 أساسية + 18 في 6 فئات) | `packages/kai-skills/kai_skills/builtin_skills/`، `test_builtin_skills_library.py` |
 | قوالب بوتات KAI | 6 قوالب أصلية | `packages/kai-bots/kai_bots/templates.py` |
 | القنوات | تلغرام متوفر (متعدد البوتات + مجموعات + مواضيع) و8 قنوات «قريباً» بلا محوّلات | `packages/kai-channels/kai_channels/registry.py` |
@@ -31,14 +32,14 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 ### 0.2 منهجية التدقيق وحدوده
 
 - قُرئت المواصفات الـ26 كاملة، ثم جُردت الحزم والملفات ومسارات REST/WS وأوامر CLI وقواعد البيانات ومكوّنات الواجهة والاختبارات.
-- الأدلة هي ملفات الكود ونقاط API وأسماء الاختبارات في المستودع عند `cd0d399`، مع تشغيل مجموعات الاختبار الثلاث في هذه الجلسة.
+- الأدلة هي ملفات الكود ونقاط API وأسماء الاختبارات في المستودع عند `715fad0`، مع تشغيل اختبارات Python (669+3) وVitest (196)؛ اختبارات E2E/outputs الواجهة لم تتغير منذ التشغيل السابق (9).
 - لم تُشغَّل اختبارات حية على Ollama أو مزودي السحابة أو Telegram الحقيقي أو مُثبّت Windows أو الشبكات المحلية؛ لذلك لا يوجد `VERIFIED`.
 - لم تُشغّل أدوات تدقيق الحزم (`pip-audit`/`npm audit`) في هذا التدقيق؛ تبقى بنداً في قائمة الإصدار.
 - أي عنصر غير موجود في المستودع صُنّف `NOT_STARTED` أو `IN_PROGRESS` بحسب وجود أساس جزئي، لا بحسب الخطة المستقبلية.
 
-### 0.3 ملاحظة تدقيق حرجة: تغييرات غير ملتزمة أثناء التدقيق
+### 0.3 تحديث الدفعة الثالثة (HEAD 715fad0) وحدوده
 
-أثناء هذا التدقيق (بعد بدايته) ظهرت في شجرة العمل تعديلات **غير ملتزمة** خارج نطاق مهمة التوثيق، منها ملفات جديدة (مثل `packages/kai-core/kai_core/migrations.py` و`packages/kai-api/kai_api/backup.py`) وتعديلات في `store.py` و`agent.py` و`container.py` و`cli.py` وملفات اختبارات جديدة (تبدو عملاً جارياً على الهجرة/الاسترداد/حفظ الأدلة/النسخ الاحتياطي) حتى لحظة إعداد هذا التقرير. **لم تُحتسب هذه التعديلات في التقرير**، ولم تُلمس ولم تُستبعد. البيسلاين يصف `HEAD cd0d399` حصراً؛ يجب ألا تُعدّ تلك التغييرات منجزة أو موثقة حتى تُختبر وتُدمج في التزام مستقل. كما وُجدت في شجرة العمل تعديلات توثيق غير ملتزمة من جولة سابقة؛ لا تؤثر في حقائق الكود عند HEAD.
+التغييرات التي رُصدت أثناء التدقيق الأول كتعديلات غير ملتزمة (الهجرات، النسخ الاحتياطي، حفظ الأدلة، الاسترداد) أصبحت في الالتزام `715fad0` مع 16 اختبار Python جديداً، وأُعيد تقييم البنود ذات الصلة في هذا التقرير وفق الكود والاختبارات المدمجة فقط. **لا يوجد أي متطلب بحالة `VERIFIED`**: الدفعة الثالثة مختبرة آلياً (وحدة + API/CLI) لكنها لم تخضع لقبول حي شامل، ولم تتضمن أي تغيير في الواجهة أو Vitest/E2E أو لقطات جديدة. أبرز ما لم يُختبر/يُنفّذ: استئناف تلقائي حقيقي بعد انقطاع عملية البوابة، هجرة قاعدة بيانات إنتاجية ضخمة، استعادة بينما البوابة تعمل، واجهة لعرض الأدلة المحفوظة/حالة `interrupted`، وتشفير/جدولة النسخ الاحتياطي. أي عمل غير ملتزم لاحق لا يُحتسب حتى يُدمج ويُختبر.
 
 ## 1. تعريف حالات الإثبات الرسمية
 
@@ -57,14 +58,14 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 |---|---|---|---|---|---|
 | 1 | الرؤية والهدف | المنتج | `IN_PROGRESS` | README، المعمارية، الوكلاء والأدوات والذاكرة والقنوات المتوفرة | ليست منصة 1.0 بعد؛ عدة مجالات أساسية غائبة |
 | 2 | القواعد غير القابلة للتفاوض | الحكم | `IN_PROGRESS` | ترخيص Apache-2.0، بحث مستقل، صلاحيات، اختبارات أمن | لا سجل تدقيق دائم لكل العمليات؛ بعض الإعدادات بلا واجهة |
-| 3 | البنية الأساسية والـCore | النواة | `IN_PROGRESS` | AgentLoop، الأدوات، السياق، الميزانية، TaskGraph، Evidence | لا EventBus/StateManager/RunManager موحّد؛ لا استرداد كامل بعد إعادة التشغيل |
+| 3 | البنية الأساسية والـCore | النواة | `IN_PROGRESS` | AgentLoop، الأدوات، السياق، الميزانية، TaskGraph، Evidence محفوظ، استرداد يدوي | لا EventBus/StateManager/RunManager موحّد؛ الاسترداد يدوي بلا استئناف تلقائي |
 | 4 | نظام النماذج | النماذج | `IN_PROGRESS` | Ollama، OpenAI-compatible، Anthropic، مخزن مزودين، توجيه مهام | لا fallback تلقائي ولا مزوّدو Gemini/HF/llama.cpp المخصصون ولا مؤشرات قدرات |
 | 5 | نظام الأدوات | الأدوات | `IN_PROGRESS` | 11 أداة مدمجة، MCP، صلاحيات، حماية SSRF | لا أدوات وسائط/بيانات/تحليل مشاريع/LSP؛ فاقد output schema وحدود موارد لكل أداة |
 | 6 | نظام الذاكرة | الذاكرة | `IN_PROGRESS` | SQLite+FTS5، مراجعة، نطاقات، recall بميزانية، تصدير محادثات | لا ذاكرة دلالية/هجينة، لا تصدير/استيراد ذكريات، لا حلقة تعلّم أو ثقة/عمر/تعارض |
 | 7 | نظام المهارات | المهارات | `IN_PROGRESS` | 23 مهارة، SKILL.md، مثبّت آمن، فاحص، سحب، توجيه تلقائي | لا سجل إصدارات/رجوع، لا تطوير ذاتي، لا تصدير، لا Hub مجتمعي |
 | 8 | نظام الوكلاء | الوكلاء | `IN_PROGRESS` | بوتات KAI، تفويض متوازٍ، TaskGraph، عزل | لا فرق وكلاء ولا مراسلة بين الوكلاء ولا لوحة مهام مشتركة ولا أنواع وكلاء متخصصة |
-| 9 | المهام والأتمتة | المهام | `IN_PROGRESS` | مجدول SQLite، once/interval/cron/webhook، pause/resume، إشعارات WS | لا أولويات/مواعز/موارد، لا تسليم نتائج للقنوات، لا منطقة زمنية، لا استئناف استثنائي بعد الانهيار |
-| 10 | الأهداف | الأهداف | `IN_PROGRESS` | أهداف دائمة، جولات، ميزانيات، تبديل أسلوب، pause/resume/stop | لا تقسيم مراحل مرتبط بخطط، لا تعديل أولويات، لا تقارير دورية، لا استئناف تلقائي |
+| 9 | المهام والأتمتة | المهام | `IN_PROGRESS` | مجدول SQLite، once/interval/cron/webhook، pause/resume، إشعارات WS، استعادة `next_run` وتسجيل interrupted | لا أولويات/مواعز/موارد، لا تسليم نتائج للقنوات، لا منطقة زمنية، لا خدمة خلفية ولا استئناف تلقائي للمقاطع |
+| 10 | الأهداف | الأهداف | `IN_PROGRESS` | أهداف دائمة، جولات، ميزانيات، تبديل أسلوب، pause/resume/stop، استرداد interrupted واستئناف من الجولة التالية | لا تقسيم مراحل مرتبط بخطط، لا تعديل أولويات، لا تقارير دورية، لا استئناف تلقائي، والواجهة لا تعرض interrupted |
 | 11 | القنوات والاتصالات | القنوات | `IN_PROGRESS` | Telegram متعدد البوتات/مجموعات/مواضيع، ChannelManager، ربط Bot | 11 قناة مستهدفة غير منفّذة، لا وسائط، لا إيقاف/متابعة عن بعد، لا توحيد سياق بين القنوات |
 | 12 | MCP والإضافات | التكامل | `IN_PROGRESS` | عميل stdio/HTTP، أدوات MCP، خادم ذاكرة MCP، حد أذونات | لا موارد/مطالبات، لا إعادة اتصال، لا OAuth، لا نظام Plugins أو SDK أو سوق |
 | 13 | بيئة التنفيذ والعزل | العزل | `IN_PROGRESS` | Local، سجن ملفات، سماح جذور، بيئة منقّاة، قتل شجرة، مهلة | لا Docker/WSL/SSH/بعيد؛ لا عزل OS ولا حدود CPU/RAM/شبكة؛ terminal غير محبوس على نظام الملفات |
@@ -72,13 +73,13 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | 15 | الصوت والوسائط | الوسائط | `NOT_STARTED` | رفع ملف ≤25MB لمساحة العمل فقط | لا STT/TTS/مكالمة صوتية/VAD/صور/PDF/OCR/فيديو (عنوان «الصوت قريباً» مجرد نص) |
 | 16 | واجهة KAI Desktop | الواجهة | `IN_PROGRESS` | React/TS، 12 عرضاً حقيقياً، 8 تبويبات إعدادات، RTL/LTR، Tauri | 11 صفحة نظام مفقودة، لا صوت، لا عرض وكلاء فرعيين/مصادر/سجل تدقيق |
 | 17 | إدارة المشاريع وبيئة المطور | المشاريع | `IN_PROGRESS` | مساحة عمل واحدة، file_manager/terminal/git، نطاق project للذاكرة | لا كيان Projects، لا worktrees/LSP/محرر/عارض diff/preview/test/build runner |
-| 18 | الأمان والخصوصية | الأمان | `IN_PROGRESS` | صلاحيات 4 مستويات، موافقات، hard-deny، SSRF، عزل بوتات، تنقية أسرار | لا تشفير بيانات اعتماد، سجل تدقيق بالذاكرة، لا نسخ/استرداد، لا شبكة/حدود عامة، لا حماية إضافات |
+| 18 | الأمان والخصوصية | الأمان | `IN_PROGRESS` | صلاحيات 4 مستويات، موافقات، hard-deny، SSRF، عزل بوتات، تنقية أسرار، نسخ/استعادة CLI موثقة | لا تشفير بيانات اعتماد، سجل تدقيق بالذاكرة، لا حماية إضافات، لا شبكة/حدود عامة، النسخ غير مشفّر وغير مجدول |
 | 19 | المراقبة والإحصائيات | المراقبة | `IN_PROGRESS` | `/api/system`، ذاكرة/أدوات/مهارات/بوتات، توكنات وتكلفة | لا CPU% / GPU/VRAM/Network، لا وكلاء نشطين، لا معدل أخطاء/نجاح، لا سجل تدقيق |
-| 20 | التثبيت والتحديث والتوزيع | التوزيع | `IN_PROGRESS` | NSIS Windows مبني، install.ps1/sh، doctor، نسخة 0.1.0 | لا Linux/macOS installer، لا portable/USB، لا تحديث/rollback، لا backup/restore، لا offline bundle |
+| 20 | التثبيت والتحديث والتوزيع | التوزيع | `IN_PROGRESS` | NSIS Windows مبني، install.ps1/sh، doctor، نسخة 0.1.0، هجرات مرقمة ونسخ/استعادة CLI | لا Linux/macOS installer، لا portable/USB، لا تحديث/rollback، النسخ CLI فقط بلا API/UI/تشفير، لا offline bundle |
 | 21 | واجهة CLI | CLI | `IN_PROGRESS` | 13 أمر/مجموعة تعمل ومختبرة جزئياً | 15 أمراً مقترحاً غير موجودة أو باسم مختلف |
 | 22 | واجهات API | API | `IN_PROGRESS` | REST + WS، auth اختياري، ~90 مساراً، OpenAPI تلقائي | لا Agent API مستقل ولا Audit API ولا اختبار OpenAPI/كل مسار؛ لا أدوار متعددة |
-| 23 | الاختبارات وضمان الجودة | QA | `IN_PROGRESS` | 653+3 Python، 196 Vitest، 9 E2E، أمن/هجرة/فشل مزود | لا اختبارات أداء، لا سيناريو برمجي كامل E2E، لا سيناريو جدولة/إرسال قناة كامل |
-| 24 | مراحل التنفيذ والإصدارات | الخطة | `IN_PROGRESS` | المرحلة 0: هذا التقرير | المراحل 1–9 غير مكتملة؛ راجع خطة المراحل أدناه |
+| 23 | الاختبارات وضمان الجودة | QA | `IN_PROGRESS` | 669+3 Python، 196 Vitest، 9 E2E، أمن/هجرات/استرداد/نسخ/فشل مزود | لا اختبارات أداء، لا سيناريو برمجي كامل E2E، لا سيناريو جدولة/إرسال قناة كامل، لا اختبارات واجهة للدفعة الثالثة |
+| 24 | مراحل التنفيذ والإصدارات | الخطة | `IN_PROGRESS` | المرحلة 0: هذا التقرير (محدّث عند `715fad0`)، وجزء من المرحلة 1 أُنجز | المراحل 1–9 غير مكتملة؛ راجع خطة المراحل أدناه |
 | 25 | نظام إثبات الإنجاز | الحكم | `IN_PROGRESS` | جداول تدقيق هذه الوثيقة + Evidence Ledger للتشغيل | لا بطاقات تنفيذ بمعرّفات Feature ID وحقول 11 موحّدة ولا سجل حالات آلي |
 | 26 | معايير نجاح KAI 1.0 | القبول | `IN_PROGRESS` | اختبارات أساسية ناجحة وواجهة عربية وتلغرام وذاكرة FTS | معايير الاسترداد الكامل، التوثيق المطابق، التثبيت/الاستعادة، والوكلاء/الجداول غير محققة بعد |
 
@@ -97,7 +98,7 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | يعمل دون اشتراك مدفوع محلياً مع توضيح الخارجي | `IMPLEMENTED` | Ollama بلا مفتاح، واجهة محلية، مزودات سحابية اختيارية | التثبيت يحتاج إنترنت لجلب الحزم؛ اختبار Ollama الحي متخطّى افتراضياً |
 | عدم نقل ملفات/تغيير بيئة المستخدم دون موافقته | `IMPLEMENTED` | كل بيانات التشغيل في `data_dir`/`workspace` قابلين للتجاوز؛ لا تثبيت نهائي تلقائي | سكربتات التثبيت تنشئ `.venv` وتثبّت حزماً محلياً عند تشغيلها يدوياً |
 | كل ميزة قابلة للتعطيل والإعداد | `IN_PROGRESS` | `settings.json` وتبويبات الإعدادات، إعدادات أدوات/قنوات/مهارات | بعض الإعدادات API فقط (`http_allow_private`, `model_prices`)، بعض القدرات غير قابلة للتعطيل من UI |
-| التوافق مع بيانات وإعدادات الإصدارات السابقة | `IN_PROGRESS` | هجرات يدوية/اختبارات ترحيل ذاكرة v0.1، تلغرام الأحادي، جدول المهام القديم، جلسات البوتات | لا إطار هجرات موحّد في HEAD ولا اختبار ترقية شامل لكل قواعد البيانات |
+| التوافق مع بيانات وإعدادات الإصدارات السابقة | `TESTED` | `schema_migrations` في `kai_core/migrations.py` وإصدارات `kai.db` 1..3 و`plans.db` 1..2 و`scheduler.db`/`tasks.db` 1..2 مع اختبارات ترقية بيانات قديمة (`test_db_migrations.py`)؛ ترحيل تلغرام الأحادي وجلسات البوتات قائم | هجرات أمامية فقط بلا down/rollback؛ `kai-bots` ما زال بهجرته الخاصة؛ لا اختبار ترقية إنتاجية ضخمة ولا ترقية إعدادات/ملفات قديمة شاملة |
 
 ### 3.1 النواة (§3)
 
@@ -108,17 +109,17 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | Task Planner وTask Graph/DAG ومحرك تنفيذ واعتماديات | `TESTED` | `kai_agents/graph.py`، `store.py`، `runner.py`؛ `test_task_graph.py`، `test_plan_store.py`، `test_plan_runner.py`، `test_plans_api.py`، `plans-panel.test.tsx` | مخطط ثابت يدوي بحد 20 عقدة وتوازٍ 4؛ لا إعادة تخطيط تلقائي؛ لا استئناف تلقائي بعد إعادة التشغيل؛ `reported_done` لا يُنتجه المنفذ |
 | تنفيذ متوازٍ واعتماديات وإيقاف وتشغيل خلفي | `TESTED` | `TaskGraphRunner`، `DelegationManager`، `PersistentGoalRunner`، `Scheduler` | لا قائمة انتظار/عامل خلفي دائم؛ كل التشغيل داخل عملية البوابة/CLI |
 | Event Bus موحّد | `IN_PROGRESS` | مولدات أحداث `AgentLoop`، WS `/ws/chat` و`/ws/notifications`، طوابير إشعارات داخلية | لا ناقل أحداث عام/pub-sub قابل للتوسعة أو التسجيل؛ أحداث البث غير محفوظة |
-| State Manager وSession Manager وRun Manager | `IN_PROGRESS` | `MemoryStore` للجلسات/الرسائل؛ `plan_runs`/`goal_runs`/`tasks` في SQLite؛ `run_id` عابر | لا مدير تشغيل موحّد؛ لا سجل runs شامل لكل المحادثات؛ لا استرداد لجولات/خطط معلّقة عند HEAD |
-| Evidence Ledger والتحقق قبل الإكمال | `TESTED` (الذاكرة الداخلية) | `kai_core/evidence.py`، `test_evidence.py`، `test_evidence_events.py`، `evidence.test.tsx` | **لا حفظ للأدلة في SQLite عند HEAD**؛ إعادة تحميل الجلسة لا تستعيد الشارة/القائمة؛ `user_accepted` لا يُسجَّل تلقائياً؛ الدليل يعكس تقرير الأدوات لا صحة الكود |
+| State Manager وSession Manager وRun Manager | `IN_PROGRESS` | `MemoryStore` للجلسات/الرسائل و`session_evidence`؛ `plan_runs`/`goal_runs`/`tasks` في SQLite؛ `run_id` و`recovery_report` | لا مدير تشغيل موحّد؛ لا سجل runs شامل لكل المحادثات؛ الاسترداد يدوي ولا استئناف تلقائي |
+| Evidence Ledger والتحقق قبل الإكمال | `TESTED` | `kai_core/evidence.py`، `test_evidence.py`، `test_evidence_events.py`، `evidence.test.tsx`؛ حفظ منقّى في `session_evidence` (هجرة 3) وإعادته عبر `GET /api/sessions/{id}` في `test_evidence_persistence_api.py` (يشمل جلسة قديمة وجلسة عقد خطة) | الواجهة لم تُغيَّر ولا تُعيد بناء شارة/قائمة الدليل بعد reload؛ الحفظ لكل جلسة/رد نهائي (≤200 مدخلاً، تفصيل ≤400، مصدر ≤200) لا لكل خطوة؛ `user_accepted` لا يُسجَّل تلقائياً؛ الدليل يعكس تقرير الأدوات لا صحة الكود |
 | Budget Manager (خطوات/وقت/نداءات/توكنات) | `TESTED` | `budget.py`، `test_core.py`، `test_agent_loop.py`، `test_review_fixes.py` | ميزانيات الأهداف قد تتجاوز بجولة واحدة؛ التوكنات تقديرية عند غياب استخدام المزود |
 | Cancellation Manager | `TESTED` | `cancel_event` في الحلقة والمزودات والأدوات؛ WS `cancel`؛ `test_review_fixes.py`، E2E | إلغاء موحد عبر كل العمال الخلفيين غير موجود؛ إيقاف الخطة/الهدف/المهمة منفصل لكل منها |
 | Retry Manager وError Classification | `TESTED` | `error_policy.py`، إعادة محاولة الأخطاء العابرة فقط (حد 2، backoff)، `test_review_fixes.py` | لا إعادة محاولة للعقد/الجولات الفاشلة أو للأدوات؛ لا Retry موحد للمهام الخلفية |
-| Recovery Manager | `IN_PROGRESS` | المجدول: `claim_task` ذرّي و`recover_interrupted` عند البدء (يمنع التكرار ولا يعيد التشغيل)؛ `test_review_fixes.py` | لا استرداد لخطط/أهداف كانت `running` عند HEAD؛ لا استئناف تلقائي لدورة وكيل انقطعت؛ لا نسخ احتياطي/استعادة |
+| Recovery Manager | `TESTED` | `AppContainer._recover_interrupted_state` عند الإقلاع (إلا `recover_state=False`) و`/api/system recovery_report`؛ `PlanStore.recover_interrupted`/`recover_interrupted_goals` يعلّمان `queued`/`running` بـ`interrupted` مع إبقاء العقد المنجزة والجولات؛ `stop_all` يعلّم النشط `interrupted`؛ `SchedulerStore.recover_interrupted` يحفظ `next_run` للنشط ويسجّل المحاولات المنقطعة `interrupted` دون إعادة تشغيل؛ `test_recovery.py` (5) و`test_review_fixes.py` | الاسترداد داخل عملية البوابة فقط؛ لا استئناف تلقائي؛ استئناف الخطة يعيد التشغيل من البداية؛ المهام المقاطعة لا تُعاد (at-most-once)؛ واجهة الخطط/الأهداف لا تعرض `interrupted` أو زر استئناف؛ لا استرداد لدورة وكيل جارية |
 | Audit Logger موحّد | `IN_PROGRESS` | `PermissionEngine.audit` بالذاكرة؛ أحداث `tool_call`/`tool_result`؛ سجل تشغيل المجدول | السجل غير محدود ولا يُحفظ ولا يُعرض عبر API/UI (مفتاح i18n `auditLog` غير مستخدم) |
 | Approval Manager (موافقات مرتبطة بالفعل) | `TESTED` | `permissions.py`، WS/`ChatView`، أزرار تلغرام؛ `test_security.py`، `test_agent_loop.py`، `test_gateway.py` | لا مركز موافقات موحّد للعمليات عبر كل القنوات؛ الموافقات الخلفية تفشل مغلقة (`auto_approve` فقط) |
 | Background Worker وNotification Manager | `IN_PROGRESS` | مهام asyncio للخطط/الأهداف/المجدول/القنوات/MCP، `notify_queues` و`/ws/notifications` | الإشعارات WS فقط؛ لا إشعارات سطح مكتب/بريد ولا عمال دائمون خارج عملية البوابة |
-| مهام قصيرة/طويلة/متعددة الخطوات وحفظ الحالة والتقدم اللحظي | `IN_PROGRESS` | حلقة خطوات محدودة، خطط/أهداف بجولات، بث أحداث لحظي، polling للخطط/الأهداف | لا مهام طويلة تمتد عبر إعادة تشغيل؛ لا متابعة تقدم لحظية للأهداف/الخطط عبر WS؛ لا استئناف تلقائي |
-| تمييز ما نفذه الوكيل وما لم ينفذه | `TESTED` | Evidence ledger + `tool_call`/`tool_result` + حالة `answered/verified/reported_done` + `ChatView` | لا سجل دائم بعد إعادة التحميل؛ لا تمييز كامل لكل خطوة غير منفذة في المهام الخلفية |
+| مهام قصيرة/طويلة/متعددة الخطوات وحفظ الحالة والتقدم اللحظي | `IN_PROGRESS` | حلقة خطوات محدودة، خطط/أهداف بجولات، حفظ حالة واسترداد `interrupted`، بث أحداث لحظي، polling للخطط/الأهداف | لا مهام طويلة تمتد تلقائياً عبر إعادة تشغيل؛ لا متابعة تقدم لحظية للأهداف/الخطط عبر WS؛ الاستئناف يدوي |
+| تمييز ما نفذه الوكيل وما لم ينفذه | `TESTED` | Evidence ledger + `tool_call`/`tool_result` + حالة `answered/verified/reported_done` + `ChatView` + حفظ `session_evidence` وإعادته من API | الواجهة لا تعرض الأدلة المحفوظة بعد إعادة التحميل؛ لا تمييز كامل لكل خطوة غير منفذة في المهام الخلفية |
 
 ### 3.2 النماذج والذكاء الاصطناعي (§4)
 
@@ -198,7 +199,7 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 |---|---|---|---|
 | Task Manager: إنشاء/تعديل/إيقاف/استئناف/إلغاء/تقدم/سجل/ربط بأهداف ومشاريع | `IN_PROGRESS` | `SchedulerStore` + REST `/api/tasks` (POST/PUT/PATCH/DELETE/pause/resume/run-now/runs)، `TasksPanel` (إنشاء/تصفية/تشغيل/إيقاف/حذف)؛ `test_gateway.py`، `test_webhooks_api.py` | لا أولوية/موعد نهائي/موارد؛ لا تعديل من الواجهة (API فقط)؛ لا ربط بأهداف/مشاريع؛ لا إلغاء لمهمة جارية (إيقاف الخدمة فقط) |
 | Scheduler: once/interval/cron/webhook وجداول يومية/أسبوعية/شهرية | `TESTED` | `Scheduler`، `compute_next`، `croniter`، `validate_schedule`، `schedule_type=webhook`؛ `test_agents_scheduler.py`، `test_webhooks_unit.py` | لا presets يومي/أسبوعي/شهري ولا حقل منطقة زمنية (cron يعتمد توقيت العملية) |
-| تشغيل بعد إعادة تشغيل التطبيق، إيقاف/استئناف الجداول | `IN_PROGRESS` | المهام في SQLite؛ عند بدء المجدول `recover_interrupted` ثم tick؛ المهام المستحقة تُنفذ عند عودة العملية؛ `test_review_fixes.py` | لا خدمة/عامل نظام خلفي يعمل والمستخدم أغلق KAI؛ المهمة التي كانت `running` تُسجَّل `interrupted` ولا تُعاد (at-most-once)؛ لا سياسة missed-run قابلة للاختيار |
+| تشغيل بعد إعادة تشغيل التطبيق، إيقاف/استئناف الجداول | `TESTED` | المهام في SQLite و`schema_migrations` (1..2)؛ المهام النشطة تستعيد `next_run` المحفوظ دون إطلاق مزدوج؛ `recover_interrupted` يعلّم `running`/`queued` كمحاولة `interrupted` مع سبب ولا يعيد تشغيلها (at-most-once)، ويعيد جدولة المتكررة؛ الإيقاف اللطيف يعلّم المحاولة الجارية `interrupted`؛ `test_recovery.py` (5) و`test_review_fixes.py` | لا خدمة/عامل نظام خلفي يعمل والمستخدم أغلق KAI؛ لا استئناف تلقائي للمهام المقاطعة؛ لا سياسة missed-run قابلة للاختيار؛ لا منطقة زمنية صريحة |
 | إشعارات بالنتائج وتسليم التقارير للقنوات المتصلة | `IN_PROGRESS` | `Scheduler.on_run` + `/ws/notifications` + `/api/notifications` + WS؛ `test_gateway.py` | لا تسليم لبريد/تلغرام/قنوات ولا إشعارات مكتب؛ الإشعارات تُعلَّم مقروءة عند الجلب |
 | Autonomous Mode دون وجود المستخدم ضمن صلاحيات | `IN_PROGRESS` | المشغّل الخلفي ينفّذ المهمة عبر `AgentLoop` بلا موافقة تفاعلية وبما يسمح به `auto_approve` فقط؛ فشل مغلق للكتابة/التنفيذ | يعمل فقط داخل عملية البوابة؛ لا حدود موارد لكل مهمة؛ لا موافقات معلّقة لاحقة لمهمة تحتاج المستخدم؛ لا إيقاف عن بعد |
 | تمييز مهمة مجدولة/مستمرة/هدف/تنتظر المستخدم/متوقفة/فاشلة | `IN_PROGRESS` | حالات المهام `active/running/paused/completed/failed/cancelled`؛ حالات الأهداف السبعة؛ webhook | لا حالة «تنتظر المستخدم» للمهام/الأهداف؛ لا تفريق نوع «مهمة مستمرة» عن هدف/خطة |
@@ -212,7 +213,7 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | تقسيم الهدف لمراحل وبناء خطة تنفيذ وتحديثها عند العوائق | `IN_PROGRESS` | تبديل الأسلوب `direct→stepwise→verify-first` بعد تكرار بصمة فشل؛ `build_round_prompt` يلخص آخر 6 جولات | لا تقسيم مراحل/مهام تلقائي ولا إنشاء/تعديل TaskGraph من هدف؛ التكيّف محصور في تبديل الأسلوب |
 | متابعة الإنجاز ومؤشرات النجاح | `TESTED` | مقاييس جولات/وقت/توكنات، حالة `completed/completed_unverified`، تحقق بالدليل، UI polling كل ثانيتين | لا تقارير دورية/إشعارات تقدم؛ التقدم ليس بثاً لحظياً |
 | تسجيل القرارات | `IN_PROGRESS` | كل جولة تحفظ الأسلوب/المخرج/الدليل/بصمة الفشل/الاستهلاك | لا سجل قرارات مستقل بمبررات وخيارات |
-| الاحتفاظ بالحالة بعد إعادة التشغيل والاستئناف | `TESTED` (يدوي) | جداول `goal_runs`/`goal_rounds`؛ استئناف هدف `paused` من الحالة المحفوظة؛ `test_goal_resume_after_reopen_from_persisted_paused_state` | لا استئناف تلقائي بعد إعادة التشغيل/الانهيار؛ لا استرداد لهدف كان `running` عند HEAD |
+| الاحتفاظ بالحالة بعد إعادة التشغيل والاستئناف | `TESTED` | جداول `goal_runs`/`goal_rounds` وترحيل `interrupted` (2)؛ استئناف `paused` و`interrupted` من الجولة التالية مع حفظ الجولات/الاستهلاك؛ الإغلاق/الإقلاع يعلّم النشط/المعلّق `interrupted`؛ `POST /api/goals/{id}/resume` و`kai goal resume/pause/stop`؛ `test_recovery.py`، `test_persistent_goals.py` | لا استئناف تلقائي بعد إعادة التشغيل/الانهيار؛ واجهة `GoalsTab` لا تعرض `interrupted` ولا توفر زر استئناف؛ لا تعديل هدف |
 | إيقاف الهدف وتعديل الأولويات | `IN_PROGRESS` | pause/resume/stop؛ لا edit/delete للهدف بعد الإنشاء | لا تعديل هدف/أولوية/معيار إنجاز ولا حذف |
 | تقارير تقدم دورية | `NOT_STARTED` | عرض حالة عند الطلب فقط | لا جدولة تقارير ولا إرسال لقناة |
 
@@ -343,7 +344,7 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | Browser Security | `IN_PROGRESS` | فتح http/https فقط، تفعيل execute للموافقة، قراءة النص read | لا عزل جلسات/ملفات تعريف/خزنة دخول ولا حماية SSRF لإعادة التوجيه/الموارد |
 | Rate Limits | `IN_PROGRESS` | Webhook 30/دقيقة لكل رمز بالذاكرة، تلغرام 20/دقيقة لكل (دردشة، مستخدم) | لا حد عام على REST/WS/chat ولا حد لكل مستخدم/قناة موحد |
 | Session Isolation | `TESTED` | ملكية جلسات البوتات و403 عبر HTTP/WS، عزل مساحة/مهارات/أدوات البوت، إخفاء جلسات subagent، فحص Origin للـWS؛ `test_bots_isolation.py`، `test_review_security.py` | نطاق الجلسات في الذاكرة العامة يعتمد على scope/path لا على عزل قاعدة مستقلة |
-| Backup & Restore / Recovery | `IN_PROGRESS` | المجدول يستعيد المهام المعلّقة عند البدء (at-most-once)؛ إمكانية نسخ مجلد البيانات يدوياً | لا API/CLI/UI للنسخ أو الاستعادة أو التحقق؛ لا استرداد كامل للخطط/الأهداف |
+| Backup & Restore / Recovery | `TESTED` | استرداد `interrupted` عند الإقلاع/الإغلاق ومعاينة `recovery_report`؛ CLI `kai backup <zip>` و`kai restore <zip> --yes` بصيغة `kai.backup.v1` مع بصمات SHA-256 و`integrity_check` وكتابة مؤقتة/ذرية وتراجع وملفات SQLite الجانبية؛ `test_recovery.py`، `test_backup_restore_cli.py` | CLI فقط بلا API/واجهة؛ الأرشيف غير مشفّر وجزئي (جذر `*.db` + `settings.json` + `mcp.json` منقّى فقط؛ بلا `telegram.json`/`providers.json`/state/skills/workspace/uploads)؛ لا جدولة/استبقاء؛ لا يتحقق من إيقاف البوابة؛ لا استئناف تلقائي |
 | Emergency Stop | `IN_PROGRESS` | إيقاف تشغيل المحادثة (WS cancel/زر Stop)، pause/stop للخطط والأهداف، pause للمهام | لا زر إيقاف طوارئ عام يوقف كل الوكلاء/المهام/العمليات فوراً |
 
 ### 3.17 المراقبة والإحصائيات (§19)
@@ -366,8 +367,8 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | Portable Mode وUSB Mode | `IN_PROGRESS` | `KAI_DATA_DIR`/`--data-dir` و`--workspace` يتيحان وضع البيانات على USB/مجلد محمول | لا حزمة محمولة/مثبت portable ولا فحص/تحديث مستقل |
 | Offline Installation | `IN_PROGRESS` | التشغيل المحلي مع Ollama بلا مفتاح؛ فحوصات الشبكة mock في الاختبارات | التثبيت يحتاج pip/npm/إنترنت ما لم تُحضَّر حزم مسبقاً؛ لا حزمة offline موثّقة |
 | Dependency Manager وModel Manager | `IN_PROGRESS` | `scripts/install.*`, `pyproject.toml`؛ `kai models` وModelsPanel لاختيار/إضافة مزود ونموذج واختبار | لا مدير اعتماديات للتشغيل ولا تحميل/حذف نماذج Ollama ولا `kai setup` |
-| Backup/Restore | `NOT_STARTED` | ملفات SQLite/JSON قياسية يمكن نسخها يدوياً | لا أمر/API/واجهة نسخ احتياطي أو استعادة (ملاحظة: عمل غير ملتزم ظهر أثناء التدقيق لا يُحتسب) |
-| Migration | `IN_PROGRESS` | هجرات محلية: `MemoryStore._migrate` تضيف أعمدة/جداول، `BotStore` يهاجر الجلسات، `SchedulerStore` يضيف أعمدة webhook؛ اختبارات ترحيل v0.1 | لا إطار هجرات مُرقّم/قابل للتراجع في HEAD؛ لا فحص إصدار مخطط عام |
+| Backup/Restore | `TESTED` | `kai backup <zip> [--data-dir DIR] [--json]` و`kai restore <zip> --yes [--data-dir DIR] [--json]` (بدون `--yes` يرفض بالرمز 2 ولا يلمس البيانات)؛ `packages/kai-api/kai_api/backup.py` (`create_backup`/`restore_backup`/`inspect_backup`)؛ حد 100 مدخل/1MB manifest/512MB مدخل، رفض المسارات/الروابط/التكرار/التشفير، تحقق SHA-256/الحجم/`PRAGMA integrity_check`/JSON، استبدال مرحلي مع تراجع؛ `test_backup_restore_cli.py` (3) | CLI فقط؛ غير مشفّر؛ يشمل فقط `*.db` الجذرية و`settings.json` و`mcp.json` منقّى (`headers`/`env` محذوفة) ويستبعد `telegram.json` و`providers.json` و`telegram_state*.json` و`skills/` و`workspace/` وuploads وبقية الملفات؛ الاستعادة تلمس ملفات الأرشيف فقط ولا تتحقق من إيقاف البوابة؛ لا دوران/جدولة/rollback إصدار |
+| Migration | `TESTED` | `kai_core/migrations.py` (`schema_migrations`, `Migration`, `apply_migrations`, `MigrationError`)؛ `kai.db` إصدارات 1 `baseline_schema` و2 `legacy_columns` و3 `session_evidence`؛ `plans.db` 1 و2 `interrupted_status` (إعادة بناء CHECK)؛ `scheduler.db`/`tasks.db` القديم 1 و2 `webhook_columns`؛ ترقية قواعد قديمة دون فقدان صفوف؛ `test_db_migrations.py` (5) | هجرات أمامية فقط بلا down/rollback؛ `kai-bots` يستخدم هجرته القديمة؛ لا ترقية ذرّية عبر كل قواعد البيانات معاً ولا نسخة قبل الهجرة؛ لا اختبارات ترقية على أحجام إنتاجية |
 | Automatic Updates مع خيار تعطيل وUpdate Rollback | `NOT_STARTED` | لا تهيئة Tauri updater ولا خادم/قناة تحديث ولا rollback | — |
 | Version Management | `IMPLEMENTED` | إصدار `0.1.0` موحّد في الحزم/الواجهة/Tauri، `kai version`، CHANGELOG | لا سياسة إصدارات/توافق مثبتة في CI |
 | Diagnostic Tool | `TESTED` | `kai doctor [--json]` يفحص التثبيت/قاعدة البيانات/Ollama/حالة تلغرام دون شبكة أو توكن؛ `test_cli_telegram...doctor` | لا تشخيص لـMCP/قنوات رغم حالة بسيطة في API؛ لا جمع حزمة تشخيص |
@@ -388,16 +389,16 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | `kai skills` | `TESTED` | `list/catalog/show/install/update/enable/disable/uninstall`؛ `test_cli_skills_actions` |
 | `kai memory` | `NOT_STARTED` | لا أمر؛ يوجد `mcp-memory` لتشغيل خادم MCP فقط |
 | `kai tasks` | `NOT_STARTED` | إدارة المهام REST/UI فقط |
-| `kai goals` | `TESTED` | `kai goal start/list/show` (اسم مفرد) |
+| `kai goals` | `TESTED` | `kai goal start/list/show` (اسم مفرد) + `resume/pause/stop <id>`؛ اختبارات CLI للأهداف والاسترداد | لا أوامر أخرى مثل delete/edit |
 | `kai schedule` | `NOT_STARTED` | لا أمر مجدول مستقل |
 | `kai gateway` | `NOT_STARTED` | المقابل `kai serve` |
 | `kai connections` | `NOT_STARTED` | لا أمر؛ `kai telegram bots` لإدارة بوتات تلغرام فقط |
 | `kai plugins` | `NOT_STARTED` | لا نظام إضافات |
 | `kai logs` | `NOT_STARTED` | لا أمر سجلات |
 | `kai config` | `NOT_STARTED` | لا أمر إعدادات |
-| `kai backup` / `kai restore` | `NOT_STARTED` | لا أوامر (غير محتسبة في HEAD) |
+| `kai backup` / `kai restore` | `TESTED` | `kai backup <zip>` و`kai restore <zip> --yes` مع `--data-dir`/`--json`؛ `test_backup_restore_cli.py` | CLI فقط؛ غير مشفّر؛ جزئي (راجع قسم §18/§20) |
 | `kai update` | `NOT_STARTED` | لا أمر تحديث |
-| (إضافي) `kai serve/chat/bots/telegram/route/plan/mcp/mcp-memory/version` | `TESTED`/`IMPLEMENTED` | أوامر قائمة موثقة في README/RUN_GUIDE؛ اختبارات CLI للعديد منها؛ `kai serve` يشغّل البوابة |
+| (إضافي) `kai serve/chat/bots/telegram/route/plan/mcp/mcp-memory/version` | `TESTED`/`IMPLEMENTED` | أوامر قائمة موثقة في README/RUN_GUIDE؛ اختبارات CLI للعديد منها؛ `kai serve` يشغّل البوابة؛ أُضيف `kai plan resume|rerun <id>` و`kai goal resume|pause|stop <id>` و`kai backup`/`kai restore` |
 
 ملاحظة: التوثيق والأوامر الموجودة متطابقة في README وRUN_GUIDE، لكن «كل الأوامر المقترحة موثقة وتعمل» غير متحقق لأن أغلبها غير موجود.
 
@@ -408,7 +409,7 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | REST API | `TESTED` | `kai_gateway/app.py`؛ نحو 90 مساراً؛ اختبارات `tests/integration/*` | لا إصدارنة (versioning) للمسارات ولا أدوار/مستخدمين |
 | WebSocket Streaming | `TESTED` | `/ws/chat` (أحداث الحلقة، موافقات، إلغاء) و`/ws/notifications`؛ `test_gateway.py`، E2E | لا بث تقدم للخطط/الأهداف/الوكلاء الفرعيين؛ لا استئناف بث بعد انقطاع |
 | Authentication | `TESTED` | `KAI_TOKEN`/Bearer أو `?token` للـWS، مقارنة ثابتة الزمن، فحص Origin، 401؛ `test_gateway.py`، `test_bots_isolation.py` | رمز واحد مشترك؛ لا حسابات/أدوار؛ `/docs` و`/openapi.json` غير محميين عند تفعيل الرمز |
-| Session API | `TESTED` | `/api/sessions` CRUD/تصدير/استيراد + حفظ/بحث رسائل؛ اختبارات التصدير والاستيراد والجلسات | لا API لجرد الأدلة المحفوظة (غير محفوظة أصلاً) |
+| Session API | `TESTED` | `/api/sessions` CRUD/تصدير/استيراد + حفظ/بحث رسائل؛ `GET /api/sessions/{id}` يعيد `evidence_status`/`evidence`/`evidence_runs` وحقول الدليل لكل رسالة وكائن `session` بعد إعادة تحميل الحاوية؛ `test_evidence_persistence_api.py` | الواجهة لا تعرض الأدلة المحفوظة بعد reload؛ لا API منفصل لجرد الأدلة غير مرتبط بالجلسة |
 | Agent API | `IN_PROGRESS` | `/api/chat`، WS، `/api/bots`، `/api/route/preview` | لا API مخصص للوكلاء الفرعيين/الأنواع/المهام الجارية/إيقاف شامل؛ `AgentLoop` غير قابل للتحكم عبر REST عدا chat |
 | Task API | `TESTED` | `/api/tasks` CRUD/pause/resume/run-now/runs، webhook rotate؛ اختبارات gateway/webhooks | ليست كل الحقول (أولوية/موعد/موارد) موجودة |
 | Tool API | `TESTED` | `/api/tools` يعرض الأدوات والأذونات والمخططات | لا استدعاء أداة مباشر عبر REST ولا سجل استخدام |
@@ -417,7 +418,7 @@ KAI عند `cd0d399` **ليس KAI 1.0**، لكنه خط أساس عامل وقا
 | Scheduler API | `TESTED` | مسارات `/api/tasks` والتشغيل الفوري والإشعارات و`/api/webhooks/{token}`؛ اختبارات المجدول والويب هوك | لا API لمناطق زمنية/أولويات/سياسة missed-run |
 | Gateway API (Connections) | `TESTED` | `/api/connections` CRUD/test/allow/delete + `/api/telegram/bots` CRUD/test؛ `test_connections_api.py`، `test_telegram_bots_api.py`، اختبارات الأمان | قنوات أخرى 400/404؛ لا API إرسال موحد عبر كل القنوات |
 | Models API | `TESTED` | `/api/models`، `/api/models/active`، `/api/providers` CRUD/test؛ `test_gateway.py`، `test_models.py` | لا إدارة تحميل/حذف نماذج محلية |
-| Health API | `TESTED` | `/api/health` بلا مصادقة يعيد status/name/version؛ `test_gateway.py` | لا فحص عميق للجاهزية/الاعتماديات |
+| Health API | `TESTED` | `/api/health` بلا مصادقة يعيد status/name/version؛ `/api/system` يتضمن `recovery_report` (خطط/أهداف/مهام مجدولة مستردة)؛ `test_gateway.py` | لا فحص عميق للجاهزية/الاعتماديات |
 | Audit API | `NOT_STARTED` | لا `/api/audit` ولا سجل تدقيق دائم | — |
 | OpenAPI وتوثيق وتغطية اختبارات لكل واجهة | `IN_PROGRESS` | FastAPI يولّد `/openapi.json` و`/docs` تلقائياً؛ اختبارات تغطي معظم المجالات | لا اختبار عقد/OpenAPI ولا تغطية مؤكدة لكل مسار؛ `/docs` مفتوح عند تفعيل auth |
 
