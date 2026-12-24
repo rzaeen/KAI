@@ -505,6 +505,22 @@ class TelegramBridge:
                     pass
             return
         text = message.get("text")
+        media_obj = None
+        media_kind = ""
+        for _kind in ("voice", "audio", "video_note"):
+            candidate = message.get(_kind)
+            if isinstance(candidate, dict):
+                media_obj, media_kind = candidate, _kind
+                break
+        if (not isinstance(text, str) or not text.strip()) and media_obj is not None:
+            if is_group:
+                if self._group_rules_active() and not self._is_reply_to_bot(message):
+                    return
+            if not self._rate_allowed(chat_id, user_id):
+                return
+            await self._handle_audio_message(chat_id, user_id, media_obj, media_kind,
+                                             thread_id=thread_id, reply_to_message_id=reply_id)
+            return
         if not isinstance(text, str) or not text.strip():
             if is_group:
                 if self._group_rules_active() and not (self._mentioned(message, "") or self._is_reply_to_bot(message)):
@@ -539,6 +555,63 @@ class TelegramBridge:
         async with self._chat_lock(chat_id):
             await self._handle_chat_message(chat_id, user_id, text, thread_id=thread_id,
                                             reply_to_message_id=reply_id)
+
+    async def _handle_audio_message(self, chat_id: int, user_id: int, media: dict[str, Any], kind: str, *,
+                                    thread_id: int | None = None,
+                                    reply_to_message_id: int | None = None) -> None:
+        settings = getattr(self.container, "settings", {}) or {}
+        try:
+            from kai_tools.media import stt_configured, transcribe_audio_bytes
+        except Exception:
+            stt_configured = lambda s: False  # type: ignore
+            transcribe_audio_bytes = None  # type: ignore
+        if not stt_configured(settings):
+            await self._send_safe(
+                chat_id,
+                "نسخ الرسائل الصوتية غير مفعّل: اضبط media_providers.stt (base_url وapi_key) أولاً · "
+                "Voice transcription is not configured (media_providers.stt base_url/api_key).",
+                thread_id=thread_id, reply_to_message_id=reply_to_message_id,
+            )
+            return
+        file_id = media.get("file_id")
+        if not isinstance(file_id, str) or not file_id.strip():
+            await self._send_safe(chat_id, "تعذر قراءة الملف الصوتي (معرّف الملف مفقود). · Missing audio file id.",
+                                  thread_id=thread_id, reply_to_message_id=reply_to_message_id)
+            return
+        declared = media.get("file_size")
+        if isinstance(declared, int) and declared > 20 * 1024 * 1024:
+            await self._send_safe(chat_id, "الملف الصوتي أكبر من الحد المسموح (20MB). · Audio file is too large (max 20MB).",
+                                  thread_id=thread_id, reply_to_message_id=reply_to_message_id)
+            return
+        try:
+            raw, fname = await self.client.download_file(file_id, max_bytes=20 * 1024 * 1024)
+        except Exception as exc:
+            msg = self._sanitize(getattr(exc, "message", None) or str(exc) or "download failed")[:160]
+            await self._send_safe(chat_id, f"تعذر تنزيل الملف الصوتي: {msg} · Could not download audio.",
+                                  thread_id=thread_id, reply_to_message_id=reply_to_message_id)
+            return
+        mime = str(media.get("mime_type") or ("audio/ogg" if kind == "voice" else "audio/mpeg"))
+        try:
+            if transcribe_audio_bytes is not None:
+                result = await transcribe_audio_bytes(settings, raw, filename=fname or f"{kind}.ogg",
+                                                      mime=mime)
+            else:
+                result = {"ok": False, "error": "stt tool unavailable", "text": ""}
+        except Exception as exc:
+            result = {"ok": False, "error": type(exc).__name__, "text": ""}
+        if not result.get("ok"):
+            err = self._sanitize(str(result.get("error") or "transcription failed"))[:160]
+            await self._send_safe(chat_id, f"تعذر نسخ الرسالة الصوتية: {err} · Voice transcription failed.",
+                                  thread_id=thread_id, reply_to_message_id=reply_to_message_id)
+            return
+        transcript = str(result.get("text") or "").strip()
+        if not transcript:
+            await self._send_safe(chat_id, "لم يُنتج النسخ الصوتي أي نص. · Transcription returned no text.",
+                                  thread_id=thread_id, reply_to_message_id=reply_to_message_id)
+            return
+        text = f"[رسالة صوتية منسوخة · voice transcript]\n{transcript}"
+        await self._handle_chat_message(chat_id, user_id, text, thread_id=thread_id,
+                                        reply_to_message_id=reply_to_message_id)
 
     async def _handle_command(self, chat_id: int, user_id: int, text: str, *,
                               thread_id: int | None = None,

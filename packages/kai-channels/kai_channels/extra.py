@@ -346,9 +346,83 @@ class ExtraChannelAdapter:
     async def _send(self, cfg: dict[str, Any], to: str, text: str, **kwargs: Any) -> dict[str, Any]:
         raise ChannelError("sending is not implemented")
 
-    # -- incoming routing ---------------------------------------------------
+    # -- incoming routing / audio transcription -----------------------------
     def _allowed_sender(self, cfg: dict[str, Any], user_id: str, chat_id: str) -> bool:
         return False
+
+    async def _transcribe_or_notify(self, cfg: dict[str, Any], chat_id: str, raw: bytes,
+                                    filename: str, mime: str) -> tuple[bool, str, str]:
+        """Return (ok, transcript, error). Sends a clear error to chat when STT is unavailable/fails."""
+        try:
+            from kai_tools.media import stt_configured, transcribe_audio_bytes
+        except Exception:
+            stt_configured, transcribe_audio_bytes = (lambda s: False), None  # type: ignore
+        settings = getattr(self.container, "settings", {}) or {}
+        if not stt_configured(settings):
+            err = "voice transcription is not configured (media_providers.stt base_url/api_key)"
+            try:
+                await self.send(chat_id, "تعذر نسخ الرسالة الصوتية: " + err)
+            except Exception:
+                pass
+            return False, "", err
+        try:
+            if transcribe_audio_bytes is None:
+                raise RuntimeError("stt unavailable")
+            result = await transcribe_audio_bytes(settings, raw, filename=filename, mime=mime)
+        except Exception as exc:
+            result = {"ok": False, "error": type(exc).__name__}
+        if not result.get("ok"):
+            err = str(result.get("error") or "transcription failed")[:160]
+            try:
+                await self.send(chat_id, "تعذر نسخ الرسالة الصوتية: " + err)
+            except Exception:
+                pass
+            return False, "", err
+        return True, str(result.get("text") or "").strip(), ""
+
+    async def _handle_audio_bytes(self, chat_id: str, user_id: str, raw: bytes, filename: str,
+                                  mime: str, *, meta: dict[str, Any] | None = None) -> dict[str, Any]:
+        cfg = self._cfg()
+        sender = str(user_id or "")
+        chat = str(chat_id or "")
+        if not self._allowed_sender(cfg, sender, chat):
+            self._note_pending("message", sender, chat, meta or {})
+            return {"ok": True, "ignored": True, "reason": "unauthorized"}
+        if not self._rate_allowed(f"{chat}:{sender}", cfg):
+            return {"ok": True, "ignored": True, "reason": "rate_limited"}
+        ok, transcript, err = await self._transcribe_or_notify(cfg, chat, raw, filename, mime)
+        if not ok:
+            return {"ok": False, "ignored": False, "error": err}
+        if not transcript:
+            return {"ok": False, "ignored": False, "error": "empty transcript"}
+        return await self._handle_incoming(chat, sender, "[رسالة صوتية منسوخة · voice transcript]\n" + transcript, meta=meta)
+
+    async def _download_bytes(self, url: str, *, headers: dict[str, str] | None = None,
+                              max_bytes: int = 20 * 1024 * 1024) -> bytes:
+        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+            raise ChannelError("unsupported media URL")
+        client = self._http_client(20.0)
+        try:
+            async with client.stream("GET", url, headers=headers or {}, timeout=20.0) as resp:
+                if resp.status_code >= 400:
+                    raise ChannelError(f"media download failed (HTTP {resp.status_code})")
+                length = resp.headers.get("content-length")
+                if length and str(length).isdigit() and int(length) > max_bytes:
+                    raise ChannelError("media file is too large")
+                out = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    out.extend(chunk)
+                    if len(out) > max_bytes:
+                        raise ChannelError("media file is too large")
+                return bytes(out)
+        except ChannelError:
+            raise
+        except httpx.HTTPError as exc:
+            raise ChannelError(f"media download network error ({type(exc).__name__})") from None
+        finally:
+            if self._client_factory is None:
+                with suppress(Exception):
+                    await client.aclose()
 
     async def _handle_incoming(self, chat_id: str, user_id: str, text: str,
                                *, meta: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -474,11 +548,27 @@ class DiscordAdapter(ExtraChannelAdapter):
                 if self._is_duplicate(f"discord:{msg_id}"):
                     continue
                 text = str(msg.get("content") or "").strip()
-                if not text:
+                author_id = str(author.get("id") or "")
+                if text:
+                    await self._handle_incoming(channel_id, author_id, text,
+                                                meta={"username": author.get("username")})
+                    handled += 1
                     continue
-                await self._handle_incoming(channel_id, str(author.get("id") or ""), text,
-                                            meta={"username": author.get("username")})
-                handled += 1
+                attachments = msg.get("attachments") if isinstance(msg.get("attachments"), list) else []
+                audio = next((a for a in attachments if isinstance(a, dict) and (
+                    str(a.get("content_type") or "").lower().startswith("audio/")
+                    or re.search(r"\.(ogg|oga|mp3|wav|m4a|opus|flac|webm)$", str(a.get("filename") or ""), re.I)
+                )), None)
+                if audio is not None and audio.get("url"):
+                    try:
+                        raw = await self._download_bytes(str(audio["url"]), max_bytes=20 * 1024 * 1024)
+                        res = await self._handle_audio_bytes(
+                            channel_id, author_id, raw, str(audio.get("filename") or "voice.ogg"),
+                            str(audio.get("content_type") or "audio/ogg"), meta={"username": author.get("username")},
+                        )
+                        handled += 1 if not res.get("ignored") else 0
+                    except Exception as exc:
+                        self._last_error = self._safe_error(exc)
             self._save_state()
         return handled
 
@@ -690,17 +780,44 @@ class WhatsAppAdapter(ExtraChannelAdapter):
                     continue
                 value = change.get("value") if isinstance(change.get("value"), dict) else {}
                 for msg in value.get("messages") or []:
-                    if not isinstance(msg, dict) or msg.get("type") != "text":
+                    if not isinstance(msg, dict):
+                        continue
+                    msg_type = str(msg.get("type") or "")
+                    if msg_type not in ("text", "audio"):
                         continue
                     msg_id = str(msg.get("id") or uuid.uuid4().hex)
                     if self._is_duplicate(f"whatsapp:{msg_id}"):
                         continue
                     sender = str(msg.get("from") or "")
-                    text = str((msg.get("text") or {}).get("body") or "").strip()
-                    if not sender or not text:
-                        continue
-                    await self._handle_incoming(sender, sender, text, meta={})
-                    handled += 1
+                    if msg_type == "text":
+                        text = str((msg.get("text") or {}).get("body") or "").strip()
+                        if not sender or not text:
+                            continue
+                        await self._handle_incoming(sender, sender, text, meta={})
+                        handled += 1
+                    else:
+                        audio = msg.get("audio") if isinstance(msg.get("audio"), dict) else {}
+                        media_id = str(audio.get("id") or "")
+                        if not sender or not media_id:
+                            continue
+                        if not self._allowed_sender(cfg, sender, sender):
+                            self._note_pending("message", sender, sender, {})
+                            continue
+                        try:
+                            status, meta = await self._request_json(
+                                "GET", f"{cfg['api_base']}/{media_id}", headers=self._headers(cfg))
+                            if status >= 400 or not isinstance(meta, dict) or not meta.get("url"):
+                                raise ChannelError("could not resolve WhatsApp audio media")
+                            raw = await self._download_bytes(str(meta["url"]), headers=self._headers(cfg),
+                                                             max_bytes=16 * 1024 * 1024)
+                            await self._handle_audio_bytes(
+                                sender, sender, raw, "voice.ogg",
+                                str(audio.get("mime_type") or meta.get("mime_type") or "audio/ogg"), meta={})
+                            handled += 1
+                        except Exception as exc:
+                            self._last_error = self._safe_error(exc, cfg)
+                            with suppress(Exception):
+                                await self.send(sender, "تعذر نسخ الرسالة الصوتية: media unavailable")
         return {"ok": True, "handled": handled}
 
 
@@ -953,7 +1070,21 @@ class EmailAdapter(ExtraChannelAdapter):
                     except Exception:
                         body = str(msg.get_payload() or "")
                 body = re.sub(r"^>.*$", "", body, flags=re.M).strip()
-                out.append({"sender": sender, "subject": subject, "body": body[:8000], "key": msg_id})
+                attachments = []
+                for part in msg.walk():
+                    if part.is_multipart():
+                        continue
+                    ctype = str(part.get_content_type() or "").lower()
+                    fname = str(part.get_filename() or "")
+                    if ctype.startswith("audio/") or re.search(r"\.(ogg|oga|mp3|wav|m4a|opus|flac|amr)$", fname, re.I):
+                        try:
+                            data = part.get_payload(decode=True) or b""
+                            if data and len(data) <= 20 * 1024 * 1024:
+                                attachments.append({"filename": fname or "voice.ogg", "mime": ctype or "audio/ogg", "data": data})
+                        except Exception:
+                            pass
+                out.append({"sender": sender, "subject": subject, "body": body[:8000], "key": msg_id,
+                            "attachments": attachments})
                 with suppress(Exception):
                     imap.store(uid, "+FLAGS", "\\Seen")
         finally:
@@ -979,6 +1110,10 @@ class EmailAdapter(ExtraChannelAdapter):
             text = f"{subject}\n\n{item.get('body') or ''}".strip() if subject else str(item.get("body") or "")
             if text:
                 await self._handle_incoming(sender, sender, text, meta={"username": subject[:64]})
+                handled += 1
+            for att in item.get("attachments") or []:
+                await self._handle_audio_bytes(sender, sender, att["data"], att["filename"], att["mime"],
+                                               meta={"username": subject[:64]})
                 handled += 1
         return handled
 

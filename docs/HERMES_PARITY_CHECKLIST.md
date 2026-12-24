@@ -11,8 +11,8 @@
 - [x] Signal adapter (TESTED — signal-cli JSON-RPC subprocess without shell, send/receive, fake RPC)
 - [x] Email adapter (TESTED — IMAP receive/SMTP send/test with fake IMAP/SMTP)
 - [x] Home Assistant adapter (TESTED — REST test/send/poll states + webhook secret, fake HTTP provider)
-- [ ] Voice memo transcription in channels (NOT_STARTED)
-- [x] Platform delivery ledger + missed-run handling (TESTED — atomic per-run delivery claims, delivered/failed ledger, missed skip policy + grace)
+- [x] Voice memo transcription in channels (TESTED — Telegram voice/audio/video_note, Discord audio attachments, WhatsApp audio, Email audio attachments; clear error if STT missing/fails; Slack/Signal/HA audio not wired)
+- [x] Platform delivery ledger + missed-run handling (TESTED — atomic per-run delivery claims, pending/retrying/delivered/failed ledger, bounded exponential retry/backoff, missed skip policy + grace)
 - [x] Natural-language cron creation (TESTED — model JSON parse/validation, preview then explicit confirm, no task before confirm)
 
 ## ب. التعلّم والذاكرة
@@ -34,8 +34,8 @@
 - [x] Per-subagent provider/model/limits (TESTED — subagent_profiles provider/model/budgets persisted)
 - [x] Auto-resume and effect fence (TESTED — persisted subagent run, fence prevents duplicate side effects, crash recovery)
 - [x] Batch trajectory generation + trajectory compression for training (TESTED — JSONL/.jsonl.gz in data_dir/trajectories, redacted)
-- [x] Python RPC tool scripts / zero-context-cost turns (TESTED — isolated RPC runner/CLI + rpc_tool in registry; standalone zero-context turn mode not added)
-- [x] Mid-turn interrupt-and-redirect (TESTED — AgentLoop steer queue consumed between model steps + TUI /steer injection; in-flight HTTP stream not preempted)
+- [x] Python RPC tool scripts / zero-context-cost turns (TESTED — isolated runner + rpc_tool + standalone `kai rpc`/POST /api/rpc/turn with JSON-RPC tool bridge, read-only default, explicit allow_execute, filtered env/timeout)
+- [x] Mid-turn interrupt-and-redirect (TESTED — AgentLoop steer queue consumed between steps; long tool results preserved and redirect applied next step, cancellation responsive during tool wait; TUI /steer; in-flight provider HTTP stream not preempted)
 
 ## هـ. بيئات التشغيل
 - [x] Docker terminal backend (TESTED — argv without host shell, network none/bridge validation, memory/cpu/pids limits)
@@ -55,13 +55,13 @@
 - [ ] Embedded browser preview tabs per session (NOT_STARTED)
 
 ## ز. المنصات والتوزيع
-- [ ] iOS/Android mobile continuity (requires mobile client; honest blocker if not buildable here) (NOT_STARTED)
-- [ ] Linux/macOS desktop packages and guidance (NOT_STARTED)
-- [ ] Auto-update check/download integration (check only today) (NOT_STARTED)
-- [ ] Code signing/notarization guidance (NOT_STARTED)
-- [ ] Plugin SDK with install/enable/disable (NOT_STARTED)
-- [x] Importers from OpenClaw/Claude/Codex/Cursor (TESTED — read-only preview, confirm:true apply, no secret copying, dedupe; memory/skills only, settings/instructions import not added)
-- [ ] `hermes`-equivalent provider catalog: Nous Portal and many providers (NOT_STARTED)
+- [ ] iOS/Android mobile continuity (NOT_STARTED — requires external mobile client project and Apple/Google store accounts; not buildable in this environment)
+- [ ] Linux/macOS desktop packages and guidance (IN_PROGRESS — guidance + build script + CI workflow added in docs/DISTRIBUTION.md and scripts/; actual signed packages need Linux/macOS Tauri toolchain and are not built here)
+- [x] Auto-update check/download integration (TESTED — check unchanged + controlled `kai update --install --yes`, asset choice, checksum when present, safe extraction into data_dir/updates, confirmation required)
+- [ ] Code signing/notarization guidance (NOT_STARTED — guidance documented in docs/DISTRIBUTION.md; real signing/notarization requires paid certificates, Apple/Windows accounts and external CI secrets)
+- [x] Plugin SDK with install/enable/disable (TESTED — local folder/.zip safe install, strict manifest/permission checks, enable/disable/uninstall, zip-slip/symlink/malformed rejected, REST + CLI, no auto-exec)
+- [x] Importers from OpenClaw/Claude/Codex/Cursor (TESTED — read-only preview, confirm:true apply, safe non-secret settings allowlist, instructions/AGENTS.md with overwrite:true + atomic .bak, no secret copying, dedupe)
+- [x] `hermes`-equivalent provider catalog: Nous Portal and many providers (TESTED — GET /api/providers/catalog presets for OpenAI/OpenRouter/DeepSeek/Groq/Mistral/xAI/Together/Fireworks/Nous Portal/Ollama/custom/Anthropic; Nous Portal base_url intentionally configurable; no secrets returned)
 - [x] `/insights [--days N]` usage/cost analytics (TESTED — GET /api/insights exact shape + CLI/TUI command)
 - [x] Approval leases and DM pairing (TESTED — revocable/wildcard/session leases enforced by PermissionEngine; hashed single-use pairing codes + Telegram /pair)
 

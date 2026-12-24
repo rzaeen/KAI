@@ -1131,7 +1131,23 @@ class AgentLoop:
                     return ToolResult(ok=False, error="time limit reached", metadata={"budget_exceeded": True})
                 timeout = min(timeout, remaining)
             coro = tool.execute(args, self._tool_context(session_id, tc.id, cancel_event))
-            result = await asyncio.wait_for(coro, timeout=timeout + 1.0)
+            tool_task = asyncio.ensure_future(coro)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout + 1.0
+            while not tool_task.done():
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    tool_task.cancel()
+                    with suppress(asyncio.CancelledError, Exception):
+                        await tool_task
+                    raise asyncio.TimeoutError()
+                if cancel_event is not None and cancel_event.is_set():
+                    tool_task.cancel()
+                    with suppress(asyncio.CancelledError, Exception):
+                        await tool_task
+                    return ToolResult(ok=False, error="cancelled", metadata={"cancelled": True})
+                await asyncio.wait({tool_task}, timeout=min(0.05, remaining))
+            result = tool_task.result()
             if not isinstance(result, ToolResult):
                 result = ToolResult(ok=True, output=str(result))
         except asyncio.TimeoutError:

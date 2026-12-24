@@ -57,6 +57,35 @@ class TelegramClient:
     def __repr__(self) -> str:
         return "TelegramClient(token='[REDACTED]')"
 
+    async def download_file(self, file_id: str, *, max_bytes: int = 20 * 1024 * 1024) -> tuple[bytes, str]:
+        """Resolve a Telegram file id and download its bytes with a hard size limit."""
+        if not isinstance(file_id, str) or not file_id.strip():
+            raise TelegramError("invalid file id")
+        info = await self._call("getFile", {"file_id": file_id.strip()})
+        if not isinstance(info, dict) or not info.get("file_path"):
+            raise TelegramError("Telegram returned no file path")
+        file_path = str(info.get("file_path") or "").lstrip("/")
+        if not file_path or ".." in file_path.split("/") or any(ord(c) < 32 for c in file_path):
+            raise TelegramError("Telegram returned an unsafe file path")
+        declared = info.get("file_size")
+        if isinstance(declared, int) and declared > max_bytes:
+            raise TelegramError(f"file is too large (max {max_bytes // (1024 * 1024)} MB)")
+        url = f"{self._base}/file/bot{self._token}/{file_path}"
+        try:
+            async with self._client.stream("GET", url) as resp:
+                if resp.status_code >= 400:
+                    raise TelegramError(f"Telegram file download failed (HTTP {resp.status_code})", code=resp.status_code)
+                chunks = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    chunks.extend(chunk)
+                    if len(chunks) > max_bytes:
+                        raise TelegramError(f"file is too large (max {max_bytes // (1024 * 1024)} MB)")
+                return bytes(chunks), file_path.rsplit("/", 1)[-1]
+        except TelegramError:
+            raise
+        except Exception as exc:
+            raise TelegramError(f"Telegram file download failed ({type(exc).__name__})") from None
+
     async def close(self) -> None:
         if self._closed:
             return

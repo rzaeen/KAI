@@ -14,11 +14,13 @@ from .tui_app import cmd_tui
 from .cli_commands import (
     cmd_completion,
     cmd_config,
+    cmd_rpc,
     cmd_connections,
     cmd_gateway,
     cmd_help,
     cmd_insights,
     cmd_logs,
+    cmd_plugins,
     cmd_memory,
     cmd_schedule,
     cmd_setup,
@@ -1263,8 +1265,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_ui_flags(lg)
     lg.set_defaults(func=cmd_logs)
 
-    up = sub.add_parser("update", help="check for KAI updates (no automatic install)")
+    up = sub.add_parser("update", help="check for KAI updates; optional controlled --install --yes")
     up.add_argument("--check", action="store_true", help="check only; never installs")
+    up.add_argument("--install", action="store_true", help="download and install the latest release into <data_dir>/updates")
+    up.add_argument("--yes", action="store_true", help="explicit confirmation required with --install")
     up.add_argument("--json", action="store_true", dest="update_json", default=False, help="print clean JSON")
     _add_ui_flags(up)
     up.set_defaults(func=cmd_update)
@@ -1387,6 +1391,24 @@ def build_parser() -> argparse.ArgumentParser:
     for _tp in (tb_list, tb_add, tb_show, tb_upd, tb_del, tb_test):
         _tp.set_defaults(func=cmd_telegram_bots)
     t_bots.set_defaults(func=cmd_telegram_bots)
+
+    rp = sub.add_parser("rpc", help="run a standalone zero-context Python RPC turn")
+    rp.add_argument("script", help="script path (or file name inside data_dir/rpc_scripts)")
+    rp.add_argument("--args", dest="rpc_args", default="{}", help="JSON object arguments (default {})")
+    rp.add_argument("--allow-execute", action="store_true", help="explicitly allow write/execute tools inside the script")
+    rp.add_argument("--allowed-tools", nargs="*", default=None, help="optional tool allowlist")
+    rp.add_argument("--timeout", type=float, dest="rpc_timeout", default=30.0, help="seconds (1-120)")
+    rp.add_argument("--json", action="store_true", dest="rpc_json", default=False, help="print clean JSON")
+    _add_ui_flags(rp)
+    rp.set_defaults(func=cmd_rpc)
+
+    pl = sub.add_parser("plugins", help="manage local plugins: list, install, enable, disable, uninstall")
+    pl.add_argument("plugins_action", nargs="?", choices=["list", "install", "enable", "disable", "uninstall"], default="list")
+    pl.add_argument("target", nargs="?", default=None, help="plugin id or local folder/.zip path")
+    pl.add_argument("--overwrite", action="store_true", help="replace an installed plugin (install only)")
+    pl.add_argument("--json", action="store_true", dest="plugins_json", default=False, help="print clean JSON")
+    _add_ui_flags(pl)
+    pl.set_defaults(func=cmd_plugins)
 
     sk = sub.add_parser("skills", help="manage skills: list, show, install, update, enable, disable, uninstall, catalog")
     sk.add_argument("--json", action="store_true", dest="skills_json", default=False)

@@ -133,6 +133,12 @@ class ProviderStore:
         if not pid or not all(c.isalnum() or c in "-_" for c in pid):
             raise ValueError("invalid provider id")
         existing = self._configs.get(pid)
+        preset = None
+        try:
+            from .catalog import get_preset
+            preset = get_preset(pid)
+        except Exception:
+            preset = None
         keys = existing.key_list() if existing else []
         if "api_keys" in data:
             incoming = data.get("api_keys")
@@ -152,14 +158,18 @@ class ProviderStore:
             new_key = data["api_key"].strip()
             keys = [new_key] if existing is None else [new_key] + [k for k in keys if k != new_key]
             keys = keys[:20]
+        preset_kind = str(preset.get("kind") or "custom") if preset else "custom"
+        preset_label = str(preset.get("label") or pid) if preset else pid
+        preset_base = str(preset.get("base_url") or "") if preset else ""
+        preset_models = list(preset.get("default_models") or []) if preset else []
         cfg = ProviderConfig(
             id=pid,
-            kind=str(data.get("kind") or (existing.kind if existing else "custom")),
-            label=str(data.get("label") or (existing.label if existing else pid)),
-            base_url=str(data.get("base_url") or (existing.base_url if existing else "")).rstrip("/"),
+            kind=str(data.get("kind") or (existing.kind if existing else preset_kind)),
+            label=str(data.get("label") or (existing.label if existing else preset_label)),
+            base_url=str(data.get("base_url") or (existing.base_url if existing else preset_base)).rstrip("/"),
             api_key=keys[0] if keys else "",
             api_keys=keys,
-            models=list(data.get("models") or (existing.models if existing else []) or []),
+            models=list(data.get("models") or (existing.models if existing else preset_models) or []),
             enabled=bool(data.get("enabled", existing.enabled if existing else True)),
             extra=dict(data.get("extra") or (existing.extra if existing else {})),
         )

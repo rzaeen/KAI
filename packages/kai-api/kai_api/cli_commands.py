@@ -7,6 +7,7 @@ gateway, never fabricate values, and never print tokens or secrets.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import copy
 import io
 import json
@@ -539,6 +540,140 @@ def _mask_string(value: str) -> str:
         return redact_secrets(value)
     except Exception:
         return value
+
+
+def cmd_rpc(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+    from kai_agents.rpc_turn import run_rpc_turn
+    data_dir = _data_dir(args)
+    workspace = _workspace(args, data_dir)
+    script_arg = str(getattr(args, "script", "") or "").strip()
+    want_json = bool(getattr(args, "rpc_json", False))
+    if not script_arg:
+        msg = "script path is required"
+        if want_json:
+            print_json({"ok": False, "error": msg})
+        else:
+            print_error(f"rpc: {msg}", args)
+        return 2
+    raw_args = getattr(args, "rpc_args", None) or "{}"
+    try:
+        parsed_args = json.loads(raw_args)
+        if not isinstance(parsed_args, dict):
+            raise ValueError("arguments must be an object")
+    except Exception:
+        msg = "arguments must be a JSON object"
+        if want_json:
+            print_json({"ok": False, "error": msg})
+        else:
+            print_error(f"rpc: {msg}", args)
+        return 2
+    script = Path(script_arg).expanduser()
+    base = (data_dir / "rpc_scripts").resolve()
+    allow_dir = None
+    if not script.is_absolute() and (base / script).is_file():
+        script = base / script
+        allow_dir = base
+    container = None
+    try:
+        container = AppContainer(data_dir, workspace, start_scheduler=False, recover_state="running_only")
+        result = asyncio.run(run_rpc_turn(
+            script, parsed_args, container,
+            allow_execute=bool(getattr(args, "allow_execute", False)),
+            allowed_tools=list(getattr(args, "allowed_tools", []) or []) or None,
+            timeout=float(getattr(args, "rpc_timeout", 30.0) or 30.0),
+            allow_dir=allow_dir, workspace=str(workspace),
+        ))
+    except Exception as exc:
+        result = {"ok": False, "error": f"rpc turn failed ({type(exc).__name__})", "tool_calls": []}
+    finally:
+        if container is not None:
+            for closer in (lambda: container.plans.close(), container.bots.close, container.memory.close,
+                           container.scheduler_store.close):
+                try:
+                    closer()
+                except Exception:
+                    pass
+            if getattr(container, "_approval_leases", None) is not None:
+                try:
+                    container._approval_leases.close()
+                except Exception:
+                    pass
+    if want_json:
+        print_json(result)
+    else:
+        if result.get("ok"):
+            out = result.get("result")
+            if isinstance(out, str):
+                print(out)
+            else:
+                print(json.dumps(out, ensure_ascii=False, default=str))
+        else:
+            print_error(f"rpc: {result.get('error') or 'failed'}", args)
+    return 0 if result.get("ok") else 1
+
+
+def cmd_plugins(args: argparse.Namespace) -> int:
+    from .plugins import PluginError, PluginManager, PluginNotFound
+    data_dir = _data_dir(args)
+    manager = PluginManager(data_dir)
+    action = str(getattr(args, "plugins_action", None) or "list").strip().lower()
+    target = str(getattr(args, "target", None) or "").strip()
+    want_json = bool(getattr(args, "plugins_json", False))
+    try:
+        if action == "list":
+            result = {"ok": True, "plugins": manager.list_plugins()}
+        elif action in ("enable", "disable"):
+            if not target:
+                raise PluginError("plugin id is required")
+            info = manager.set_enabled(target, action == "enable")
+            result = {"ok": True, "id": info.get("id"), "enabled": info.get("enabled"), "plugin": info}
+        elif action == "install":
+            if not target:
+                raise PluginError("plugin path is required")
+            info = manager.install(target, overwrite=bool(getattr(args, "overwrite", False)))
+            result = {"ok": True, "installed": True, "plugin": info}
+        elif action == "uninstall":
+            if not target:
+                raise PluginError("plugin id is required")
+            manager.uninstall(target)
+            result = {"ok": True, "deleted": True, "id": target}
+        else:
+            raise PluginError("unknown plugins action")
+    except PluginNotFound as exc:
+        if want_json:
+            print_json({"ok": False, "error": str(exc)})
+        else:
+            print_error(f"plugins: {exc}", args)
+        return 1
+    except PluginError as exc:
+        if want_json:
+            print_json({"ok": False, "error": str(exc)})
+        else:
+            print_error(f"plugins: {exc}", args)
+        return 1
+    except Exception as exc:
+        if want_json:
+            print_json({"ok": False, "error": f"plugins operation failed ({type(exc).__name__})"})
+        else:
+            print_error(f"plugins: failed ({type(exc).__name__})", args)
+        return 1
+    if want_json:
+        print_json(result)
+        return 0
+    console = get_console(args)
+    if action == "list":
+        console.print(Text("KAI CLI  ·  الإضافات · Plugins", style="kai.heading"))
+        plugins = result.get("plugins") or []
+        if not plugins:
+            console.print(Text("لا توجد إضافات مثبتة · No plugins installed", style="kai.dim"))
+        for item in plugins:
+            state = "مفعّل" if item.get("enabled") else "معطّل"
+            valid = "" if item.get("valid") else " · غير صالح: " + "; ".join(item.get("errors") or [])
+            console.print(Text(f"{item.get('id')}  v{item.get('version') or '?'}  [{state}]{valid}", style="kai.value"))
+    else:
+        console.print(Text(f"تم · {action}: {target}", style="kai.ok"))
+    return 0
 
 
 def cmd_insights(args: argparse.Namespace) -> int:
@@ -1671,6 +1806,18 @@ def _compare_versions(current: str, latest: str) -> int | None:
 def cmd_update(args: argparse.Namespace) -> int:
     repo = os.environ.get("KAI_UPDATE_REPO") or UPDATE_REPO
     want_json = bool(getattr(args, "update_json", False))
+    install_requested = bool(getattr(args, "install", False))
+    confirmed = bool(getattr(args, "yes", False))
+    if install_requested and not confirmed:
+        msg = "confirmation required: pass --yes with --install (nothing was downloaded or changed)"
+        payload_refuse = {"ok": False, "error": "confirmation_required", "message": msg,
+                          "installed": False, "install_supported": False,
+                          "current_version": KAI_VERSION, "checked": False}
+        if want_json:
+            print_json(payload_refuse)
+        else:
+            print_error("update: " + msg, args)
+        return 2
     payload: dict[str, Any] = {
         "ok": False,
         "current_version": KAI_VERSION,
@@ -1678,8 +1825,12 @@ def cmd_update(args: argparse.Namespace) -> int:
         "update_available": False,
         "release_url": None,
         "published_at": None,
-        "install_supported": False,
-        "install_note": "Automatic installation is not supported yet; update manually from the release page or repository.",
+        "install_supported": bool(install_requested),
+        "install_note": (
+            "Controlled install extracts the verified release archive into <data_dir>/updates/<version>; nothing is executed automatically."
+            if install_requested else
+            "Automatic installation is not supported in check mode; use --install --yes for a controlled install."
+        ),
         "checked": True,
         "repo": repo,
         "error": None,
@@ -1707,7 +1858,30 @@ def cmd_update(args: argparse.Namespace) -> int:
             "latest": latest,
             "available": payload["update_available"],
         })
-        if compare is not None and compare < 0:
+        if install_requested and confirmed:
+            if not payload["update_available"]:
+                payload.update({"ok": True, "installed": False, "message": f"KAI {KAI_VERSION} is up to date; nothing to install."})
+            else:
+                from .updater import UpdateError, install_release
+                try:
+                    info = install_release(
+                        release, _data_dir(args) / "updates", version=latest,
+                        platform=os.environ.get("KAI_UPDATE_PLATFORM") or None,
+                    )
+                    payload.update({
+                        "ok": True, "installed": True, "install_path": info["path"],
+                        "asset": info["asset"], "bytes": info["bytes"],
+                        "checksum_verified": info["checksum_verified"], "sha256": info["sha256"],
+                        "restart_required": True,
+                        "message": f"Installed KAI {latest} into {info['path']} (restart required).",
+                    })
+                except UpdateError as exc:
+                    payload.update({"ok": False, "installed": False, "error": exc.message,
+                                    "message": "Update installation failed safely; existing installation was not modified."})
+                except Exception as exc:
+                    payload.update({"ok": False, "installed": False, "error": f"install failed ({type(exc).__name__})",
+                                    "message": "Update installation failed safely; existing installation was not modified."})
+        elif compare is not None and compare < 0:
             payload["message"] = (
                 f"يتوفر إصدار أحدث {latest} (الحالي {KAI_VERSION}) — التثبيت التلقائي غير مدعوم. "
                 f"Update {latest} is available; automatic installation is not supported."
@@ -1733,6 +1907,13 @@ def cmd_update(args: argparse.Namespace) -> int:
             print_error(f"update: {safe}", args,
                         hint="لم يتم تثبيت أو تعديل أي شيء. · Nothing was installed or modified.")
         return 1
+    if install_requested and confirmed and not payload.get("ok"):
+        if want_json:
+            print_json(payload)
+        else:
+            print_error(f"update: {payload.get('error') or 'install failed'}", args,
+                        hint="Existing installation was not modified.")
+        return 1
     if want_json:
         print_json(payload)
         return 0
@@ -1752,8 +1933,12 @@ def cmd_update(args: argparse.Namespace) -> int:
                       Text(str(payload["release_url"]), style="kai.dim"))
     console.print(table)
     console.print()
-    console.print(Text("التثبيت التلقائي غير مدعوم حالياً · Automatic installation is not supported yet.",
-                       style="kai.warn"))
+    if install_requested and confirmed and payload.get("installed"):
+        console.print(Text("تم التثبيت في مجلد التحديثات — أعد التشغيل · Installed into updates dir; restart required.",
+                           style="kai.ok"))
+    else:
+        console.print(Text("التثبيت التلقائي غير مدعوم في وضع الفحص؛ للتثبيت المتحكم: --install --yes · Automatic installation is not supported in check mode; controlled install: kai update --install --yes",
+                           style="kai.dim"))
     if payload.get("message"):
         console.print(Text(str(payload["message"]), style="kai.dim"))
     return 0
@@ -1829,7 +2014,7 @@ def _help_path(parser: argparse.ArgumentParser, prefix: list[str]) -> str:
 
 __all__ = [
     "cmd_status", "cmd_setup", "cmd_tools", "cmd_memory", "cmd_tasks", "cmd_schedule",
-    "cmd_connections", "cmd_gateway", "cmd_config", "cmd_logs", "cmd_update",
+    "cmd_connections", "cmd_gateway", "cmd_config", "cmd_logs", "cmd_update", "cmd_plugins", "cmd_rpc",
     "cmd_completion", "cmd_help", "collect_status", "collect_connections",
     "collect_gateway", "fetch_latest_release",
 ]

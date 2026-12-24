@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,40 @@ _SECRET_NAME_RE = re.compile(
 )
 _SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "cache"}
 _MEMORY_FIELDS = ("memories", "memory", "notes", "instructions", "preferences", "facts", "rules")
+ALLOWED_SETTING_KEYS = {
+    "language", "theme", "accent", "font_scale", "sidebar_density", "reduce_motion",
+    "temperature", "max_steps", "max_seconds", "max_tool_calls", "max_tokens",
+    "max_output_tokens", "max_context_tokens", "skills_auto_route", "routing_enabled",
+    "memory_recall_tokens", "context_compression", "context_compression_ratio",
+    "context_keep_recent", "terminal_backend",
+}
+_SETTINGS_FILENAMES = {"settings.json", "config.json", "preferences.json"}
+_INSTRUCTION_FILENAMES = {"agents.md", "claude.md", "instructions.md", ".cursorrules", "cursorrules", "rules.md"}
+
+
+def _extract_safe_settings(raw: Any, warnings: list[str]) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, Any] = {}
+    skipped_secret = 0
+    secret_word = re.compile(r"(?i)(api[_-]?key|token|secret|password|passwd|credential|cookie|auth)")
+    for key, value in raw.items():
+        if not isinstance(key, str) or secret_word.search(key):
+            skipped_secret += 1
+            continue
+        if key not in ALLOWED_SETTING_KEYS:
+            continue
+        if isinstance(value, bool):
+            out[key] = value
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            out[key] = value
+        elif isinstance(value, str) and len(value) <= 200 and not contains_secret(value):
+            out[key] = value
+    if skipped_secret:
+        msg = f"skipped {skipped_secret} sensitive setting key(s); secrets are never imported"
+        if msg not in warnings:
+            warnings.append(msg)
+    return out
 _TEXT_FIELDS = ("content", "text", "memory", "note", "value", "instruction")
 
 
@@ -179,13 +214,15 @@ def _skill_folder_safe(folder: Path) -> tuple[bool, str]:
     return True, ""
 
 
-def _scan_root(root: Path, source: str, warnings: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+def _scan_root(root: Path, source: str, warnings: list[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, dict[str, Any], list[dict[str, Any]]]:
     memories: list[dict[str, Any]] = []
     skills: list[dict[str, Any]] = []
+    settings_out: dict[str, Any] = {}
+    instructions: list[dict[str, Any]] = []
     skipped = 0
     if not root.is_dir() or root.is_symlink():
         warnings.append(f"import source directory not found: {source}")
-        return memories, skills, 0
+        return memories, skills, 0, settings_out, instructions
     seen_files = 0
     seen_skill_dirs: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
@@ -204,13 +241,43 @@ def _scan_root(root: Path, source: str, warnings: list[str]) -> tuple[list[dict[
         for fname in sorted(filenames):
             if seen_files >= MAX_FILES:
                 warnings.append("import file limit reached; remaining files were skipped")
-                return memories, skills, skipped
+                return memories, skills, skipped, settings_out, instructions
             path = current / fname
             if path.is_symlink() or not path.is_file():
                 continue
             rel = str(path.relative_to(root)).replace("\\", "/")
-            if _SECRET_NAME_RE.search(fname.lower()):
+            low_name = fname.lower()
+            if low_name in _SETTINGS_FILENAMES:
+                seen_files += 1
+                text = _safe_read_text(path)
+                if text is not None:
+                    try:
+                        parsed_cfg = json.loads(text)
+                        if isinstance(parsed_cfg, dict):
+                            raw_cfg = parsed_cfg.get("settings") if isinstance(parsed_cfg.get("settings"), dict) else parsed_cfg
+                            settings_out.update(_extract_safe_settings(raw_cfg, warnings))
+                        else:
+                            skipped += 1
+                    except Exception:
+                        skipped += 1
+                        warnings.append(f"invalid settings JSON skipped at {rel}")
+                else:
+                    skipped += 1
+                continue
+            if _SECRET_NAME_RE.search(low_name):
                 skipped += 1
+                continue
+            if low_name in _INSTRUCTION_FILENAMES or "instructions" in low_name:
+                seen_files += 1
+                text = _safe_read_text(path)
+                if text is None:
+                    skipped += 1
+                    continue
+                cleaned = _clean_candidate(text, warnings, rel)
+                if cleaned:
+                    instructions.append({"name": fname, "origin": rel, "content": cleaned})
+                else:
+                    skipped += 1
                 continue
             seen_files += 1
             if fname == "SKILL.md":
@@ -282,7 +349,7 @@ def _scan_root(root: Path, source: str, warnings: list[str]) -> tuple[list[dict[
                         rows = _extract_json_candidates(path, {"memory": [obj]}, rel, warnings)
                     for item in rows:
                         memories.append(item)
-    return memories, skills, skipped
+    return memories, skills, skipped, settings_out, instructions
 
 
 def collect_candidates(source: str, data_dir: str | Path, *, env: dict[str, str] | None = None) -> dict[str, Any]:
@@ -291,15 +358,14 @@ def collect_candidates(source: str, data_dir: str | Path, *, env: dict[str, str]
         raise ImportSourceError("unknown import source")
     root = source_root(sid, data_dir, env=env)
     warnings: list[str] = []
-    memories, skills, skipped = _scan_root(root, sid, warnings)
-    # Bound preview/list sizes and keep candidate content already redacted.
-    for _ in memories:
-        pass
+    memories, skills, skipped, settings_out, instructions = _scan_root(root, sid, warnings)
     return {
         "source": sid,
         "root": str(root),
         "memories": memories,
         "skills": skills,
+        "settings": settings_out,
+        "instructions": instructions,
         "skipped": int(skipped),
         "warnings": warnings,
     }
@@ -310,6 +376,8 @@ def preview_import(source: str, data_dir: str | Path, *, env: dict[str, str] | N
     warnings = list(collected["warnings"])
     memories = collected["memories"]
     skills = collected["skills"]
+    settings_safe = collected.get("settings") or {}
+    instructions = collected.get("instructions") or []
     preview_memories = [
         {"content": m["content"][:400], "origin": m["origin"], "length": len(m["content"])}
         for m in memories[:100]
@@ -320,13 +388,9 @@ def preview_import(source: str, data_dir: str | Path, *, env: dict[str, str] | N
     ]
     if len(memories) > 100:
         warnings.append("preview truncated to 100 memory candidates")
-    instructions_flag = any(
-        Path(str(m.get("origin") or "")).name.lower() in ("claude.md", "agents.md", "instructions.md", "rules.md")
-        or "instruction" in str(m.get("origin") or "").lower()
-        for m in memories
-    )
+    instructions_flag = bool(instructions)
     counts = {
-        "memories": len(memories), "skills": len(skills), "settings": 0,
+        "memories": len(memories), "skills": len(skills), "settings": len(settings_safe),
         "instructions": instructions_flag, "skipped": int(collected["skipped"]),
     }
     return {
@@ -334,9 +398,12 @@ def preview_import(source: str, data_dir: str | Path, *, env: dict[str, str] | N
         "available": Path(collected["root"]).is_dir(),
         "root": collected["root"],
         "items": {"memories": counts["memories"], "skills": counts["skills"],
-                  "settings": 0, "instructions": instructions_flag},
+                  "settings": counts["settings"], "instructions": instructions_flag},
         "memories": preview_memories,
         "skills": preview_skills,
+        "settings": settings_safe,
+        "instructions": [{"name": i.get("name"), "origin": i.get("origin"), "length": len(i.get("content") or "")}
+                         for i in instructions],
         "counts": counts,
         "skipped": int(collected["skipped"]),
         "warnings": warnings,
@@ -344,7 +411,7 @@ def preview_import(source: str, data_dir: str | Path, *, env: dict[str, str] | N
 
 
 def apply_import(source: str, data_dir: str | Path, container: Any, *, confirm: Any = False,
-                 env: dict[str, str] | None = None) -> dict[str, Any]:
+                 overwrite: Any = False, env: dict[str, str] | None = None) -> dict[str, Any]:
     if confirm is not True:
         raise ImportConfirmationRequired("confirm=true is required to apply an import")
     collected = collect_candidates(source, data_dir, env=env)
@@ -397,4 +464,55 @@ def apply_import(source: str, data_dir: str | Path, container: Any, *, confirm: 
         except Exception as exc:
             skipped += 1
             warnings.append(f"skill '{name}' skipped ({type(exc).__name__})")
+    # Safe non-secret settings import (allowlist only).
+    safe_settings = collected.get("settings") or {}
+    if safe_settings:
+        try:
+            if hasattr(container, "update_settings"):
+                before = dict(getattr(container, "settings", {}) or {})
+                container.update_settings(safe_settings)
+                applied = 0
+                for k, v in safe_settings.items():
+                    if getattr(container, "settings", {}).get(k) == v:
+                        applied += 1
+                imported += applied
+                skipped += max(0, len(safe_settings) - applied)
+            else:
+                skipped += len(safe_settings)
+        except Exception:
+            skipped += len(safe_settings)
+            warnings.append("safe settings skipped (update failed)")
+    # Instructions: write workspace AGENTS.md only with overwrite=true when it already exists.
+    instructions = collected.get("instructions") or []
+    if instructions:
+        workspace = Path(getattr(container, "workspace", data_dir)) if getattr(container, "workspace", None) else Path(data_dir)
+        target = workspace / "AGENTS.md"
+        if target.exists() and not bool(overwrite):
+            skipped += len(instructions)
+            warnings.append("instructions skipped: AGENTS.md exists (pass overwrite=true to replace with .bak backup)")
+        else:
+            try:
+                workspace.mkdir(parents=True, exist_ok=True)
+                if target.exists():
+                    backup = workspace / "AGENTS.md.bak"
+                    tmp_bak = workspace / f".AGENTS.md.bak.tmp-{os.getpid()}"
+                    tmp_bak.write_bytes(target.read_bytes())
+                    os.replace(tmp_bak, backup)
+                    try:
+                        os.chmod(backup, 0o600)
+                    except Exception:
+                        pass
+                blocks = ["# Imported instructions\n\n" + f"## {i.get('name')}\n\n{i.get('content')}\n" for i in instructions]
+                content = "\n".join(blocks)
+                if contains_secret(content):
+                    skipped += len(instructions)
+                    warnings.append("instructions skipped: secret content detected")
+                else:
+                    tmp = workspace / f".AGENTS.md.tmp-{os.getpid()}"
+                    tmp.write_text(content, encoding="utf-8")
+                    os.replace(tmp, target)
+                    imported += 1
+            except Exception as exc:
+                skipped += len(instructions)
+                warnings.append(f"instructions skipped ({type(exc).__name__})")
     return {"imported": imported, "skipped": skipped, "warnings": warnings}

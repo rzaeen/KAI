@@ -355,6 +355,10 @@ class AppContainer:
             settings_getter=lambda: self.settings,
             data_dir=self.data_dir,
         )
+        try:
+            self.tools.get("rpc_tool")._container = self  # type: ignore[attr-defined]
+        except Exception:
+            pass
         self._approval_cb_var: contextvars.ContextVar[Any] = contextvars.ContextVar("kai_approval_cb", default=None)
         self._auto_approve_var: contextvars.ContextVar[Any] = contextvars.ContextVar(
             "kai_auto_approve_override", default=None

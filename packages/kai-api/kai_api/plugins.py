@@ -9,6 +9,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import stat
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -233,3 +237,217 @@ class PluginManager:
         self._save_state(state)
         info["enabled"] = bool(enabled)
         return info
+
+
+MAX_INSTALL_FILES = 200
+MAX_INSTALL_FILE_BYTES = 5 * 1024 * 1024
+MAX_INSTALL_TOTAL_BYTES = 20 * 1024 * 1024
+
+
+def _copy_safe_tree(src: Path, dest: Path, *, max_files: int = MAX_INSTALL_FILES,
+                    max_file: int = MAX_INSTALL_FILE_BYTES, max_total: int = MAX_INSTALL_TOTAL_BYTES) -> int:
+    """Copy a local folder rejecting symlinks and enforcing size/count limits."""
+    if src.is_symlink() or not src.is_dir():
+        raise PluginError("plugin source must be a regular folder")
+    files = 0
+    total = 0
+    dest.mkdir(parents=True, exist_ok=True)
+    for dirpath, dirnames, filenames in os.walk(src, topdown=True, followlinks=False):
+        current = Path(dirpath)
+        for d in list(dirnames):
+            p = current / d
+            if p.is_symlink():
+                raise PluginError("plugin source contains a symlink")
+            rel = p.relative_to(src)
+            (dest / rel).mkdir(parents=True, exist_ok=True)
+        for fname in filenames:
+            path = current / fname
+            if path.is_symlink() or not path.is_file():
+                raise PluginError("plugin source contains a non-regular file or symlink")
+            files += 1
+            if files > max_files:
+                raise PluginError("plugin source has too many files")
+            size = path.stat().st_size
+            if size > max_file:
+                raise PluginError("plugin file is too large")
+            total += size
+            if total > max_total:
+                raise PluginError("plugin source is too large")
+            rel = path.relative_to(src)
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+    return files
+
+
+def _extract_safe_zip(zip_path: Path, dest: Path, *, max_files: int = MAX_INSTALL_FILES,
+                      max_file: int = MAX_INSTALL_FILE_BYTES, max_total: int = MAX_INSTALL_TOTAL_BYTES) -> int:
+    if zip_path.is_symlink() or not zip_path.is_file():
+        raise PluginError("plugin archive must be a regular file")
+    if zip_path.suffix.lower() != ".zip":
+        raise PluginError("only .zip archives or folders are supported")
+    if zip_path.stat().st_size > MAX_INSTALL_TOTAL_BYTES:
+        raise PluginError("plugin archive is too large")
+    try:
+        zf = zipfile.ZipFile(zip_path, "r")
+    except Exception:
+        raise PluginError("invalid plugin archive") from None
+    files = 0
+    total = 0
+    dest.mkdir(parents=True, exist_ok=True)
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > max_files * 2:
+            raise PluginError("plugin archive has too many entries")
+        for info in infos:
+            raw_name = str(info.filename or "").replace("\\", "/")
+            if not raw_name or raw_name.startswith("/") or raw_name.startswith("~"):
+                raise PluginError("plugin archive contains an unsafe path")
+            parts = [p for p in raw_name.split("/") if p not in ("", ".")]
+            if any(p == ".." for p in parts) or any(":" in p for p in parts) or "\x00" in raw_name:
+                raise PluginError("plugin archive contains path traversal")
+            mode = (info.external_attr >> 16) & 0o177777
+            if stat.S_ISLNK(mode):
+                raise PluginError("plugin archive contains a symlink")
+            if info.is_dir() or raw_name.endswith("/"):
+                (dest.joinpath(*parts)).mkdir(parents=True, exist_ok=True)
+                continue
+            files += 1
+            if files > max_files:
+                raise PluginError("plugin archive has too many files")
+            if info.file_size > max_file:
+                raise PluginError("plugin file is too large")
+            total += info.file_size
+            if total > max_total:
+                raise PluginError("plugin archive is too large")
+            target = dest.joinpath(*parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with zf.open(info, "r") as src_f, open(target, "wb") as out_f:
+                    while True:
+                        chunk = src_f.read(65536)
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+            except PluginError:
+                raise
+            except Exception:
+                raise PluginError("could not extract plugin archive safely") from None
+    return files
+
+
+def _find_manifest_root(extracted: Path) -> Path:
+    if (extracted / "manifest.json").is_file() or (extracted / "plugin.json").is_file():
+        return extracted
+    children = [c for c in extracted.iterdir() if not c.name.startswith(".") and c.is_dir() and not c.is_symlink()]
+    if len(children) == 1 and ((children[0] / "manifest.json").is_file() or (children[0] / "plugin.json").is_file()):
+        return children[0]
+    raise PluginError("plugin archive has no manifest.json at its root")
+
+
+def _install_plugin(self: PluginManager, source: str | Path, *, overwrite: bool = False) -> dict[str, Any]:
+    src = Path(str(source or "")).expanduser()
+    if not src.exists():
+        raise PluginNotFound("plugin source not found")
+    self.root.mkdir(parents=True, exist_ok=True)
+    if self.root.is_symlink():
+        raise PluginError("plugins directory is not safe")
+    tmp_parent = self.root.parent
+    stage = Path(tempfile.mkdtemp(prefix=".kai-plugin-install-", dir=str(tmp_parent)))
+    backup: Path | None = None
+    try:
+        raw_dir = stage / "extracted"
+        raw_dir.mkdir()
+        if src.is_dir():
+            _copy_safe_tree(src, raw_dir)
+        elif src.suffix.lower() == ".zip":
+            _extract_safe_zip(src, raw_dir)
+        else:
+            raise PluginError("plugin source must be a folder or .zip archive")
+        plugin_root = _find_manifest_root(raw_dir)
+        # Read raw manifest id for directory placement before full validation.
+        manifest = plugin_root / "manifest.json"
+        if not manifest.is_file() and not manifest.is_symlink():
+            manifest = plugin_root / "plugin.json"
+        if manifest.is_symlink() or not manifest.is_file():
+            raise PluginError("plugin manifest is missing")
+        if manifest.stat().st_size > MAX_MANIFEST_BYTES:
+            raise PluginError("plugin manifest is too large")
+        try:
+            raw = json.loads(manifest.read_text(encoding="utf-8"))
+        except Exception:
+            raise PluginError("plugin manifest is not valid JSON") from None
+        plugin_id = raw.get("id") if isinstance(raw, dict) else None
+        if not isinstance(plugin_id, str) or not _ID_RE.match(plugin_id.strip()):
+            raise PluginError("invalid plugin id")
+        plugin_id = plugin_id.strip()
+        placed = stage / plugin_id
+        if plugin_root.resolve() == raw_dir.resolve():
+            # Move contents without the wrapper directory.
+            placed.mkdir()
+            for child in list(raw_dir.iterdir()):
+                os.replace(child, placed / child.name)
+        else:
+            os.replace(plugin_root, placed)
+        info = self._read_manifest(placed)
+        if not info.get("valid"):
+            raise PluginError("plugin manifest is invalid: " + "; ".join(info.get("errors") or ["invalid"]))
+        target = self.root / plugin_id
+        if target.exists() or target.is_symlink():
+            if not overwrite:
+                raise PluginError("plugin is already installed (use overwrite=true)")
+            backup = self.root.parent / f".kai-plugin-backup-{plugin_id}-{os.getpid()}"
+            if backup.exists():
+                shutil.rmtree(backup, ignore_errors=True)
+            os.replace(target, backup)
+        try:
+            os.replace(placed, target)
+        except Exception:
+            if backup is not None and backup.exists() and not target.exists():
+                with suppress(Exception):
+                    os.replace(backup, target)
+            raise PluginError("could not install plugin atomically") from None
+        if backup is not None:
+            shutil.rmtree(backup, ignore_errors=True)
+        state = self._load_state()
+        if not overwrite:
+            state.pop(plugin_id, None)
+            self._save_state(state)
+        info = self._read_manifest(target)
+        info["enabled"] = bool(info.get("valid") and self._load_state().get(plugin_id, False))
+        info["installed"] = True
+        return info
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+        if backup is not None and backup.exists():
+            # If target was installed, remove stale backup; if target missing restore.
+            target = self.root / (raw.get("id") if isinstance(locals().get("raw"), dict) else "")
+            if target.exists():
+                shutil.rmtree(backup, ignore_errors=True)
+
+
+def _uninstall_plugin(self: PluginManager, plugin_id: str) -> bool:
+    if not isinstance(plugin_id, str) or not _ID_RE.match(plugin_id):
+        raise PluginNotFound("plugin not found")
+    target = self.root / plugin_id
+    if target.is_symlink():
+        raise PluginError("plugin folder is not safe to remove")
+    if not target.exists():
+        raise PluginNotFound("plugin not found")
+    if not target.is_dir():
+        raise PluginError("plugin folder is not a directory")
+    try:
+        target.resolve().relative_to(self.root.resolve())
+    except Exception:
+        raise PluginError("plugin folder escapes plugins directory")
+    shutil.rmtree(target)
+    state = self._load_state()
+    if plugin_id in state:
+        state.pop(plugin_id, None)
+        self._save_state(state)
+    return True
+
+
+from contextlib import suppress  # noqa: E402
+PluginManager.install = _install_plugin  # type: ignore[attr-defined]
+PluginManager.uninstall = _uninstall_plugin  # type: ignore[attr-defined]

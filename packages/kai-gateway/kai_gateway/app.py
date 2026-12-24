@@ -264,6 +264,8 @@ class TaskBody(BaseModel):
     delivery_target: str | None = None
     missed_policy: str | None = None
     missed_grace_seconds: int | None = None
+    delivery_max_attempts: int | None = None
+    delivery_retry_backoff: float | None = None
 
 
 class TaskUpdateBody(BaseModel):
@@ -278,6 +280,8 @@ class TaskUpdateBody(BaseModel):
     delivery_target: str | None = None
     missed_policy: str | None = None
     missed_grace_seconds: int | None = None
+    delivery_max_attempts: int | None = None
+    delivery_retry_backoff: float | None = None
 
 
 class SettingsBody(BaseModel):
@@ -342,6 +346,14 @@ class ImportPreviewBody(BaseModel):
 class ImportApplyBody(BaseModel):
     source: str
     confirm: Any = False
+    overwrite: Any = False
+
+
+class RpcTurnBody(BaseModel):
+    script: str = Field(min_length=1, max_length=200)
+    arguments: dict[str, Any] | None = None
+    allow_execute: bool = False
+    allowed_tools: list[str] | None = None
 
 
 class NLTextBody(BaseModel):
@@ -768,6 +780,11 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     def providers_status() -> dict[str, Any]:
         return container.providers_status()
 
+    @app.get("/api/providers/catalog", dependencies=auth)
+    def providers_catalog() -> dict[str, Any]:
+        from kai_models.catalog import catalog_public
+        return {"providers": catalog_public(container.provider_store)}
+
     @app.post("/api/providers/{provider_id}/keys", dependencies=auth)
     def add_provider_key(provider_id: str, body: ProviderKeysBody) -> dict[str, Any]:
         if not container.provider_store.get(provider_id):
@@ -1007,6 +1024,16 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             "skill": skill.to_dict(),
             "scan": scan.to_dict() if scan is not None and hasattr(scan, "to_dict") else None,
         }
+
+    @app.get("/api/skills/drafts", dependencies=auth)
+    @app.get("/api/learning/drafts", dependencies=auth)
+    @app.get("/api/learning/drafts/", dependencies=auth)
+    def list_learning_drafts_alias(status: str | None = None) -> dict[str, Any]:
+        try:
+            rows = container.memory.list_skill_drafts(status)
+            return {"drafts": rows, "skill_drafts": rows}
+        except Exception as exc:
+            raise _skill_draft_error(exc)
 
     @app.get("/api/skills/{name}", dependencies=auth)
     def get_skill(name: str) -> dict[str, Any]:
@@ -1681,6 +1708,8 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
                 delivery_target=body.delivery_target or "",
                 missed_policy=body.missed_policy or "run_once",
                 missed_grace_seconds=body.missed_grace_seconds if body.missed_grace_seconds is not None else 60,
+                delivery_max_attempts=body.delivery_max_attempts if body.delivery_max_attempts is not None else 3,
+                delivery_retry_backoff=body.delivery_retry_backoff if body.delivery_retry_backoff is not None else 30.0,
             )
             token: str | None = None
             if want_webhook:
@@ -1880,7 +1909,6 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         return HTTPException(status_code=status, detail=message)
 
     @app.get("/api/learning/drafts", dependencies=auth)
-    @app.get("/api/skills/drafts", dependencies=auth)
     def list_learning_drafts(status: str | None = None) -> dict[str, Any]:
         try:
             rows = container.memory.list_skill_drafts(status)
@@ -1892,11 +1920,24 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     @app.post("/api/learning/drafts/{draft_id}/refuse", dependencies=auth)
     @app.post("/api/skills/drafts/{draft_id}/approve", dependencies=auth)
     @app.post("/api/skills/drafts/{draft_id}/refuse", dependencies=auth)
-    def decide_learning_draft(draft_id: int, request: Request) -> dict[str, Any]:
+    async def decide_learning_draft(draft_id: int, request: Request) -> dict[str, Any]:
         path = request.url.path
         decision = "approved" if path.endswith("/approve") else "refused"
+        reason = ""
+        reviewer = "user"
         try:
-            draft = container.memory.decide_skill_draft(draft_id, decision)
+            raw = await request.body()
+            if raw:
+                body = json.loads(raw.decode("utf-8"))
+                if isinstance(body, dict):
+                    if isinstance(body.get("reason"), str):
+                        reason = body["reason"].strip()[:500]
+                    if isinstance(body.get("reviewer"), str) and body["reviewer"].strip():
+                        reviewer = body["reviewer"].strip()[:100]
+        except Exception:
+            raise HTTPException(status_code=400, detail="invalid decision body")
+        try:
+            draft = container.memory.decide_skill_draft(draft_id, decision, reviewer=reviewer, reason=reason)
         except Exception as exc:
             raise _skill_draft_error(exc)
         if draft is None:
@@ -1941,6 +1982,21 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         updated = await container.resume_subagent(child_session_id)
         return {"run": updated or run}
 
+    # ---------------- standalone zero-context RPC turn ----------------
+    @app.post("/api/rpc/turn", dependencies=auth)
+    async def rpc_turn_route(body: RpcTurnBody) -> dict[str, Any]:
+        from kai_agents.rpc_turn import run_rpc_turn
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.py$", body.script) or ".." in body.script:
+            raise HTTPException(status_code=400, detail="script must be a safe .py file name inside rpc_scripts")
+        base = container.data_dir / "rpc_scripts"
+        result = await run_rpc_turn(
+            base / body.script, body.arguments or {}, container,
+            allow_execute=bool(body.allow_execute is True),
+            allowed_tools=body.allowed_tools, timeout=30.0, allow_dir=base,
+            workspace=str(container.workspace),
+        )
+        return result
+
     # ---------------- insights & analytics ----------------
     @app.get("/api/insights", dependencies=auth)
     def insights(days: str = "7") -> dict[str, Any]:
@@ -1962,6 +2018,32 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     @app.get("/api/plugins", dependencies=auth)
     def list_plugins() -> dict[str, Any]:
         return {"plugins": container.plugins.list_plugins()}
+
+    @app.post("/api/plugins/install", dependencies=auth)
+    def install_plugin(body: dict[str, Any]) -> dict[str, Any]:
+        from kai_api.plugins import PluginError, PluginNotFound
+        path = body.get("path") if isinstance(body, dict) else None
+        if not isinstance(path, str) or not path.strip():
+            raise HTTPException(status_code=400, detail="path is required")
+        overwrite = body.get("overwrite") is True
+        try:
+            info = container.plugins.install(path.strip(), overwrite=overwrite)
+        except PluginNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except PluginError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "plugin": info}
+
+    @app.delete("/api/plugins/{plugin_id}", dependencies=auth)
+    def uninstall_plugin(plugin_id: str) -> dict[str, Any]:
+        from kai_api.plugins import PluginError, PluginNotFound
+        try:
+            container.plugins.uninstall(plugin_id)
+        except PluginNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except PluginError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "deleted": True, "id": plugin_id}
 
     @app.post("/api/plugins/{plugin_id}/enable", dependencies=auth)
     def enable_plugin(plugin_id: str) -> dict[str, Any]:
@@ -2005,7 +2087,8 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     def import_apply(body: ImportApplyBody) -> dict[str, Any]:
         from kai_api.importers import ImportConfirmationRequired, ImportSourceError, apply_import
         try:
-            return apply_import(body.source, container.data_dir, container, confirm=body.confirm is True)
+            return apply_import(body.source, container.data_dir, container, confirm=body.confirm is True,
+                                overwrite=body.overwrite is True)
         except ImportConfirmationRequired as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         except ImportSourceError as exc:

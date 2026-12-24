@@ -23,6 +23,8 @@ class RpcTool(Tool):
         "properties": {
             "script": {"type": "string", "description": "Script file name inside rpc_scripts (e.g. echo_tool.py)"},
             "arguments": {"type": "object", "description": "JSON object passed to the script run(arguments)"},
+            "allow_execute": {"type": "boolean", "description": "Explicitly allow non-read tools inside the RPC script (default false)", "default": False},
+            "allowed_tools": {"type": "array", "items": {"type": "string"}, "description": "Optional tool allowlist"},
         },
         "required": ["script"],
         "additionalProperties": False,
@@ -54,10 +56,29 @@ class RpcTool(Tool):
         target = base / script
         if target.is_symlink() or not target.is_file():
             return ToolResult(ok=False, error="RPC tool script not found in rpc_scripts")
+        timeout = float(settings.get("rpc_timeout") or 10.0)
+        timeout = max(0.2, min(timeout, 30.0))
+        container = getattr(self, "_container", None)
+        if container is not None:
+            try:
+                from kai_agents.rpc_turn import run_rpc_turn
+                allowed = args.get("allowed_tools") if isinstance(args.get("allowed_tools"), list) else None
+                res = await run_rpc_turn(
+                    target, payload or {}, container,
+                    allow_execute=bool(args.get("allow_execute") is True),
+                    allowed_tools=[str(x) for x in allowed] if allowed is not None else None,
+                    timeout=max(1.0, timeout), allow_dir=base, workspace=str(ctx.workspace),
+                )
+            except Exception as exc:
+                return ToolResult(ok=False, error=f"RPC tool failed ({type(exc).__name__})")
+            if not res.get("ok"):
+                return ToolResult(ok=False, error=str(res.get("error") or "RPC tool failed")[:300],
+                                  metadata={"tool_calls": res.get("tool_calls") or []})
+            result = res.get("result")
+            text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
+            return ToolResult(ok=True, output=text[:20000], metadata={"script": script, "tool_calls": res.get("tool_calls") or []})
         try:
-            from kai_agents.rpc import RpcError, run_script_rpc
-            timeout = float(settings.get("rpc_timeout") or 10.0)
-            timeout = max(0.2, min(timeout, 30.0))
+            from kai_agents.rpc import run_script_rpc
             res = await asyncio.to_thread(run_script_rpc, target, "call", payload or {},
                                           timeout=timeout, allow_dir=base)
         except Exception as exc:

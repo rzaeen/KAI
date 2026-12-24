@@ -94,6 +94,8 @@ class TaskRow:
     delivery_target: str = ""
     missed_policy: str = "run_once"
     missed_grace_seconds: int = 60
+    delivery_max_attempts: int = 3
+    delivery_retry_backoff: float = 30.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -108,6 +110,8 @@ class TaskRow:
             "delivery_target": self.delivery_target,
             "missed_policy": self.missed_policy,
             "missed_grace_seconds": int(self.missed_grace_seconds),
+            "delivery_max_attempts": int(self.delivery_max_attempts),
+            "delivery_retry_backoff": float(self.delivery_retry_backoff),
         }
 
 
@@ -186,6 +190,8 @@ class SchedulerStore:
                     target TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending',
                     attempts INTEGER NOT NULL DEFAULT 1,
+                    max_attempts INTEGER NOT NULL DEFAULT 3,
+                    next_retry_at REAL,
                     error TEXT NOT NULL DEFAULT '',
                     created_at REAL NOT NULL,
                     finished_at REAL,
@@ -195,12 +201,30 @@ class SchedulerStore:
                 """
             )
 
+        def delivery_retry_columns(conn: sqlite3.Connection) -> None:
+            task_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+            for col, ddl in (
+                ("delivery_max_attempts", "INTEGER NOT NULL DEFAULT 3"),
+                ("delivery_retry_backoff", "REAL NOT NULL DEFAULT 30.0"),
+            ):
+                if col not in task_cols:
+                    conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {ddl}")
+            deliv_cols = {row["name"] for row in conn.execute("PRAGMA table_info(deliveries)").fetchall()}
+            for col, ddl in (
+                ("max_attempts", "INTEGER NOT NULL DEFAULT 3"),
+                ("next_retry_at", "REAL"),
+            ):
+                if col not in deliv_cols:
+                    conn.execute(f"ALTER TABLE deliveries ADD COLUMN {col} {ddl}")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_deliveries_retry ON deliveries(status, next_retry_at)")
+
         apply_migrations(
             self._conn,
             [
                 Migration(1, "baseline_schema", baseline),
                 Migration(2, "webhook_columns", legacy_webhook_columns),
                 Migration(3, "delivery_ledger", delivery_columns),
+                Migration(4, "delivery_retry", delivery_retry_columns),
             ],
         )
 
@@ -214,7 +238,8 @@ class SchedulerStore:
                     webhook_enabled: bool = False, webhook_token_hash: str = "",
                     webhook_token_last4: str = "", delivery_channel: str = "",
                     delivery_target: str = "", missed_policy: str = "run_once",
-                    missed_grace_seconds: int = 60) -> TaskRow:
+                    missed_grace_seconds: int = 60, delivery_max_attempts: int = 3,
+                    delivery_retry_backoff: float = 30.0) -> TaskRow:
         err = validate_schedule(schedule_type, schedule_expr)
         if err:
             raise ValueError(err)
@@ -243,15 +268,21 @@ class SchedulerStore:
             raise ValueError("missed_policy must be run_once or skip")
         if isinstance(missed_grace_seconds, bool) or not isinstance(missed_grace_seconds, int) or not (0 <= missed_grace_seconds <= 86400):
             raise ValueError("missed_grace_seconds must be between 0 and 86400")
+        if isinstance(delivery_max_attempts, bool) or not isinstance(delivery_max_attempts, int) or not (1 <= delivery_max_attempts <= 10):
+            raise ValueError("delivery_max_attempts must be between 1 and 10")
+        if isinstance(delivery_retry_backoff, bool) or not isinstance(delivery_retry_backoff, (int, float)) or not (0.0 <= float(delivery_retry_backoff) <= 3600.0):
+            raise ValueError("delivery_retry_backoff must be between 0 and 3600 seconds")
         with self._lock:
             cur = self._conn.execute(
                 """INSERT INTO tasks(name, prompt, schedule_type, schedule_expr, next_run_at, status,
                                      created_at, notify, webhook_enabled, webhook_token_hash, webhook_token_last4,
-                                     delivery_channel, delivery_target, missed_policy, missed_grace_seconds)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                     delivery_channel, delivery_target, missed_policy, missed_grace_seconds,
+                                     delivery_max_attempts, delivery_retry_backoff)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (name.strip() or "Task", prompt.strip(), schedule_type, str(schedule_expr or ""), next_run,
                  "active", now, int(notify), int(hook_enabled), hook_hash, hook_last4,
-                 delivery_channel, delivery_target, missed_policy, missed_grace_seconds),
+                 delivery_channel, delivery_target, missed_policy, missed_grace_seconds,
+                 delivery_max_attempts, float(delivery_retry_backoff)),
             )
             self._conn.commit()
             return self.get_task(int(cur.lastrowid))  # type: ignore[return-value]
@@ -287,6 +318,8 @@ class SchedulerStore:
         delivery_target = task.delivery_target
         missed_policy = task.missed_policy
         missed_grace = task.missed_grace_seconds
+        delivery_max_attempts = task.delivery_max_attempts
+        delivery_retry_backoff = task.delivery_retry_backoff
         recompute = False
         if "name" in fields and fields["name"] is not None:
             if not isinstance(fields["name"], str):
@@ -353,6 +386,16 @@ class SchedulerStore:
             if isinstance(val, bool) or not isinstance(val, int) or not (0 <= val <= 86400):
                 raise ValueError("missed_grace_seconds must be between 0 and 86400")
             missed_grace = val
+        if "delivery_max_attempts" in fields and fields["delivery_max_attempts"] is not None:
+            val = fields["delivery_max_attempts"]
+            if isinstance(val, bool) or not isinstance(val, int) or not (1 <= val <= 10):
+                raise ValueError("delivery_max_attempts must be between 1 and 10")
+            delivery_max_attempts = val
+        if "delivery_retry_backoff" in fields and fields["delivery_retry_backoff"] is not None:
+            val = fields["delivery_retry_backoff"]
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not (0.0 <= float(val) <= 3600.0):
+                raise ValueError("delivery_retry_backoff must be between 0 and 3600 seconds")
+            delivery_retry_backoff = float(val)
         err = validate_schedule(schedule_type, schedule_expr)
         if err:
             raise ValueError(err)
@@ -368,10 +411,12 @@ class SchedulerStore:
             self._conn.execute(
                 """UPDATE tasks SET name=?, prompt=?, schedule_type=?, schedule_expr=?, next_run_at=?,
                                     notify=?, webhook_enabled=?, webhook_token_hash=?, webhook_token_last4=?,
-                                    delivery_channel=?, delivery_target=?, missed_policy=?, missed_grace_seconds=?
+                                    delivery_channel=?, delivery_target=?, missed_policy=?, missed_grace_seconds=?,
+                                    delivery_max_attempts=?, delivery_retry_backoff=?
                    WHERE id=?""",
                 (name, prompt, schedule_type, schedule_expr, next_run, int(notify), int(webhook_enabled),
-                 token_hash, token_last4, delivery_channel, delivery_target, missed_policy, missed_grace, task_id),
+                 token_hash, token_last4, delivery_channel, delivery_target, missed_policy, missed_grace,
+                 delivery_max_attempts, delivery_retry_backoff, task_id),
             )
             self._conn.commit()
         return self.get_task(task_id)
@@ -523,14 +568,17 @@ class SchedulerStore:
             self._conn.commit()
 
     # -- delivery ledger -----------------------------------------------------
-    def claim_delivery(self, run_id: int, task_id: int, channel: str, target: str) -> int | None:
+    def claim_delivery(self, run_id: int, task_id: int, channel: str, target: str, *,
+                       max_attempts: int = 3) -> int | None:
         """Atomically claim one delivery per (run, channel, target); None if already claimed."""
         now = time.time()
         with self._lock:
             cur = self._conn.execute(
-                """INSERT OR IGNORE INTO deliveries(run_id, task_id, channel, target, status, attempts, created_at)
-                   VALUES (?,?,?,?,'pending',1,?)""",
-                (int(run_id), int(task_id), str(channel or ""), str(target or ""), now),
+                """INSERT OR IGNORE INTO deliveries(run_id, task_id, channel, target, status, attempts,
+                                                     max_attempts, created_at)
+                   VALUES (?,?,?,?,'pending',1,?,?)""",
+                (int(run_id), int(task_id), str(channel or ""), str(target or ""),
+                 max(1, min(10, int(max_attempts or 3))), now),
             )
             self._conn.commit()
             if cur.rowcount != 1:
@@ -540,10 +588,69 @@ class SchedulerStore:
     def finish_delivery(self, delivery_id: int, ok: bool, error: str = "") -> None:
         with self._lock:
             self._conn.execute(
-                "UPDATE deliveries SET status=?, error=?, finished_at=? WHERE id=?",
+                "UPDATE deliveries SET status=?, error=?, finished_at=?, next_retry_at=NULL WHERE id=?",
                 ("delivered" if ok else "failed", str(error or "")[:500], time.time(), int(delivery_id)),
             )
             self._conn.commit()
+
+    def get_delivery(self, delivery_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM deliveries WHERE id=?", (int(delivery_id),)).fetchone()
+            return dict(row) if row else None
+
+    def record_delivery_failure(self, delivery_id: int, error: str, *, now: float | None = None,
+                                backoff: float = 30.0) -> dict[str, Any] | None:
+        ts = float(now if now is not None else time.time())
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM deliveries WHERE id=?", (int(delivery_id),)).fetchone()
+            if row is None:
+                return None
+            attempts = int(row["attempts"] or 1)
+            max_attempts = int(row["max_attempts"] or 3)
+            if attempts >= max_attempts:
+                self._conn.execute(
+                    "UPDATE deliveries SET status='failed', error=?, finished_at=?, next_retry_at=NULL WHERE id=?",
+                    (str(error or "")[:500], ts, int(delivery_id)),
+                )
+            else:
+                delay = max(0.0, min(3600.0, float(backoff or 0.0) * (2 ** (attempts - 1))))
+                self._conn.execute(
+                    "UPDATE deliveries SET status='retrying', attempts=attempts+1, error=?, "
+                    "next_retry_at=?, finished_at=NULL WHERE id=?",
+                    (str(error or "")[:500], ts + delay, int(delivery_id)),
+                )
+            self._conn.commit()
+            out = self._conn.execute("SELECT * FROM deliveries WHERE id=?", (int(delivery_id),)).fetchone()
+            return dict(out) if out else None
+
+    def due_deliveries(self, now: float | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        ts = float(now if now is not None else time.time())
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT * FROM deliveries
+                   WHERE status='retrying' AND next_retry_at IS NOT NULL AND next_retry_at <= ?
+                     AND attempts <= max_attempts
+                   ORDER BY next_retry_at ASC LIMIT ?""",
+                (ts, max(1, min(200, int(limit or 50)))),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def claim_retry_delivery(self, delivery_id: int, now: float | None = None) -> bool:
+        ts = float(now if now is not None else time.time())
+        with self._lock:
+            cur = self._conn.execute(
+                """UPDATE deliveries SET status='sending'
+                   WHERE id=? AND status='retrying' AND next_retry_at IS NOT NULL
+                     AND next_retry_at <= ? AND attempts <= max_attempts""",
+                (int(delivery_id), ts),
+            )
+            self._conn.commit()
+            return cur.rowcount == 1
+
+    def get_run(self, run_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM runs WHERE id=?", (int(run_id),)).fetchone()
+            return dict(row) if row else None
 
     def list_deliveries(self, *, task_id: int | None = None, run_id: int | None = None,
                         limit: int = 100) -> list[dict[str, Any]]:

@@ -362,3 +362,45 @@ class TranscribeAudioTool(_MediaBase):
         if not text:
             return ToolResult(ok=False, error="stt provider returned empty transcript")
         return ToolResult(ok=True, output=text, metadata={"text": text, "model": cfg["model"], "mime": mime})
+
+
+def stt_configured(settings: Any) -> bool:
+    cfg, err = _require_config(settings, "stt")
+    return cfg is not None and not err
+
+
+async def transcribe_audio_bytes(settings: Any, raw: bytes, filename: str = "voice.ogg",
+                                 mime: str = "audio/ogg", language: str = "") -> dict[str, Any]:
+    """Transcribe raw audio bytes through the configured OpenAI-compatible STT endpoint."""
+    cfg, err = _require_config(settings, "stt")
+    if cfg is None:
+        return {"ok": False, "error": err, "text": ""}
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        return {"ok": False, "error": "audio file is empty", "text": ""}
+    if len(raw) > MAX_AUDIO_INPUT_BYTES:
+        return {"ok": False, "error": "audio file is too large (max 25 MB)", "text": ""}
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", str(filename or "voice.ogg"))[:120] or "voice.ogg"
+    mime = str(mime or cfg.get("mime") or mimetypes.guess_type(safe_name)[0] or "application/octet-stream")
+    data = {"model": cfg["model"]}
+    lang = str(language or cfg.get("language") or "").strip()[:16]
+    if lang:
+        data["language"] = lang
+    headers = {"Authorization": f"Bearer {cfg['api_key']}"}
+    try:
+        async with _client(float(cfg["timeout"])) as client:
+            resp = await client.post(f"{cfg['base_url']}/audio/transcriptions", headers=headers,
+                                     data=data, files={"file": (safe_name, bytes(raw), mime)})
+            if resp.status_code >= 400:
+                return {"ok": False, "error": _redact(f"stt provider error {resp.status_code}: {resp.text[:200]}", cfg), "text": ""}
+            try:
+                payload = resp.json()
+            except Exception:
+                return {"ok": False, "error": "stt provider returned invalid JSON", "text": ""}
+    except httpx.TimeoutException:
+        return {"ok": False, "error": "stt provider timed out", "text": ""}
+    except httpx.HTTPError as exc:
+        return {"ok": False, "error": _redact(f"stt provider network error ({type(exc).__name__})", cfg), "text": ""}
+    text = str(payload.get("text") or "").strip() if isinstance(payload, dict) else ""
+    if not text:
+        return {"ok": False, "error": "stt provider returned empty transcript", "text": ""}
+    return {"ok": True, "text": text, "error": None}

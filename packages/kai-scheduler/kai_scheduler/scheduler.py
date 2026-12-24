@@ -103,6 +103,12 @@ class Scheduler:
                 count += 1
             finally:
                 self._running_ids.discard(task.id)
+        try:
+            await self._retry_due_deliveries(now)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("scheduler delivery retry pass failed")
         return count
 
     async def run_task(self, task: TaskRow, now: float | None = None) -> dict[str, Any]:
@@ -157,7 +163,9 @@ class Scheduler:
         channel = str(getattr(task, "delivery_channel", "") or "").strip()
         if channel and status == "success" and self.on_deliver is not None:
             target = str(getattr(task, "delivery_target", "") or "").strip()
-            delivery_id = self.store.claim_delivery(run_id, task.id, channel, target)
+            max_attempts = int(getattr(task, "delivery_max_attempts", 3) or 3)
+            backoff = float(getattr(task, "delivery_retry_backoff", 30.0) or 0.0)
+            delivery_id = self.store.claim_delivery(run_id, task.id, channel, target, max_attempts=max_attempts)
             if delivery_id is not None:
                 ok, err = False, ""
                 try:
@@ -169,9 +177,47 @@ class Scheduler:
                         ok, err = bool(res), ("" if res else "delivery failed")
                 except Exception as exc:
                     ok, err = False, f"delivery failed ({type(exc).__name__})"
-                self.store.finish_delivery(delivery_id, ok, err)
+                if ok:
+                    self.store.finish_delivery(delivery_id, True, "")
+                else:
+                    self.store.record_delivery_failure(delivery_id, err, now=finished, backoff=backoff)
                 record["delivery"] = {"channel": channel, "target": target, "ok": ok, "error": err or None}
         return record
+
+    async def _retry_due_deliveries(self, now: float) -> int:
+        if self.on_deliver is None:
+            return 0
+        count = 0
+        for row in self.store.due_deliveries(now):
+            did = int(row["id"])
+            if not self.store.claim_retry_delivery(did, now):
+                continue
+            task = self.store.get_task(int(row["task_id"]))
+            if task is None:
+                self.store.record_delivery_failure(did, "task no longer exists", now=now, backoff=0.0)
+                continue
+            run = self.store.get_run(int(row["run_id"])) or {}
+            record = {"id": int(row["run_id"]), "task_id": task.id, "task_name": task.name,
+                      "status": run.get("status", "success"), "output": run.get("output", ""),
+                      "error": run.get("error", ""), "started_at": run.get("started_at"),
+                      "finished_at": run.get("finished_at")}
+            ok, err = False, ""
+            try:
+                res = await self.on_deliver(task, record)
+                if isinstance(res, dict):
+                    ok = bool(res.get("ok"))
+                    err = str(res.get("error") or ("delivery failed" if not ok else ""))
+                else:
+                    ok, err = bool(res), ("" if res else "delivery failed")
+            except Exception as exc:
+                ok, err = False, f"delivery failed ({type(exc).__name__})"
+            if ok:
+                self.store.finish_delivery(did, True, "")
+            else:
+                self.store.record_delivery_failure(did, err, now=now,
+                                                    backoff=float(getattr(task, "delivery_retry_backoff", 30.0) or 0.0))
+            count += 1
+        return count
 
     def _finalize(self, task: TaskRow, *, prior_status: str, finished: float, status: str) -> None:
         if task.schedule_type == "webhook":
