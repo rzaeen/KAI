@@ -40,6 +40,7 @@ _EXCLUDED_NOTE = [
     "telegram.json (tokens are never copied)",
     "providers.json (provider API keys are never copied)",
     "mcp.json headers and env values (stripped)",
+    "settings.json user profile provider API key (stripped)",
 ]
 
 
@@ -106,6 +107,23 @@ def _validate_json_config(name: str, raw: bytes) -> bytes:
     if not isinstance(parsed, dict):
         raise BackupError(f"{name} must contain a JSON object")
     return raw
+
+
+def _sanitize_settings(raw: bytes) -> bytes:
+    """Validate settings JSON and strip nested secret values (e.g. profile API key)."""
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except Exception:
+        raise BackupError("settings.json is not valid JSON") from None
+    if not isinstance(parsed, dict):
+        raise BackupError("settings.json must contain a JSON object")
+    data = dict(parsed)
+    profile = data.get("user_profile_provider")
+    if isinstance(profile, dict):
+        cleaned = dict(profile)
+        cleaned["api_key"] = ""
+        data["user_profile_provider"] = cleaned
+    return json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def _snapshot_database(src: Path, dest: Path) -> None:
@@ -269,7 +287,7 @@ def create_backup(data_dir: str | Path, archive_path: str | Path) -> dict[str, A
 
             settings_path = source_dir / "settings.json"
             if settings_path.exists() and settings_path.is_file():
-                raw = _validate_json_config("settings.json", settings_path.read_bytes())
+                raw = _sanitize_settings(settings_path.read_bytes())
             else:
                 # Keep the backup self-contained even on a fresh data directory.
                 from .container import DEFAULT_SETTINGS

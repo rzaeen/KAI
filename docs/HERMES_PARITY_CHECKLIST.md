@@ -16,25 +16,25 @@
 - [ ] Natural-language cron creation (NOT_STARTED)
 
 ## ب. التعلّم والذاكرة
-- [ ] Autonomous skill creation after complex tasks with approval (NOT_STARTED)
-- [ ] Skill self-improvement during use (NOT_STARTED)
-- [ ] Periodic memory nudges (NOT_STARTED)
-- [ ] LLM session summarization for cross-session recall (NOT_STARTED)
-- [ ] Optional Honcho-style user profile provider (NOT_STARTED)
-- [ ] Cross-session recall with summaries (NOT_STARTED)
+- [x] Autonomous skill creation after complex tasks with approval (TESTED — pending review queue; explicit approval installs; no auto-activation)
+- [x] Skill self-improvement during use (TESTED — improvement draft in review queue; active skill untouched until explicit decision)
+- [x] Periodic memory nudges (TESTED — persisted interval + memory_nudge event)
+- [x] LLM session summarization for cross-session recall (TESTED — opt-in session_summaries setting + searchable summaries)
+- [x] Optional Honcho-style user profile provider (TESTED — disabled by default, HTTP client + API status/test, no key leaks)
+- [x] Cross-session recall with summaries (TESTED — summary items in recall pack; same-session excluded)
 
 ## ج. السياق والموثوقية
-- [ ] LLM context compression + checkpoints (NOT_STARTED)
+- [x] LLM context compression + checkpoints (TESTED — settings, checkpoint persistence, safe trim fallback on failure)
 - [ ] Prompt cache planning (NOT_STARTED)
-- [ ] Rate-limit backoff + automatic model fallback (NOT_STARTED)
-- [ ] Key rotation across configured provider keys (NOT_STARTED)
+- [x] Rate-limit backoff + automatic model fallback (TESTED — 429/5xx backoff and provider:model fallback chain)
+- [x] Key rotation across configured provider keys (TESTED — multi-key rotation on 401/403/429/5xx, last4-only status)
 - [ ] Turn retry receipts (NOT_STARTED)
 
 ## د. الوكلاء الفرعيون
-- [ ] Per-subagent provider/model/limits (NOT_STARTED)
-- [ ] Auto-resume and effect fence (NOT_STARTED)
-- [ ] Batch trajectory generation + trajectory compression for training (NOT_STARTED)
-- [ ] Python RPC tool scripts / zero-context-cost turns (NOT_STARTED)
+- [x] Per-subagent provider/model/limits (TESTED — subagent_profiles provider/model/budgets persisted)
+- [x] Auto-resume and effect fence (TESTED — persisted subagent run, fence prevents duplicate side effects, crash recovery)
+- [x] Batch trajectory generation + trajectory compression for training (TESTED — JSONL/.jsonl.gz in data_dir/trajectories, redacted)
+- [x] Python RPC tool scripts / zero-context-cost turns (TESTED — isolated Python RPC script runner + JSON-RPC stdio CLI/module; zero-context tool turn not integrated)
 - [ ] Mid-turn interrupt-and-redirect (NOT_STARTED)
 
 ## هـ. بيئات التشغيل
@@ -60,10 +60,10 @@
 - [ ] Auto-update check/download integration (check only today) (NOT_STARTED)
 - [ ] Code signing/notarization guidance (NOT_STARTED)
 - [ ] Plugin SDK with install/enable/disable (NOT_STARTED)
-- [ ] Importers from OpenClaw/Claude/Codex/Cursor (NOT_STARTED)
+- [x] Importers from OpenClaw/Claude/Codex/Cursor (TESTED — read-only preview, confirm:true apply, no secret copying, dedupe)
 - [ ] `hermes`-equivalent provider catalog: Nous Portal and many providers (NOT_STARTED)
-- [ ] `/insights [--days N]` usage/cost analytics (NOT_STARTED)
-- [ ] Approval leases and DM pairing (NOT_STARTED)
+- [x] `/insights [--days N]` usage/cost analytics (TESTED — GET /api/insights exact shape + CLI/TUI command)
+- [x] Approval leases and DM pairing (TESTED — revocable/wildcard/session leases enforced by PermissionEngine; hashed single-use pairing codes + Telegram /pair)
 
 ## قرارات ثابتة
 - العربية RTL أولاً، Lucide فقط بلا إيموجي، لا مفاتيح/أسرار في المخرجات.

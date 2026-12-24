@@ -8,6 +8,8 @@ from .error_policy import (
     is_local_exception,
     is_retryable_provider_error,
 )
+from .compression import CompressionError, llm_summarize, plan_compression
+from .effect_fence import EffectFence, fence_from_json
 from .migrations import (
     MIGRATION_TABLE,
     Migration,
@@ -41,6 +43,7 @@ from .errors import (
     ToolNotFound,
 )
 from .permissions import ApprovalRequest, PermissionDecision, PermissionEngine
+from .user_profile import UserProfileClient, UserProfileError
 from .pricing import estimate_cost, validate_model_prices
 from .prompt import (
     KAI_IDENTITY,
@@ -93,6 +96,8 @@ __all__ = [
     "build_system_prompt", "ModelRouter", "Tool", "ToolContext",
     "RouteDecision", "SkillCandidate", "SkillRouter", "normalize_arabic", "route_skills", "tokenize",
     "TASK_CLASSES", "TaskRouteDecision", "TaskRouter", "classify", "classify_text",
+    "CompressionError", "llm_summarize", "plan_compression",
+    "EffectFence", "fence_from_json", "UserProfileClient", "UserProfileError",
     "MIGRATION_TABLE", "Migration", "MigrationError", "applied_migrations", "apply_migrations",
     "ensure_migrations_table", "get_schema_version", "schema_version", "table_exists",
     "EVIDENCE_KINDS", "VERIFICATION_KINDS", "RUN_STATUSES", "EvidenceEntry", "EvidenceLedger",

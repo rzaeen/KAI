@@ -266,12 +266,109 @@ class MemoryStore:
                 """
             )
 
+        def feature_tables(conn: sqlite3.Connection) -> None:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS context_checkpoints (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    summary TEXT NOT NULL DEFAULT '',
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    through_message_id INTEGER,
+                    tokens_before INTEGER NOT NULL DEFAULT 0,
+                    tokens_after INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'compressed',
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_context_checkpoints_session
+                    ON context_checkpoints(session_id, id);
+                CREATE TABLE IF NOT EXISTS skill_drafts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    base_skill TEXT NOT NULL DEFAULT '',
+                    kind TEXT NOT NULL DEFAULT 'new',
+                    description TEXT NOT NULL DEFAULT '',
+                    instructions TEXT NOT NULL DEFAULT '',
+                    tags TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'pending'
+                        CHECK (status IN ('pending','approved','refused')),
+                    source_session_id TEXT NOT NULL DEFAULT '',
+                    source_run_id TEXT NOT NULL DEFAULT '',
+                    reason TEXT NOT NULL DEFAULT '',
+                    reviewer TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    decided_at REAL
+                );
+                CREATE INDEX IF NOT EXISTS idx_skill_drafts_status ON skill_drafts(status);
+                CREATE TABLE IF NOT EXISTS tool_usage (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL DEFAULT '',
+                    tool TEXT NOT NULL,
+                    ok INTEGER NOT NULL DEFAULT 1,
+                    created_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_tool_usage_created ON tool_usage(created_at);
+                CREATE TABLE IF NOT EXISTS approval_leases (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tool TEXT NOT NULL DEFAULT '*',
+                    session_id TEXT NOT NULL DEFAULT '*',
+                    level TEXT NOT NULL DEFAULT 'write',
+                    reason TEXT NOT NULL DEFAULT '',
+                    created_by TEXT NOT NULL DEFAULT 'user',
+                    created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL,
+                    revoked_at REAL
+                );
+                CREATE INDEX IF NOT EXISTS idx_approval_leases_active
+                    ON approval_leases(revoked_at, expires_at);
+                CREATE TABLE IF NOT EXISTS learning_state (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL DEFAULT '',
+                    updated_at REAL NOT NULL
+                );
+                """
+            )
+            # Extend existing summaries table safely for cross-session recall.
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(summaries)").fetchall()}
+            for col, ddl in (
+                ("title", "TEXT NOT NULL DEFAULT ''"),
+                ("message_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("model", "TEXT NOT NULL DEFAULT ''"),
+                ("provider", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE summaries ADD COLUMN {col} {ddl}")
+            conn.executescript(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS summaries_fts USING fts5(content, session_id UNINDEXED, tokenize='unicode61');
+                CREATE TRIGGER IF NOT EXISTS summaries_ai AFTER INSERT ON summaries BEGIN
+                    INSERT INTO summaries_fts(rowid, content, session_id) VALUES (new.id, new.content, new.session_id);
+                END;
+                CREATE TRIGGER IF NOT EXISTS summaries_ad AFTER DELETE ON summaries BEGIN
+                    DELETE FROM summaries_fts WHERE rowid = old.id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS summaries_au AFTER UPDATE ON summaries BEGIN
+                    DELETE FROM summaries_fts WHERE rowid = old.id;
+                    INSERT INTO summaries_fts(rowid, content, session_id) VALUES (new.id, new.content, new.session_id);
+                END;
+                """
+            )
+            # Safe one-time/rebuild population for pre-existing summaries rows.
+            try:
+                conn.execute(
+                    "INSERT OR REPLACE INTO summaries_fts(rowid, content, session_id) "
+                    "SELECT id, content, session_id FROM summaries"
+                )
+            except Exception:
+                pass
+
         apply_migrations(
             self._conn,
             [
                 Migration(1, "baseline_schema", baseline),
                 Migration(2, "legacy_columns", legacy_columns),
                 Migration(3, "session_evidence", evidence_table),
+                Migration(4, "reliability_learning_tables", feature_tables),
             ],
         )
 
@@ -322,6 +419,8 @@ class MemoryStore:
             cur = self._conn.execute("DELETE FROM sessions WHERE id=?", (session_id,))
             self._conn.execute("DELETE FROM summaries WHERE session_id=?", (session_id,))
             self._conn.execute("DELETE FROM session_evidence WHERE session_id=?", (session_id,))
+            self._conn.execute("DELETE FROM context_checkpoints WHERE session_id=?", (session_id,))
+            self._conn.execute("DELETE FROM summaries WHERE session_id=?", (session_id,))
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -890,12 +989,22 @@ class MemoryStore:
 
     # -- summaries -----------------------------------------------------------
     def add_summary(self, session_id: str, content: str) -> int:
-        if contains_secret(content):
-            raise ValueError("refusing to store a secret in a summary")
+        return self.add_session_summary(session_id, content)
+
+    def add_session_summary(self, session_id: str, content: str, *, title: str = "",
+                            message_count: int = 0, model: str = "", provider: str = "") -> int:
+        raw_text = str(content or "").strip()
+        if contains_secret(raw_text):
+            raise MemoryValidationError("refusing to store a secret in a session summary")
+        text = redact_secrets(raw_text)[:6000]
+        if not text:
+            raise ValueError("summary content is empty")
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO summaries(session_id, content, created_at) VALUES (?,?,?)",
-                (session_id, content, time.time()),
+                """INSERT INTO summaries(session_id, content, created_at, title, message_count, model, provider)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (str(session_id or ""), text, time.time(), str(title or "")[:200],
+                 max(0, int(message_count or 0)), str(model or "")[:200], str(provider or "")[:100]),
             )
             self._conn.commit()
             return int(cur.lastrowid)
@@ -903,16 +1012,246 @@ class MemoryStore:
     def list_summaries(self, session_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
             if session_id:
-                rows = self._conn.execute("SELECT * FROM summaries WHERE session_id=? ORDER BY id DESC", (session_id,)).fetchall()
+                rows = self._conn.execute(
+                    "SELECT * FROM summaries WHERE session_id=? ORDER BY id DESC", (session_id,)
+                ).fetchall()
             else:
                 rows = self._conn.execute("SELECT * FROM summaries ORDER BY id DESC").fetchall()
             return [dict(r) for r in rows]
+
+    def list_session_summaries(self, session_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        rows = self.list_summaries(session_id)
+        return rows[:max(1, min(200, int(limit or 50)))]
+
+    def search_summaries(self, query: str, limit: int = 5, *,
+                         exclude_session_id: str | None = None) -> list[dict[str, Any]]:
+        q = _fts_query(query)
+        terms = re.findall(r"\w+", query or "", flags=re.UNICODE)
+        if not q:
+            return []
+        limit = max(1, min(50, int(limit or 5)))
+        with self._lock:
+            rows: list[sqlite3.Row] = []
+            try:
+                sql = ("SELECT s.*, s.title AS summary_title, COALESCE(s.title, '') AS title "
+                       "FROM summaries_fts f JOIN summaries s ON s.id = f.rowid "
+                       "WHERE summaries_fts MATCH ?")
+                params: list[Any] = [q]
+                if exclude_session_id:
+                    sql += " AND s.session_id != ?"
+                    params.append(str(exclude_session_id))
+                sql += " ORDER BY rank LIMIT ?"
+                params.append(limit * 2)
+                rows = self._conn.execute(sql, params).fetchall()
+                if not rows and len(terms) > 1:
+                    or_q = " OR ".join(f'"{t}"' for t in terms)
+                    rows = self._conn.execute(sql, [or_q] + params[1:]).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+            if not rows and terms:
+                where = " AND ".join("s.content LIKE ? ESCAPE '\\'" for _ in terms)
+                params = [_like_pattern(t) for t in terms]
+                sql = f"SELECT s.* FROM summaries s WHERE {where}"
+                if exclude_session_id:
+                    sql += " AND s.session_id != ?"
+                    params.append(str(exclude_session_id))
+                sql += " ORDER BY s.created_at DESC, s.id DESC LIMIT ?"
+                params.append(limit * 2)
+                rows = self._conn.execute(sql, params).fetchall()
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for row in rows:
+            item = dict(row)
+            sid = str(item.get("session_id") or "")
+            if exclude_session_id and sid == exclude_session_id:
+                continue
+            key = re.sub(r"\s+", " ", str(item.get("content") or "").strip()).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(item)
+            if len(out) >= limit:
+                break
+        return out
 
     def delete_summary(self, summary_id: int) -> bool:
         with self._lock:
             cur = self._conn.execute("DELETE FROM summaries WHERE id=?", (summary_id,))
             self._conn.commit()
             return cur.rowcount > 0
+
+    # -- context compression checkpoints ------------------------------------
+    def save_context_checkpoint(self, session_id: str, summary: str, *,
+                                message_count: int = 0,
+                                through_message_id: int | None = None,
+                                tokens_before: int = 0, tokens_after: int = 0,
+                                status: str = "compressed") -> int:
+        text = redact_secrets(str(summary or "").strip())[:4000]
+        with self._lock:
+            cur = self._conn.execute(
+                """INSERT INTO context_checkpoints(session_id, summary, message_count,
+                                                   through_message_id, tokens_before, tokens_after,
+                                                   status, created_at)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (str(session_id or ""), text, max(0, int(message_count or 0)),
+                 through_message_id, max(0, int(tokens_before or 0)),
+                 max(0, int(tokens_after or 0)), str(status or "compressed")[:32], time.time()),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def latest_context_checkpoint(self, session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM context_checkpoints WHERE session_id=? ORDER BY id DESC LIMIT 1",
+                (str(session_id or ""),),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def list_context_checkpoints(self, session_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM context_checkpoints WHERE session_id=? ORDER BY id DESC LIMIT ?",
+                (str(session_id or ""), max(1, min(100, int(limit or 20)))),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    # -- learning loop: skill drafts & nudges --------------------------------
+    def propose_skill_draft(self, name: str, *, base_skill: str = "", kind: str = "new",
+                            description: str = "", instructions: str = "", tags: str = "",
+                            source_session_id: str = "", source_run_id: str = "",
+                            reason: str = "") -> dict[str, Any]:
+        clean_name = str(name or "").strip()[:80]
+        if not clean_name:
+            raise MemoryValidationError("skill draft name is required")
+        clean_kind = str(kind or "new").strip().lower()
+        if clean_kind not in ("new", "improvement"):
+            raise MemoryValidationError("skill draft kind must be new or improvement")
+        clean_desc = redact_secrets(str(description or "").strip())[:500]
+        clean_instr = redact_secrets(str(instructions or "").strip())[:20000]
+        clean_reason = self._clean_reason(reason, default="")
+        now = time.time()
+        with self._lock:
+            # Avoid duplicate pending drafts for the same base skill/session.
+            existing = self._conn.execute(
+                """SELECT * FROM skill_drafts WHERE status='pending' AND name=? AND base_skill=?
+                   AND source_session_id=? ORDER BY id DESC LIMIT 1""",
+                (clean_name, str(base_skill or "")[:80], str(source_session_id or "")[:200]),
+            ).fetchone()
+            if existing is not None:
+                return dict(existing)
+            cur = self._conn.execute(
+                """INSERT INTO skill_drafts(name, base_skill, kind, description, instructions, tags,
+                                             status, source_session_id, source_run_id, reason, reviewer,
+                                             created_at, decided_at)
+                   VALUES (?,?,?,?,?,?,'pending',?,?,?,'',?,NULL)""",
+                (clean_name, str(base_skill or "")[:80], clean_kind, clean_desc, clean_instr,
+                 str(tags or "")[:200], str(source_session_id or "")[:200],
+                 str(source_run_id or "")[:100], clean_reason, now),
+            )
+            self._conn.commit()
+            did = int(cur.lastrowid)
+        return self.get_skill_draft(did) or {}
+
+    def get_skill_draft(self, draft_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM skill_drafts WHERE id=?", (int(draft_id),)).fetchone()
+            return dict(row) if row else None
+
+    def list_skill_drafts(self, status: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            if status is not None and str(status).strip():
+                dec = str(status).strip().lower()
+                if dec not in ("pending", "approved", "refused"):
+                    raise MemoryValidationError("status must be pending, approved or refused")
+                rows = self._conn.execute(
+                    "SELECT * FROM skill_drafts WHERE status=? ORDER BY id DESC", (dec,)
+                ).fetchall()
+            else:
+                rows = self._conn.execute("SELECT * FROM skill_drafts ORDER BY id DESC").fetchall()
+            return [dict(r) for r in rows]
+
+    def decide_skill_draft(self, draft_id: int, decision: str, *, reviewer: str = "user",
+                           reason: str = "") -> dict[str, Any] | None:
+        dec = str(decision or "").strip().lower()
+        if dec not in ("approved", "refused"):
+            raise MemoryValidationError("decision must be approved or refused")
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM skill_drafts WHERE id=?", (int(draft_id),)).fetchone()
+            if row is None:
+                return None
+            if str(row["status"]) != "pending":
+                raise MemoryReviewConflict(f"skill draft '{draft_id}' is already {row['status']}")
+            note = redact_secrets(str(reason or "").strip())[:500] or str(row["reason"] or "")
+            self._conn.execute(
+                "UPDATE skill_drafts SET status=?, reviewer=?, reason=?, decided_at=? WHERE id=?",
+                (dec, str(reviewer or "user")[:100], note, time.time(), int(draft_id)),
+            )
+            self._conn.commit()
+        return self.get_skill_draft(draft_id)
+
+    # -- learning state / nudges --------------------------------------------
+    def get_learning_state(self, key: str, default: str = "") -> str:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM learning_state WHERE key=?", (str(key),)).fetchone()
+            return str(row["value"]) if row else default
+
+    def set_learning_state(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._conn.execute(
+                """INSERT INTO learning_state(key, value, updated_at) VALUES (?,?,?)
+                   ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at""",
+                (str(key), str(value), time.time()),
+            )
+            self._conn.commit()
+
+    # -- tool usage analytics ------------------------------------------------
+    def record_tool_call(self, session_id: str, tool: str, ok: bool = True,
+                         created_at: float | None = None) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO tool_usage(session_id, tool, ok, created_at) VALUES (?,?,?,?)",
+                (str(session_id or "")[:200], str(tool or "unknown")[:120], 1 if ok else 0,
+                 float(created_at if created_at is not None else time.time())),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def tool_usage_summary(self, *, since: float | None = None) -> list[dict[str, Any]]:
+        where = " WHERE created_at >= ?" if since is not None else ""
+        params = [float(since)] if since is not None else []
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT tool, COUNT(*) AS calls FROM tool_usage{where} GROUP BY tool ORDER BY calls DESC, tool ASC",
+                params,
+            ).fetchall()
+        out = [{"tool": str(r["tool"]), "calls": int(r["calls"])} for r in rows]
+        if out:
+            return out
+        # Fallback for older databases: derive tool sources from persisted evidence.
+        try:
+            with self._lock:
+                ev_where = " WHERE created_at >= ?" if since is not None else ""
+                ev_rows = self._conn.execute(
+                    f"SELECT entries FROM session_evidence{ev_where}", params
+                ).fetchall()
+            counts: dict[str, int] = {}
+            for row in ev_rows:
+                try:
+                    entries = json.loads(row["entries"] or "[]")
+                except Exception:
+                    entries = []
+                for entry in entries if isinstance(entries, list) else []:
+                    if not isinstance(entry, dict):
+                        continue
+                    if str(entry.get("kind") or "") not in ("tool_result", "command_exit", "test_summary"):
+                        continue
+                    source = str(entry.get("source") or "").strip()
+                    if source:
+                        counts[source] = counts.get(source, 0) + 1
+            return [{"tool": k, "calls": v} for k, v in sorted(counts.items(), key=lambda x: (-x[1], x[0]))]
+        except Exception:
+            return []
 
     def stats(self) -> dict[str, int]:
         with self._lock:

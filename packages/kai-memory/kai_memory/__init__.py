@@ -20,6 +20,8 @@ from .export import (
     sanitize_tool_calls,
     validate_import_payload,
 )
+from .leases import ApprovalLeaseStore, LeaseError, LEASE_LEVELS, MAX_LEASE_TTL
+from .insights import ALLOWED_DAYS, compute_insights
 from .store import (
     DEFAULT_PROPOSAL_REASON,
     REVIEW_DECISIONS,
@@ -35,6 +37,8 @@ from .store import (
 
 __version__ = "0.2.0"
 __all__ = [
+    "ApprovalLeaseStore", "LeaseError", "LEASE_LEVELS", "MAX_LEASE_TTL",
+    "ALLOWED_DAYS", "compute_insights",
     "MemoryStore", "contains_secret", "redact_secrets", "redact_tool_arguments",
     "MEMORY_SCOPES", "REVIEW_DECISIONS", "DEFAULT_PROPOSAL_REASON",
     "MemoryValidationError", "MemoryReviewNotFound", "MemoryReviewConflict", "normalize_memory_scope",

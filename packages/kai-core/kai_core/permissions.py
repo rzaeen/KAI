@@ -89,6 +89,7 @@ class PermissionEngine:
     approval_callback: ApprovalCallback | None = None
     audit: list[AuditEntry] = field(default_factory=list)
     allow_dangerous: bool = False
+    lease_store: Any | None = None
 
     def level_for(self, tool: Any, args: dict[str, Any]) -> str:
         fn = getattr(tool, "permission_for", None)
@@ -129,6 +130,18 @@ class PermissionEngine:
         if level == "read" or level in self.auto_approve:
             self.audit.append(AuditEntry(time.time(), name, level, "allowed", "auto"))
             return PermissionDecision(True, False, level, "auto")
+
+        # Temporary, revocable approval leases apply only to write/execute.
+        if level in ("write", "execute") and self.lease_store is not None:
+            checker = getattr(self.lease_store, "is_allowed", None)
+            if callable(checker):
+                try:
+                    leased = bool(checker(name, session_id, level))
+                except Exception:
+                    leased = False
+                if leased:
+                    self.audit.append(AuditEntry(time.time(), name, level, "allowed", "lease"))
+                    return PermissionDecision(True, False, level, "lease")
 
         if self.approval_callback is None:
             # Headless mode without an approver: fail closed for anything beyond read.

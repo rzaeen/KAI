@@ -99,6 +99,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
     CommandSpec("/diff", "/diff", "فروقات git الحقيقية في مساحة العمل · Real git diff summary", "recovery"),
     CommandSpec("/save", "/save [json|md]", "تصدير الجلسة عبر مسار التصدير القائم · Export session through existing export path", "recovery"),
     CommandSpec("/usage", "/usage", "التوكنز والتكلفة الحقيقية من run_costs/usage · Real tokens/cost from run_costs/usage", "recovery"),
+    CommandSpec("/insights", "/insights [--days 7|30|90]", "تحليلات الاستخدام والتكلفة والأدوات · Usage/cost/tool analytics for 7/30/90 days", "recovery"),
     CommandSpec("/debug", "/debug", "فحص مختصر للحالة وdoctor · Concise status/doctor summary", "recovery"),
     CommandSpec("/version", "/version", "إصدار KAI · Show KAI version", "recovery"),
     CommandSpec("/update", "/update [--check]", "فحص التحديث فقط بلا تثبيت · Check updates only (no auto-install)", "recovery"),
@@ -2020,6 +2021,48 @@ class TuiController:
             )
         return "\n".join(lines)
 
+    def _command_insights(self, arg: str) -> str:
+        days = 7
+        tokens = [t for t in str(arg or "").replace("=", " ").split() if t]
+        try:
+            for i, tok in enumerate(tokens):
+                if tok == "--days" and i + 1 < len(tokens):
+                    days = int(tokens[i + 1])
+                elif tok.lstrip("+-").isdigit():
+                    days = int(tok)
+        except (TypeError, ValueError):
+            return "قيمة --days غير صالحة · Invalid --days value; use 7, 30 or 90."
+        if days not in (7, 30, 90):
+            return "الأيام المدعومة 7 أو 30 أو 90 فقط · days must be 7, 30 or 90."
+        memory = self._memory()
+        if memory is None:
+            return "لا توجد قاعدة بيانات ذاكرة · No memory store available."
+        try:
+            from kai_memory.insights import compute_insights
+            data = compute_insights(memory, days)
+        except Exception as exc:
+            return f"تعذر حساب التحليلات · Analytics failed ({type(exc).__name__})"
+        totals = data.get("totals") or {}
+        lines = [
+            f"التحليلات · Insights (آخر {data.get('days')} يوماً · last {data.get('days')} days)",
+            f"التشغيلات · Runs: {totals.get('runs', 0)} · الرموز · Tokens: {format_tokens(totals.get('tokens', 0))} "
+            f"(prompt {format_tokens(totals.get('prompt_tokens', 0))}, completion {format_tokens(totals.get('completion_tokens', 0))})",
+            f"التكلفة المعروفة · Known cost: ${float(totals.get('known_cost_usd', 0.0) or 0.0):.6f} · "
+            f"تشغيلات بلا سعر · Unknown cost runs: {totals.get('unknown_cost_runs', 0)}",
+        ]
+        by_model = data.get("by_model") or []
+        if by_model:
+            lines.append("حسب النموذج · By model:")
+            for item in by_model[:5]:
+                lines.append(
+                    f"  {item.get('model')}: runs={item.get('runs')} · tokens={format_tokens(item.get('tokens'))} · "
+                    f"${float(item.get('cost_usd', 0.0) or 0.0):.6f}"
+                )
+        by_tool = data.get("by_tool") or []
+        if by_tool:
+            lines.append("حسب الأداة · By tool: " + ", ".join(f"{t.get('tool')}={t.get('calls')}" for t in by_tool[:8]))
+        return "\n".join(lines)
+
     def _undo_turns(self, n: int) -> str:
         memory = self._memory()
         if memory is None:
@@ -3338,6 +3381,8 @@ class TuiController:
             output = self._command_save(arg)
         elif command == "/usage":
             output = self._command_usage()
+        elif command == "/insights":
+            output = self._command_insights(arg)
         elif command == "/debug":
             output = self._command_debug()
         elif command == "/version":

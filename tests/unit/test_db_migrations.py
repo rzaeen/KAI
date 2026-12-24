@@ -61,19 +61,19 @@ def test_core_migration_runner_is_idempotent_and_safe_on_failure():
 def test_fresh_stores_create_schema_migrations_idempotently(tmp_path):
     mem_path = tmp_path / "kai.db"
     m = MemoryStore(mem_path)
-    assert _versions(m) == [1, 2, 3] and get_schema_version(m._conn) == 3
+    assert _versions(m) == [1, 2, 3, 4] and get_schema_version(m._conn) == 4
     assert "session_evidence" in _table_names(m._conn)
     m.close()
     m2 = MemoryStore(mem_path)
-    assert _versions(m2) == [1, 2, 3]
+    assert _versions(m2) == [1, 2, 3, 4]
     m2.close()
 
     plan_path = tmp_path / "plans.db"
     p = PlanStore(plan_path)
-    assert _versions(p) == [1, 2]
+    assert _versions(p) == [1, 2, 3]
     p.close()
     p2 = PlanStore(plan_path)
-    assert _versions(p2) == [1, 2]
+    assert _versions(p2) == [1, 2, 3]
     p2.close()
 
     sched_path = tmp_path / "scheduler.db"
@@ -107,7 +107,7 @@ def test_old_kai_db_without_migrations_table_upgrades_preserving_data(tmp_path):
 
     m = MemoryStore(db)
     try:
-        assert _versions(m) == [1, 2, 3]
+        assert _versions(m) == [1, 2, 3, 4]
         assert "session_evidence" in _table_names(m._conn)
         assert m.get_session("legacy")["title"] == "قديمة"
         assert [msg.content for msg in m.get_messages("legacy")] == ["رسالة قديمة"]
@@ -165,7 +165,7 @@ def test_old_plans_db_check_constraint_rebuilt_preserving_rows(tmp_path):
 
     store = PlanStore(db)
     try:
-        assert _versions(store) == [1, 2]
+        assert _versions(store) == [1, 2, 3]
         plan = store.get_plan(1)
         assert plan["goal"] == "قديم" and plan["status"] == "running"
         assert plan["nodes"][0]["output"] == "kept"

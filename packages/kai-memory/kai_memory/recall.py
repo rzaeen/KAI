@@ -178,6 +178,48 @@ def build_recall_pack_for_store(
         seen_contents.add(key)
         unique.append(mem)
 
+    # Cross-session recall: matching LLM session summaries are eligible as
+    # global summary items when no explicit non-global scope was requested.
+    summary_items: list[dict[str, Any]] = []
+    if query_text and explicit_scope in (None, "global"):
+        search_summaries = getattr(store, "search_summaries", None)
+        if callable(search_summaries):
+            try:
+                try:
+                    summaries = list(search_summaries(
+                        query_text, limit=max(2, limit_value),
+                        exclude_session_id=session_id,
+                    ))
+                except TypeError:
+                    summaries = list(search_summaries(query_text, limit=max(2, limit_value)))
+            except Exception:
+                summaries = []
+            for item in summaries:
+                if not isinstance(item, dict):
+                    continue
+                if session_id and str(item.get("session_id") or "") == str(session_id):
+                    continue
+                content = str(item.get("content") or "").strip()
+                if not content:
+                    continue
+                key = re.sub(r"\s+", " ", content).casefold()
+                if key in seen_contents:
+                    continue
+                seen_contents.add(key)
+                summary_items.append({
+                    "id": f"summary:{item.get('id')}",
+                    "summary_id": item.get("id"),
+                    "content": content,
+                    "kind": "summary",
+                    "scope": "global",
+                    "tags": "session-summary",
+                    "session_id": item.get("session_id"),
+                    "title": item.get("title") or "",
+                    "score": 0.5,
+                    "_summary": True,
+                })
+    unique.extend(summary_items)
+
     items: list[dict[str, Any]] = []
     used_tokens = 0
     used_ids: list[int] = []
@@ -192,16 +234,23 @@ def build_recall_pack_for_store(
         # preference > fact > other, then newer/earlier in the sorted list.
         recency_part = 1.0 - (index / (total + 1))
         score = round(float(_kind_priority(mem.get("kind"))) + recency_part, 4)
-        items.append({
-            "id": int(mem["id"]),
+        is_summary = bool(mem.get("_summary"))
+        item_payload = {
+            "id": mem.get("summary_id") and f"summary:{mem.get('summary_id')}" if is_summary else int(mem["id"]),
             "content": content,
-            "kind": mem.get("kind") or "fact",
+            "kind": "summary" if is_summary else (mem.get("kind") or "fact"),
             "scope": mem.get("scope") or "global",
             "tags": mem.get("tags") or "",
             "score": score,
-        })
+        }
+        if is_summary:
+            item_payload["summary_id"] = mem.get("summary_id")
+            item_payload["session_id"] = mem.get("session_id")
+            item_payload["title"] = mem.get("title") or ""
+        items.append(item_payload)
         used_tokens += cost
-        used_ids.append(int(mem["id"]))
+        if not is_summary:
+            used_ids.append(int(mem["id"]))
 
     if record_usage and used_ids:
         touch = getattr(store, "touch_memories_used", None)

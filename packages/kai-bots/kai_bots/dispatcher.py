@@ -5,6 +5,7 @@ import uuid
 from typing import Any, AsyncIterator
 
 from kai_core import ContextManager
+from kai_core.feature_settings import agent_feature_kwargs
 from kai_core.agent import AgentLoop
 from kai_core.permissions import PermissionEngine
 from kai_tools import ToolRegistry
@@ -117,6 +118,7 @@ class BotDispatcher:
             workspace=str(workspace),
             auto_approve=auto_set,
             approval_callback=approval_callback,
+            lease_store=getattr(self.container, "approval_leases", None),
         )
         settings = self.container.settings
         if profile.is_default:
@@ -154,6 +156,7 @@ class BotDispatcher:
             routing_chains=routing_chains,
             memory_recall_tokens=int(memory_recall_tokens),
             model_prices=settings.get("model_prices") if isinstance(settings.get("model_prices"), dict) else {},
+            **agent_feature_kwargs(settings),
         )
         loop._bot_profile = profile  # informational for callers/tests
         loop._bot_tool_names = allowed_names

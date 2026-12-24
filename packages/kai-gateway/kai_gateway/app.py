@@ -96,6 +96,7 @@ class ProviderBody(BaseModel):
     label: str | None = None
     base_url: str | None = None
     api_key: str | None = None
+    api_keys: list[str] | None = None
     models: list[str] | None = None
     enabled: bool | None = None
     extra: dict[str, Any] | None = None
@@ -130,6 +131,7 @@ class MemoryRecallPreviewBody(BaseModel):
     query: str = Field(min_length=1)
     token_budget: int | None = None
     scope: str | None = None
+    session_id: str | None = None
 
 
 class MemoryUpdateBody(BaseModel):
@@ -288,6 +290,66 @@ class SettingsBody(BaseModel):
     memory_recall_tokens: int | None = None
     http_allow_private: bool | None = None
     model_prices: Any = None
+    context_compression: bool | None = None
+    context_compression_ratio: float | None = None
+    context_keep_recent: int | None = None
+    model_fallback: Any = None
+    subagent_profiles: Any = None
+    subagent_auto_resume: bool | None = None
+    learning_loop_enabled: bool | None = None
+    memory_nudges: bool | None = None
+    memory_nudge_interval: int | None = None
+    session_summaries: bool | None = None
+    user_profile_provider: Any = None
+    terminal_backend: str | None = None
+
+
+class ApprovalLeaseBody(BaseModel):
+    tool: str | None = None
+    session_id: str | None = None
+    level: str = "write"
+    ttl_seconds: Any = 300
+    ttl: Any = None
+    duration_seconds: Any = None
+    reason: str = ""
+
+
+class PluginActionBody(BaseModel):
+    pass
+
+
+class ImportPreviewBody(BaseModel):
+    source: str
+
+
+class ImportApplyBody(BaseModel):
+    source: str
+    confirm: Any = False
+
+
+class TrajectoryExportBody(BaseModel):
+    compress: bool = False
+    session_id: str | None = None
+    include_subagents: bool = True
+
+
+class ProviderKeysBody(BaseModel):
+    key: str | None = None
+    api_key: str | None = None
+    keys: list[str] | None = None
+    api_keys: list[str] | None = None
+
+
+class PairingIssueBody(BaseModel):
+    user_id: Any
+    chat_id: Any = None
+    ttl_seconds: Any = 600
+
+
+class PairingRedeemBody(BaseModel):
+    code: str
+    user_id: Any
+    chat_id: Any = None
 
 
 def _default_web_dist() -> Path:
@@ -677,6 +739,44 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         container.reload_providers()
         return {"provider": cfg.public()}
 
+    @app.get("/api/providers/status", dependencies=auth)
+    def providers_status() -> dict[str, Any]:
+        return container.providers_status()
+
+    @app.post("/api/providers/{provider_id}/keys", dependencies=auth)
+    def add_provider_key(provider_id: str, body: ProviderKeysBody) -> dict[str, Any]:
+        if not container.provider_store.get(provider_id):
+            raise HTTPException(status_code=404, detail="provider not found")
+        try:
+            incoming_keys = body.keys if body.keys is not None else body.api_keys
+            if incoming_keys is not None:
+                if not isinstance(incoming_keys, list) or any(not isinstance(k, str) or not k.strip() for k in incoming_keys):
+                    raise ValueError("keys must be a list of non-empty strings")
+                cfg = None
+                for item in incoming_keys:
+                    cfg = container.provider_store.add_key(provider_id, item)
+            else:
+                val = body.key if body.key is not None else body.api_key
+                if not isinstance(val, str) or not val.strip():
+                    raise ValueError("key is required")
+                cfg = container.provider_store.add_key(provider_id, val)
+            container.reload_providers()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"provider": cfg.public() if cfg is not None else container.provider_store.get(provider_id).public(),
+                "status": container.providers_status()}
+
+    @app.delete("/api/providers/{provider_id}/keys/{index}", dependencies=auth)
+    def remove_provider_key(provider_id: str, index: int) -> dict[str, Any]:
+        if not container.provider_store.get(provider_id):
+            raise HTTPException(status_code=404, detail="provider not found")
+        try:
+            cfg = container.provider_store.remove_key(provider_id, index)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        container.reload_providers()
+        return {"provider": cfg.public(), "status": container.providers_status()}
+
     @app.delete("/api/providers/{provider_id}", dependencies=auth)
     def delete_provider(provider_id: str) -> dict[str, Any]:
         if not container.provider_store.get(provider_id):
@@ -758,7 +858,7 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
         try:
             return container.memory.build_recall_pack(
                 body.query, token_budget=token_budget, workspace=str(container.workspace),
-                scope=body.scope, record_usage=False,
+                scope=body.scope, record_usage=False, session_id=body.session_id,
             )
         except ValueError as exc:
             raise _memory_error(exc)
@@ -1480,12 +1580,378 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
     # ---------------- settings ----------------
     @app.get("/api/settings", dependencies=auth)
     def get_settings() -> dict[str, Any]:
-        return {"settings": dict(container.settings), "workspace": str(container.workspace), "data_dir": str(container.data_dir)}
+        public = container.public_settings() if hasattr(container, "public_settings") else dict(container.settings)
+        return {"settings": public, "workspace": str(container.workspace), "data_dir": str(container.data_dir)}
 
     @app.put("/api/settings", dependencies=auth)
     def put_settings(body: SettingsBody) -> dict[str, Any]:
         patch = {k: v for k, v in body.model_dump().items() if v is not None}
-        return {"settings": container.update_settings(patch)}
+        result = container.update_settings(patch)
+        public = container.public_settings() if hasattr(container, "public_settings") else result
+        return {"settings": public}
+
+    # ---------------- session summaries & learning review queue ----------------
+    @app.get("/api/summaries", dependencies=auth)
+    def list_summaries(session_id: str | None = None) -> dict[str, Any]:
+        try:
+            rows = container.memory.list_summaries(session_id) if hasattr(container.memory, "list_summaries") else []
+            return {"summaries": rows}
+        except Exception:
+            return {"summaries": []}
+
+    @app.get("/api/sessions/{session_id}/summaries", dependencies=auth)
+    def list_session_summaries_route(session_id: str) -> dict[str, Any]:
+        if not container.memory.get_session(session_id):
+            raise HTTPException(status_code=404, detail="session not found")
+        rows = container.memory.list_summaries(session_id) if hasattr(container.memory, "list_summaries") else []
+        return {"summaries": rows}
+
+    @app.get("/api/learning/status", dependencies=auth)
+    def learning_status() -> dict[str, Any]:
+        pending_reviews = 0
+        pending_drafts = 0
+        try:
+            pending_reviews = int((container.memory.memory_summary() or {}).get("pending_reviews") or 0)
+        except Exception:
+            pass
+        try:
+            pending_drafts = len(container.memory.list_skill_drafts("pending"))
+        except Exception:
+            pass
+        return {
+            "learning_loop_enabled": bool(container.settings.get("learning_loop_enabled", False)),
+            "memory_nudges": bool(container.settings.get("memory_nudges", False)),
+            "session_summaries": bool(container.settings.get("session_summaries", False)),
+            "pending_memory_reviews": pending_reviews,
+            "pending_skill_drafts": pending_drafts,
+        }
+
+    def _skill_draft_error(exc: Exception) -> HTTPException:
+        status = 400
+        message = "invalid skill draft operation"
+        try:
+            from kai_memory import MemoryValidationError, MemoryReviewConflict, MemoryReviewNotFound
+            if isinstance(exc, (MemoryReviewNotFound, KeyError, LookupError)):
+                status = 404
+            elif isinstance(exc, MemoryReviewConflict):
+                status = 409
+            if isinstance(exc, (MemoryValidationError, MemoryReviewConflict, MemoryReviewNotFound, ValueError)):
+                message = getattr(exc, "message", None) or str(exc) or message
+        except Exception:
+            pass
+        return HTTPException(status_code=status, detail=message)
+
+    @app.get("/api/learning/drafts", dependencies=auth)
+    @app.get("/api/skills/drafts", dependencies=auth)
+    def list_learning_drafts(status: str | None = None) -> dict[str, Any]:
+        try:
+            rows = container.memory.list_skill_drafts(status)
+            return {"drafts": rows, "skill_drafts": rows}
+        except Exception as exc:
+            raise _skill_draft_error(exc)
+
+    @app.post("/api/learning/drafts/{draft_id}/approve", dependencies=auth)
+    @app.post("/api/learning/drafts/{draft_id}/refuse", dependencies=auth)
+    @app.post("/api/skills/drafts/{draft_id}/approve", dependencies=auth)
+    @app.post("/api/skills/drafts/{draft_id}/refuse", dependencies=auth)
+    def decide_learning_draft(draft_id: int, request: Request) -> dict[str, Any]:
+        path = request.url.path
+        decision = "approved" if path.endswith("/approve") else "refused"
+        try:
+            draft = container.memory.decide_skill_draft(draft_id, decision)
+        except Exception as exc:
+            raise _skill_draft_error(exc)
+        if draft is None:
+            raise HTTPException(status_code=404, detail="skill draft not found")
+        activation = None
+        if decision == "approved" and str(draft.get("kind") or "") == "new":
+            name = str(draft.get("name") or "").strip()
+            try:
+                existing = container.skills.get(name) if name else None
+                if existing is None and name:
+                    skill = container.skills.create(
+                        name, str(draft.get("description") or "Skill draft approved from review queue"),
+                        str(draft.get("instructions") or "") or "Follow the reviewed workflow.",
+                    )
+                    activation = {"ok": True, "skill": skill.to_dict()}
+                else:
+                    activation = {"ok": False, "error": "a skill with this name already exists"}
+            except Exception as exc:
+                activation = {"ok": False, "error": type(exc).__name__}
+        return {"draft": draft, "activation": activation}
+
+    # ---------------- subagent runs (inspection / resume) ----------------
+    @app.get("/api/subagents", dependencies=auth)
+    def list_subagent_runs(status: str | None = None) -> dict[str, Any]:
+        try:
+            return {"runs": container.plans.list_subagent_runs(status=status, limit=100)}
+        except Exception:
+            return {"runs": []}
+
+    @app.get("/api/subagents/{child_session_id}", dependencies=auth)
+    def get_subagent_run(child_session_id: str) -> dict[str, Any]:
+        run = container.plans.get_subagent_run(child_session_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="subagent run not found")
+        return {"run": run}
+
+    @app.post("/api/subagents/{child_session_id}/resume", dependencies=auth)
+    async def resume_subagent_route(child_session_id: str) -> dict[str, Any]:
+        run = container.plans.get_subagent_run(child_session_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="subagent run not found")
+        updated = await container.resume_subagent(child_session_id)
+        return {"run": updated or run}
+
+    # ---------------- insights & analytics ----------------
+    @app.get("/api/insights", dependencies=auth)
+    def insights(days: str = "7") -> dict[str, Any]:
+        try:
+            value = int(days)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="days must be 7, 30 or 90")
+        if value not in (7, 30, 90):
+            raise HTTPException(status_code=400, detail="days must be 7, 30 or 90")
+        try:
+            from kai_memory.insights import compute_insights
+            return compute_insights(container.memory, value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception:
+            raise HTTPException(status_code=500, detail="insights calculation failed")
+
+    # ---------------- plugins ----------------
+    @app.get("/api/plugins", dependencies=auth)
+    def list_plugins() -> dict[str, Any]:
+        return {"plugins": container.plugins.list_plugins()}
+
+    @app.post("/api/plugins/{plugin_id}/enable", dependencies=auth)
+    def enable_plugin(plugin_id: str) -> dict[str, Any]:
+        from kai_api.plugins import PluginError, PluginNotFound
+        try:
+            info = container.plugins.set_enabled(plugin_id, True)
+        except PluginNotFound:
+            raise HTTPException(status_code=404, detail="plugin not found")
+        except PluginError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "id": info["id"], "enabled": True, "plugin": info}
+
+    @app.post("/api/plugins/{plugin_id}/disable", dependencies=auth)
+    def disable_plugin(plugin_id: str) -> dict[str, Any]:
+        from kai_api.plugins import PluginError, PluginNotFound
+        try:
+            info = container.plugins.set_enabled(plugin_id, False)
+        except PluginNotFound:
+            raise HTTPException(status_code=404, detail="plugin not found")
+        except PluginError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {"ok": True, "id": info["id"], "enabled": False, "plugin": info}
+
+    # ---------------- importers ----------------
+    @app.get("/api/import/sources", dependencies=auth)
+    def import_sources() -> dict[str, Any]:
+        from kai_api.importers import list_sources
+        return {"sources": list_sources(container.data_dir)}
+
+    @app.post("/api/import/preview", dependencies=auth)
+    def import_preview(body: ImportPreviewBody) -> dict[str, Any]:
+        from kai_api.importers import ImportSourceError, preview_import
+        try:
+            return preview_import(body.source, container.data_dir)
+        except ImportSourceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception:
+            raise HTTPException(status_code=400, detail="import preview failed")
+
+    @app.post("/api/import/apply", dependencies=auth)
+    def import_apply(body: ImportApplyBody) -> dict[str, Any]:
+        from kai_api.importers import ImportConfirmationRequired, ImportSourceError, apply_import
+        try:
+            return apply_import(body.source, container.data_dir, container, confirm=body.confirm is True)
+        except ImportConfirmationRequired as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except ImportSourceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception:
+            raise HTTPException(status_code=400, detail="import apply failed")
+
+    # ---------------- trajectories ----------------
+    @app.post("/api/trajectories/export", dependencies=auth)
+    def export_trajectories_route(body: TrajectoryExportBody | None = None) -> dict[str, Any]:
+        opts = body or TrajectoryExportBody()
+        try:
+            return container.export_trajectories(
+                compress=bool(opts.compress), session_id=opts.session_id,
+                include_subagents=bool(opts.include_subagents),
+            )
+        except Exception:
+            raise HTTPException(status_code=500, detail="trajectory export failed")
+
+    @app.get("/api/trajectories", dependencies=auth)
+    def list_trajectories() -> dict[str, Any]:
+        try:
+            from kai_agents.trajectories import list_trajectory_files
+            return {"trajectories": list_trajectory_files(container.data_dir)}
+        except Exception:
+            return {"trajectories": []}
+
+    # ---------------- approval leases ----------------
+    def _lease_store():
+        store = getattr(container, "approval_leases", None)
+        if store is None:
+            raise HTTPException(status_code=400, detail="approval leases are not available")
+        return store
+
+    def _lease_error(exc: Exception) -> HTTPException:
+        status = 400
+        try:
+            from kai_memory.leases import LeaseError
+            if isinstance(exc, (LeaseError, ValueError)):
+                return HTTPException(status_code=status, detail=str(exc) or "invalid lease operation")
+        except Exception:
+            pass
+        return HTTPException(status_code=status, detail="invalid lease operation")
+
+    @app.post("/api/approval-leases", dependencies=auth)
+    @app.post("/api/leases", dependencies=auth)
+    def create_lease(body: ApprovalLeaseBody) -> dict[str, Any]:
+        try:
+            ttl_value = body.ttl_seconds
+            if ttl_value == 300 and body.ttl is not None:
+                ttl_value = body.ttl
+            if ttl_value == 300 and body.duration_seconds is not None:
+                ttl_value = body.duration_seconds
+            lease = _lease_store().create_lease(
+                tool=body.tool or "*", session_id=body.session_id or "*", level=body.level,
+                ttl_seconds=ttl_value, reason=body.reason,
+            )
+            return {"lease": lease, **lease}
+        except Exception as exc:
+            raise _lease_error(exc)
+
+    @app.get("/api/approval-leases", dependencies=auth)
+    @app.get("/api/leases", dependencies=auth)
+    def list_leases(session_id: str | None = None, active_only: bool = True) -> dict[str, Any]:
+        try:
+            items = _lease_store().list_leases(include_inactive=not active_only)
+            if session_id:
+                items = [x for x in items if str(x.get("session_id") or "*") in ("*", str(session_id))]
+            return {"leases": items}
+        except Exception:
+            return {"leases": []}
+
+    @app.post("/api/approval-leases/revoke-all", dependencies=auth)
+    @app.post("/api/leases/revoke-all", dependencies=auth)
+    async def revoke_all_leases(request: Request, session_id: str | None = None) -> dict[str, Any]:
+        body_sid = None
+        try:
+            raw = await request.body()
+            if raw:
+                data = json.loads(raw.decode("utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("session_id"), str):
+                    body_sid = data["session_id"]
+        except Exception:
+            body_sid = None
+        try:
+            count = _lease_store().revoke_all(session_id=session_id or body_sid)
+            return {"revoked": count}
+        except Exception as exc:
+            raise _lease_error(exc)
+
+    @app.delete("/api/approval-leases/{lease_id}", dependencies=auth)
+    @app.delete("/api/leases/{lease_id}", dependencies=auth)
+    def revoke_lease(lease_id: int) -> dict[str, Any]:
+        try:
+            lease = _lease_store().revoke_lease(lease_id)
+            if lease is None:
+                raise HTTPException(status_code=404, detail="lease not found")
+            return {"revoked": True, "lease": lease}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _lease_error(exc)
+
+    # ---------------- DM pairing ----------------
+    def _pairing_store():
+        try:
+            adapter = container.channels.telegram if container.channels is not None else None
+            store = getattr(adapter, "pairing", None) if adapter is not None else None
+            if store is not None:
+                return store
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="pairing is not available")
+
+    @app.get("/api/pairing", dependencies=auth)
+    @app.get("/api/telegram/pairing", dependencies=auth)
+    def list_pairing(include_inactive: bool = False) -> dict[str, Any]:
+        try:
+            return {"codes": _pairing_store().list_codes(include_inactive=include_inactive)}
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=400, detail="cannot list pairing codes")
+
+    @app.post("/api/pairing", dependencies=auth)
+    @app.post("/api/pairing/issue", dependencies=auth)
+    @app.post("/api/telegram/pairing", dependencies=auth)
+    def issue_pairing(body: PairingIssueBody) -> dict[str, Any]:
+        try:
+            issued = _pairing_store().issue(body.user_id, body.chat_id, ttl_seconds=body.ttl_seconds)
+            return issued
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc) or "cannot issue pairing code")
+
+    @app.delete("/api/pairing/{code_id}", dependencies=auth)
+    def revoke_pairing(code_id: int) -> dict[str, Any]:
+        try:
+            revoked = _pairing_store().revoke(code_id)
+        except HTTPException:
+            raise
+        except Exception:
+            revoked = False
+        if not revoked:
+            raise HTTPException(status_code=404, detail="pairing code not found")
+        return {"revoked": True}
+
+    @app.post("/api/pairing/redeem", dependencies=auth)
+    def redeem_pairing(body: PairingRedeemBody) -> dict[str, Any]:
+        try:
+            ok, info = _pairing_store().redeem(body.code, body.user_id, chat_id=body.chat_id)
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(status_code=400, detail="pairing failed")
+        if not ok:
+            raise HTTPException(status_code=400, detail=str(info.get("error") or "invalid pairing code"))
+        return {"ok": True, "paired": info, **info}
+
+    # ---------------- optional user profile provider ----------------
+    @app.get("/api/user-profile", dependencies=auth)
+    def user_profile_status() -> dict[str, Any]:
+        cfg = container.settings.get("user_profile_provider") or {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        env_name = str(cfg.get("api_key_env") or "KAI_USER_PROFILE_API_KEY")
+        has_key = bool(str(cfg.get("api_key") or "").strip() or os.environ.get(env_name))
+        return {
+            "enabled": bool(cfg.get("enabled", False)),
+            "configured": bool(cfg.get("base_url") and has_key),
+            "base_url": str(cfg.get("base_url") or ""),
+            "user_id": str(cfg.get("user_id") or "default"),
+            "api_key_set": has_key,
+        }
+
+    @app.post("/api/user-profile/test", dependencies=auth)
+    async def user_profile_test() -> dict[str, Any]:
+        from kai_core.user_profile import UserProfileClient
+        cfg = container.settings.get("user_profile_provider") or {}
+        try:
+            return await UserProfileClient(cfg if isinstance(cfg, dict) else {}).fetch_profile_async()
+        except Exception as exc:
+            return {"ok": False, "error": f"profile request failed ({type(exc).__name__})"}
 
     # ---------------- files ----------------
     @app.post("/api/upload", dependencies=auth)

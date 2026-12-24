@@ -246,11 +246,39 @@ class PlanStore:
                 except Exception:
                     pass
 
+        def subagent_tables(conn: sqlite3.Connection) -> None:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS subagent_runs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    parent_session_id TEXT NOT NULL DEFAULT '',
+                    child_session_id TEXT NOT NULL UNIQUE,
+                    task TEXT NOT NULL,
+                    profile_name TEXT NOT NULL DEFAULT '',
+                    model_ref TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'running'
+                        CHECK (status IN ('running','completed','failed','interrupted','stopped')),
+                    steps INTEGER NOT NULL DEFAULT 0,
+                    tool_calls INTEGER NOT NULL DEFAULT 0,
+                    output TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT '',
+                    effect_fence_json TEXT NOT NULL DEFAULT '{}',
+                    auto_resume INTEGER NOT NULL DEFAULT 1,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_subagent_runs_status ON subagent_runs(status);
+                CREATE INDEX IF NOT EXISTS idx_subagent_runs_parent ON subagent_runs(parent_session_id);
+                """
+            )
+
         apply_migrations(
             self._conn,
             [
                 Migration(1, "baseline_schema", baseline),
                 Migration(2, "interrupted_status", rebuild_old_checks),
+                Migration(3, "subagent_runs", subagent_tables),
             ],
         )
 
@@ -525,6 +553,125 @@ class PlanStore:
         return ids
 
     recover_interrupted_goal_runs = recover_interrupted_goals
+
+    # ------------------------------------------------------------ subagent persistence
+    @staticmethod
+    def _subagent_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        data = dict(row)
+        return {
+            "id": int(data["id"]),
+            "parent_session_id": str(data.get("parent_session_id") or ""),
+            "child_session_id": str(data.get("child_session_id") or ""),
+            "task": str(data.get("task") or ""),
+            "profile_name": str(data.get("profile_name") or ""),
+            "model_ref": str(data.get("model_ref") or ""),
+            "status": str(data.get("status") or "running"),
+            "steps": int(data.get("steps") or 0),
+            "tool_calls": int(data.get("tool_calls") or 0),
+            "output": str(data.get("output") or ""),
+            "error": str(data.get("error") or ""),
+            "effect_fence_json": str(data.get("effect_fence_json") or "{}"),
+            "auto_resume": bool(data.get("auto_resume")),
+            "attempts": int(data.get("attempts") or 0),
+            "created_at": float(data.get("created_at") or 0.0),
+            "updated_at": float(data.get("updated_at") or 0.0),
+        }
+
+    def create_subagent_run(self, child_session_id: str, task: str, *,
+                            parent_session_id: str = "", profile_name: str = "",
+                            model_ref: str = "", auto_resume: bool = True) -> dict[str, Any]:
+        sid = str(child_session_id or "").strip()
+        if not sid:
+            raise ValueError("child_session_id is required")
+        now = time.time()
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT * FROM subagent_runs WHERE child_session_id=?", (sid,)
+            ).fetchone()
+            if existing is not None:
+                return self._subagent_dict(existing) or {}
+            self._conn.execute(
+                """INSERT INTO subagent_runs(parent_session_id, child_session_id, task, profile_name,
+                                             model_ref, status, created_at, updated_at, auto_resume)
+                   VALUES (?,?,?,?,?,'running',?,?,?)""",
+                (str(parent_session_id or ""), sid, str(task or ""),
+                 str(profile_name or ""), str(model_ref or ""), now, now, 1 if auto_resume else 0),
+            )
+            self._conn.commit()
+        return self.get_subagent_run(sid) or {}
+
+    def get_subagent_run(self, child_session_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM subagent_runs WHERE child_session_id=?", (str(child_session_id),)
+            ).fetchone()
+            return self._subagent_dict(row)
+
+    def update_subagent_run(self, child_session_id: str, **fields: Any) -> dict[str, Any] | None:
+        allowed = {"status", "steps", "tool_calls", "output", "error", "effect_fence_json",
+                   "attempts", "auto_resume", "model_ref", "profile_name"}
+        sets: list[str] = []
+        params: list[Any] = []
+        for key, value in fields.items():
+            if key not in allowed or value is None:
+                continue
+            if key in ("steps", "tool_calls", "attempts"):
+                value = max(0, int(value))
+            elif key == "auto_resume":
+                value = 1 if value else 0
+            elif key in ("output", "error", "effect_fence_json"):
+                value = str(value)
+            sets.append(f"{key}=?")
+            params.append(value)
+        if not sets:
+            return self.get_subagent_run(child_session_id)
+        sets.append("updated_at=?")
+        params.append(time.time())
+        params.append(str(child_session_id))
+        with self._lock:
+            cur = self._conn.execute(
+                f"UPDATE subagent_runs SET {', '.join(sets)} WHERE child_session_id=?", params
+            )
+            self._conn.commit()
+            if cur.rowcount == 0:
+                return None
+        return self.get_subagent_run(child_session_id)
+
+    def list_subagent_runs(self, status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        limit_value = max(1, min(200, int(limit or 50)))
+        with self._lock:
+            if status:
+                rows = self._conn.execute(
+                    "SELECT * FROM subagent_runs WHERE status=? ORDER BY id DESC LIMIT ?",
+                    (str(status), limit_value),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM subagent_runs ORDER BY id DESC LIMIT ?", (limit_value,)
+                ).fetchall()
+        return [self._subagent_dict(r) or {} for r in rows]
+
+    def recover_interrupted_subagents(self, *, now: float | None = None) -> list[str]:
+        ts = float(now if now is not None else time.time())
+        message = "interrupted: process stopped before subagent finished; effect fence preserved"
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT child_session_id FROM subagent_runs WHERE status='running'"
+            ).fetchall()
+            ids = [str(r["child_session_id"]) for r in rows]
+            for sid in ids:
+                self._conn.execute(
+                    """UPDATE subagent_runs SET status='interrupted', error=?, updated_at=?
+                       WHERE child_session_id=? AND status='running'""",
+                    (message, ts, sid),
+                )
+            self._conn.commit()
+        return ids
+
+    def save_subagent_fence(self, child_session_id: str, fence_json: str) -> None:
+        self.update_subagent_run(child_session_id, effect_fence_json=str(fence_json or "{}"))
 
     # ------------------------------------------------------------ persistent goals
     @staticmethod

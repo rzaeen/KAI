@@ -58,7 +58,7 @@ TAGLINE_EN = "Local-first, Arabic-first AI agent runtime"
 # Original bilingual command catalogue used by the grouped home screen.
 COMMAND_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("البدء · Start", (
-        "tui", "help", "version", "status", "setup", "doctor", "models", "config", "completion",
+        "tui", "help", "version", "status", "setup", "doctor", "models", "config", "completion", "insights",
     )),
     ("الوكيل · Agent", (
         "chat", "tools", "memory", "skills", "bots", "route",
@@ -82,6 +82,7 @@ COMMAND_DESCRIPTIONS: dict[str, str] = {
     "version": "عرض الإصدار · Show KAI version",
     "tui": "واجهة طرفية تفاعلية كاملة مع لقطة --snapshot · Full-screen interactive terminal UI (+ --snapshot)",
     "status": "لوحة حالة النظام والبيانات · System and data status dashboard",
+    "insights": "تحليلات الاستخدام والتكلفة والأدوات · Usage, cost and tool analytics",
     "setup": "معالج إعداد النموذج وOllama · Setup wizard (Ollama/model)",
     "doctor": "فحص التثبيت وقواعد البيانات · Installation and database checks",
     "models": "قائمة النماذج أو تعيين النشط أو فحصه · List, set or test models",

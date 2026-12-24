@@ -1,6 +1,7 @@
 """OpenAI-compatible provider: OpenAI, OpenRouter and any custom /v1 endpoint."""
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -16,16 +17,36 @@ class OpenAICompatProvider:
     def __init__(self, name: str, base_url: str, api_key: str = "", *, timeout: float = 300.0,
                  default_models: list[str] | None = None, require_key: bool = True,
                  extra_headers: dict[str, str] | None = None, client: httpx.AsyncClient | None = None,
-                 send_stream_options: bool = True) -> None:
+                 send_stream_options: bool = True, api_keys: list[str] | None = None) -> None:
         self.name = name
         self.base_url = base_url.rstrip("/")
-        self.api_key = api_key
+        keys: list[str] = []
+        for k in ([api_key] + list(api_keys or [])):
+            if isinstance(k, str) and k.strip() and k.strip() not in keys:
+                keys.append(k.strip())
+        self.api_keys = keys
+        self._key_index = 0
+        self.api_key = keys[0] if keys else api_key
         self.timeout = timeout
         self.default_models = default_models or []
         self.require_key = require_key
         self.extra_headers = extra_headers or {}
         self._client = client
         self.send_stream_options = send_stream_options
+
+    def _rotate_key(self) -> bool:
+        if len(self.api_keys) <= 1:
+            return False
+        self._key_index = (self._key_index + 1) % len(self.api_keys)
+        self.api_key = self.api_keys[self._key_index]
+        return True
+
+    def _safe_body(self, body: str) -> str:
+        text = str(body or "")
+        for key in self.api_keys:
+            if key:
+                text = text.replace(key, "[REDACTED]")
+        return text[:300]
 
     def _headers(self) -> dict[str, str]:
         h = {"Content-Type": "application/json", **self.extra_headers}
@@ -81,6 +102,8 @@ class OpenAICompatProvider:
         finish_reason = "stop"
         timeout_val = None if self.timeout is None else httpx.Timeout(self.timeout, connect=10.0)
         client = self._client if self._client is not None else httpx.AsyncClient(timeout=timeout_val)
+        tried_keys = 1
+        rotations = 0
         try:
             attempt = 0
             while True:
@@ -88,14 +111,24 @@ class OpenAICompatProvider:
                                          headers=self._headers()) as resp:
                     if resp.status_code >= 400:
                         body = (await resp.aread()).decode("utf-8", "replace")
+                        status = resp.status_code
+                        if (status in (401, 403, 429) or status >= 500) and tried_keys < len(self.api_keys) and self._rotate_key():
+                            tried_keys += 1
+                            rotations += 1
+                            content = ""
+                            calls = {}
+                            usage = Usage()
+                            finish_reason = "stop"
+                            await asyncio.sleep(min(0.5, 0.05 * rotations))
+                            continue
                         # Many OpenAI-compatible servers reject unknown top-level fields
                         # such as stream_options; retry once without it before failing.
                         if attempt == 0 and "stream_options" in payload and "stream_options" in body.lower():
                             payload.pop("stream_options", None)
                             attempt += 1
                             continue
-                        code = "provider_auth_error" if resp.status_code in (401, 403) else "provider_http_error"
-                        raise ProviderError(f"provider '{self.name}' error {resp.status_code}: {body[:300]}", code=code)
+                        code = "provider_auth_error" if status in (401, 403) else "provider_http_error"
+                        raise ProviderError(f"provider '{self.name}' error {status}: {self._safe_body(body)}", code=code)
                     async for raw in resp.aiter_lines():
                         if cancel_event is not None and cancel_event.is_set():
                             break
@@ -166,22 +199,31 @@ class OpenAICompatProvider:
     async def list_models(self) -> list[ModelInfo]:
         self._check_key()
         client = self._client if self._client is not None else httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=8.0))
+        tried = 1
+        rotations = 0
         try:
-            resp = await client.get(f"{self.base_url}/models", headers=self._headers())
-            if resp.status_code >= 400:
-                if self.default_models:
-                    return [ModelInfo(provider=self.name, id=m, local=False) for m in self.default_models]
-                code = "provider_auth_error" if resp.status_code in (401, 403) else "provider_http_error"
-                raise ProviderError(f"provider '{self.name}' error {resp.status_code}", code=code)
-            data = resp.json()
-            items = data.get("data") if isinstance(data, dict) else data
-            out = []
-            for it in items or []:
-                if isinstance(it, dict) and it.get("id"):
-                    out.append(ModelInfo(provider=self.name, id=str(it["id"]), label=str(it.get("name") or it["id"]), local=False))
-            if not out and self.default_models:
-                out = [ModelInfo(provider=self.name, id=m, local=False) for m in self.default_models]
-            return sorted(out, key=lambda x: x.id)
+            while True:
+                resp = await client.get(f"{self.base_url}/models", headers=self._headers())
+                if resp.status_code >= 400:
+                    status = resp.status_code
+                    if (status in (401, 403, 429) or status >= 500) and tried < len(self.api_keys) and self._rotate_key():
+                        tried += 1
+                        rotations += 1
+                        await asyncio.sleep(min(0.5, 0.05 * rotations))
+                        continue
+                    if self.default_models:
+                        return [ModelInfo(provider=self.name, id=m, local=False) for m in self.default_models]
+                    code = "provider_auth_error" if status in (401, 403) else "provider_http_error"
+                    raise ProviderError(f"provider '{self.name}' error {status}", code=code)
+                data = resp.json()
+                items = data.get("data") if isinstance(data, dict) else data
+                out = []
+                for it in items or []:
+                    if isinstance(it, dict) and it.get("id"):
+                        out.append(ModelInfo(provider=self.name, id=str(it["id"]), label=str(it.get("name") or it["id"]), local=False))
+                if not out and self.default_models:
+                    out = [ModelInfo(provider=self.name, id=m, local=False) for m in self.default_models]
+                return sorted(out, key=lambda x: x.id)
         except httpx.ConnectError as e:
             raise ProviderError(f"cannot reach provider '{self.name}' at {self.base_url}", code="provider_unreachable") from e
         except httpx.TimeoutException as e:

@@ -21,7 +21,8 @@ def build_provider(cfg: Any) -> Any:
         return OllamaProvider(name=cfg.id, base_url=cfg.base_url or "http://127.0.0.1:11434", api_key=cfg.api_key,
                               num_ctx=num_ctx)
     if kind == "anthropic":
-        return AnthropicProvider(name=cfg.id, base_url=cfg.base_url or "https://api.anthropic.com", api_key=cfg.api_key)
+        return AnthropicProvider(name=cfg.id, base_url=cfg.base_url or "https://api.anthropic.com",
+                                 api_key=cfg.api_key, api_keys=cfg.key_list() if hasattr(cfg, "key_list") else None)
     if kind in ("openai", "openrouter", "custom"):
         base = cfg.base_url
         if not base:
@@ -35,6 +36,7 @@ def build_provider(cfg: Any) -> Any:
         return OpenAICompatProvider(
             name=cfg.id, base_url=base, api_key=cfg.api_key, default_models=list(cfg.models or []),
             require_key=not local, extra_headers=headers,
+            api_keys=cfg.key_list() if hasattr(cfg, "key_list") else None,
         )
     raise ValueError(f"unknown provider kind '{kind}'")
 

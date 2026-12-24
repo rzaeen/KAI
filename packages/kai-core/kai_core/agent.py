@@ -12,10 +12,21 @@ from contextlib import suppress
 from typing import Any, AsyncIterator
 
 from .budget import RunBudget
-from .context import ContextManager
+from .context import ContextManager, estimate_tokens
 from .error_policy import classify_exception
-from .evidence import EvidenceLedger
+from .compression import CompressionError, history_tokens, llm_summarize, plan_compression
+from .effect_fence import EffectFence
 from .errors import KaiError
+from .evidence import EvidenceLedger
+from .feature_settings import (
+    parse_bool,
+    validate_compression_ratio,
+    validate_keep_recent,
+    validate_model_fallback,
+    validate_nudge_interval,
+    validate_user_profile_provider,
+)
+from .user_profile import UserProfileClient
 from .prompt import (
     SKILL_INSTRUCTIONS_CHAR_BUDGET,
     SKILLS_INDEX_TOKEN_BUDGET,
@@ -70,6 +81,16 @@ class AgentLoop:
         model_prices: dict[str, Any] | None = None,
         max_provider_retries: int = 2,
         retry_backoff: float = 0.25,
+        context_compression: bool = True,
+        context_compression_ratio: float = 0.5,
+        context_keep_recent: int = 6,
+        model_fallback: list[str] | None = None,
+        effect_fence: Any | None = None,
+        learning_loop_enabled: bool = False,
+        memory_nudges: bool = False,
+        memory_nudge_interval: int = 86400,
+        session_summaries: bool = False,
+        user_profile_provider: dict[str, Any] | None = None,
     ) -> None:
         self.router = router
         self.tools = tools
@@ -102,6 +123,24 @@ class AgentLoop:
         self.model_prices: dict[str, dict[str, float]] = normalized_prices if normalized_prices is not None else {}
         self.max_provider_retries = max(0, int(max_provider_retries))
         self.retry_backoff = max(0.0, float(retry_backoff))
+        comp = parse_bool(context_compression)
+        self.context_compression = True if comp is None else comp
+        ratio = validate_compression_ratio(context_compression_ratio)
+        self.context_compression_ratio = 0.5 if ratio is None else ratio
+        keep = validate_keep_recent(context_keep_recent)
+        self.context_keep_recent = 6 if keep is None else keep
+        fallback = validate_model_fallback(model_fallback) if model_fallback is not None else []
+        self.model_fallback = fallback or []
+        self.effect_fence = effect_fence
+        loop_enabled = parse_bool(learning_loop_enabled)
+        self.learning_loop_enabled = False if loop_enabled is None else loop_enabled
+        nudges = parse_bool(memory_nudges)
+        self.memory_nudges = False if nudges is None else nudges
+        interval = validate_nudge_interval(memory_nudge_interval)
+        self.memory_nudge_interval = 86400 if interval is None else interval
+        summaries = parse_bool(session_summaries)
+        self.session_summaries = False if summaries is None else summaries
+        self.user_profile = UserProfileClient(user_profile_provider if user_profile_provider is not None else {"enabled": False})
 
     # -- helpers -----------------------------------------------------------
     def _ensure_session(self, session_id: str, user_text: str, source: str = "chat") -> None:
@@ -280,6 +319,52 @@ class AgentLoop:
             await asyncio.wait_for(cancel_event.wait(), timeout=delay)
         return not cancel_event.is_set()
 
+    def _model_candidates(self, primary: tuple[str, str], model_ref: str | None) -> list[tuple[str, str]]:
+        """Primary pair followed by configured fallback refs that exist in the router."""
+        candidates: list[tuple[str, str]] = [primary]
+        for ref in self.model_fallback:
+            parsed = validate_model_fallback([ref])
+            if not parsed:
+                continue
+            raw = parsed[0]
+            provider_name, model_name = raw.split(":", 1)
+            providers = self.router.providers() if hasattr(self.router, "providers") else {}
+            if provider_name not in providers:
+                continue
+            pair = (provider_name, model_name)
+            if pair not in candidates:
+                candidates.append(pair)
+        return candidates[:6]
+
+    def _fence_lookup(self, call_id: str, name: str) -> dict[str, Any] | None:
+        fence = self.effect_fence
+        if fence is None:
+            return None
+        getter = getattr(fence, "get", None)
+        if not callable(getter):
+            return None
+        try:
+            value = getter(call_id, name)
+        except TypeError:
+            try:
+                value = getter(call_id)
+            except Exception:
+                return None
+        except Exception:
+            return None
+        return value if isinstance(value, dict) else None
+
+    def _fence_record(self, call_id: str, name: str, result: ToolResult) -> None:
+        fence = self.effect_fence
+        if fence is None:
+            return
+        recorder = getattr(fence, "record_result", None)
+        if callable(recorder):
+            try:
+                recorder(call_id, name, result)
+            except Exception:
+                pass
+
     # -- main loop ---------------------------------------------------------
     async def run(
         self,
@@ -294,6 +379,7 @@ class AgentLoop:
         budget: RunBudget | None = None,
         session_source: str = "chat",
         bot_id: str | None = None,
+        persist_user_message: bool = True,
     ) -> AsyncIterator[dict[str, Any]]:
         loop = asyncio.get_running_loop()
         budget = budget or RunBudget(
@@ -308,6 +394,8 @@ class AgentLoop:
         ledger = EvidenceLedger()
         provider_name = ""
         model = ""
+        model_attempts: list[dict[str, Any]] = []
+        run_errors: list[str] = []
 
         def cost_payload() -> dict[str, Any]:
             return estimate_cost(
@@ -382,6 +470,7 @@ class AgentLoop:
         if route_changed_event is not None:
             yield route_changed_event
 
+        provider = None
         try:
             if selected_pair is not None:
                 provider_name, model = selected_pair
@@ -390,20 +479,38 @@ class AgentLoop:
                 provider_name, model = self.router.resolve(model_ref)
                 provider = self.router.provider(provider_name)
         except KaiError as e:
-            yield {"type": "error", "code": e.code, "message": e.message}
-            yield evidence_event()
-            early_cost = cost_payload()
-            record_cost(early_cost)
-            persist_evidence(None)
-            yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict(),
-                   "bot_id": bot_id, "task_class": task_class,
-                   "cost_usd": early_cost["amount_usd"], "cost_known": early_cost["known"],
-                   "evidence_status": ledger.compute_status(), "evidence": ledger.to_entries()}
-            return
+            # If the primary provider is not configured, a configured fallback can
+            # still satisfy the turn.
+            fallback_pairs: list[tuple[str, str]] = []
+            for ref in self.model_fallback:
+                parsed = validate_model_fallback([ref])
+                if not parsed:
+                    continue
+                fp, fm = parsed[0].split(":", 1)
+                if fp in (self.router.providers() if hasattr(self.router, "providers") else {}):
+                    if (fp, fm) not in fallback_pairs:
+                        fallback_pairs.append((fp, fm))
+            if fallback_pairs:
+                provider_name, model = fallback_pairs[0]
+                provider = self.router.provider(provider_name)
+                yield {"type": "model_fallback", "from_provider": "", "from_model": "",
+                       "to_provider": provider_name, "to_model": model, "error_code": e.code}
+            else:
+                yield {"type": "error", "code": e.code, "message": e.message}
+                yield evidence_event()
+                early_cost = cost_payload()
+                record_cost(early_cost)
+                persist_evidence(None)
+                yield {"type": "done", "content": "", "session_id": session_id, "usage": usage.to_dict(),
+                       "bot_id": bot_id, "task_class": task_class,
+                       "cost_usd": early_cost["amount_usd"], "cost_known": early_cost["known"],
+                       "evidence_status": ledger.compute_status(), "evidence": ledger.to_entries(),
+                       "model_attempts": model_attempts}
+                return
 
         self._ensure_session(session_id, user_text, source=session_source)
         user_msg = Message(role="user", content=user_text)
-        if self.memory:
+        if self.memory and persist_user_message:
             self.memory.add_message(session_id, user_msg)
 
         history: list[Message] = []
@@ -478,9 +585,17 @@ class AgentLoop:
         else:
             allowed = None
 
+        user_profile_block = ""
+        if self.user_profile.enabled:
+            profile_result = await self.user_profile.fetch_profile_async()
+            if profile_result.get("ok") and profile_result.get("profile"):
+                user_profile_block = str(profile_result["profile"])[:2000]
+                yield {"type": "user_profile", "ok": True, "chars": len(user_profile_block)}
+            else:
+                yield {"type": "user_profile", "ok": False, "error": str(profile_result.get("error") or "profile unavailable")}
         tool_specs = self.tools.specs(allowed=allowed) if agent_mode and self.tools else []
         names = [s["function"]["name"] for s in tool_specs]
-        combined_extra = "\n\n".join(part for part in (self.extra_system, extra_system) if part)
+        combined_extra = "\n\n".join(part for part in (self.extra_system, extra_system, user_profile_block) if part)
         system = build_system_prompt(
             workspace=self.workspace,
             tools=names,
@@ -489,6 +604,70 @@ class AgentLoop:
             extra=combined_extra,
             memory_block=memory_block,
         )
+
+        # ---- LLM context compression with safe checkpoints and fallback trim ----
+        if self.context_compression and history and len(history) > self.context_keep_recent:
+            older, recent = plan_compression(history, keep_recent=self.context_keep_recent)
+            if older and recent:
+                max_ctx = int(getattr(self.context, "max_context_tokens", 24000) or 24000)
+                reserve = int(getattr(self.context, "reserve_output", 2048) or 2048)
+                usable_budget = max(200, max_ctx - reserve - estimate_tokens(system))
+                total_tokens_before = history_tokens(history, system)
+                checkpoint = None
+                if self.memory is not None and hasattr(self.memory, "latest_context_checkpoint"):
+                    try:
+                        checkpoint = self.memory.latest_context_checkpoint(session_id)
+                    except Exception:
+                        checkpoint = None
+                boundary = len(older)
+                threshold = max(200, int(usable_budget * self.context_compression_ratio))
+                summary_text = ""
+                summary_source = ""
+                checkpoint_id: Any = None
+                if boundary > 0 and (total_tokens_before > threshold or checkpoint):
+                    base_count = 0
+                    previous_summary = ""
+                    if checkpoint and 0 <= int(checkpoint.get("message_count") or 0) <= boundary:
+                        base_count = int(checkpoint.get("message_count") or 0)
+                        previous_summary = str(checkpoint.get("summary") or "")
+                    if base_count >= boundary and previous_summary:
+                        summary_text = previous_summary
+                        summary_source = "checkpoint"
+                        checkpoint_id = checkpoint.get("id") if checkpoint else None
+                    else:
+                        segment = history[base_count:boundary]
+                        remaining_seconds = budget.remaining_seconds(time.monotonic())
+                        try:
+                            summary_text = await llm_summarize(
+                                provider, model, segment,
+                                previous_summary=previous_summary if base_count > 0 else "",
+                                timeout=min(15.0, max(1.0, remaining_seconds)),
+                                cancel_event=cancel_event,
+                            )
+                            summary_source = "llm"
+                            if self.memory is not None and hasattr(self.memory, "save_context_checkpoint"):
+                                checkpoint_id = self.memory.save_context_checkpoint(
+                                    session_id, summary_text, message_count=boundary,
+                                    tokens_before=total_tokens_before,
+                                    tokens_after=max(1, history_tokens(recent, system)),
+                                    status="compressed",
+                                )
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:
+                            yield {
+                                "type": "context_compressed", "status": "failed",
+                                "kept_messages": len(history), "summary_chars": 0,
+                                "checkpoint_id": None, "error": type(exc).__name__,
+                            }
+                    if summary_text:
+                        history = recent
+                        system = system + "\n\n# ملخص السياق السابق · Earlier context summary\n" + summary_text
+                        yield {
+                            "type": "context_compressed", "status": "compressed",
+                            "kept_messages": len(recent), "summary_chars": len(summary_text),
+                            "checkpoint_id": checkpoint_id, "source": summary_source,
+                        }
 
         final_content = ""
         messages: list[Message] = []
@@ -505,24 +684,29 @@ class AgentLoop:
             budget.steps += 1
             yield {"type": "status", "status": "thinking", "step": budget.steps}
 
-            # ---- model call: wall-clock bound + bounded retry on transient errors ----
+            # ---- model call: bounded retry, 429/5xx backoff and model fallback ----
             response: ModelResponse | None = None
-            attempts = 0
             aborted = False
             cancelled_emitted = False
+            candidates = self._model_candidates((provider_name, model), model_ref)
+            cand_index = 0
+            cand_provider, cand_model = candidates[0] if candidates else (provider_name, model)
+            cand_retries = 0
             while True:
                 remaining = budget.remaining_seconds(time.monotonic())
                 if remaining <= 0:
                     yield {"type": "error", "code": "budget_exceeded", "message": "time limit reached"}
+                    run_errors.append("budget_exceeded")
                     aborted = True
                     break
                 response = ModelResponse()
                 produced = False
                 try:
+                    active_provider = self.router.provider(cand_provider)
                     async with asyncio.timeout(remaining):
-                        async for ev in provider.stream(
+                        async for ev in active_provider.stream(
                             messages_for_model(system, messages),
-                            model=model,
+                            model=cand_model,
                             tools=tool_specs or None,
                             system=system,
                             temperature=self.temperature,
@@ -538,6 +722,7 @@ class AgentLoop:
                                     yield {"type": "token", "text": ev.text}
                             elif isinstance(ev, ResponseDone):
                                 response = ev.message
+                    provider_name, model, provider = cand_provider, cand_model, active_provider
                     break
                 except asyncio.CancelledError:
                     yield {"type": "cancelled", "session_id": session_id}
@@ -547,14 +732,17 @@ class AgentLoop:
                     break
                 except TimeoutError:
                     yield {"type": "error", "code": "budget_exceeded", "message": "time limit reached"}
+                    run_errors.append("budget_exceeded")
                     response = None
                     aborted = True
                     break
                 except Exception as e:  # network / provider failure or a local processing bug
                     kind = classify_exception(e)
+                    code = str(getattr(e, "code", "provider_error") or "provider_error")
                     if kind == "local":
                         # Deterministic bug in local message/context/prompt code: never retry
                         # the API call, surface it as a local error instead of a provider one.
+                        run_errors.append("local_error")
                         yield {"type": "error", "code": "local_error",
                                "message": f"local processing error ({type(e).__name__})"}
                         aborted = True
@@ -562,17 +750,48 @@ class AgentLoop:
                     if (
                         kind == "provider_retryable"
                         and not produced
-                        and attempts < self.max_provider_retries
+                        and cand_retries < self.max_provider_retries
                         and not cancelled()
                         and budget.remaining_seconds(time.monotonic()) > 0
                     ):
-                        attempts += 1
-                        delay = min(self.retry_backoff * (2 ** (attempts - 1)), 2.0)
+                        cand_retries += 1
+                        delay = min(self.retry_backoff * (2 ** (cand_retries - 1)), 2.0)
+                        if code == "provider_rate_limited":
+                            delay = min(max(delay, 0.5 * cand_retries), 5.0)
+                        attempt_info = {
+                            "provider": cand_provider, "model": cand_model,
+                            "attempt": cand_retries, "outcome": "retry", "error_code": code,
+                        }
+                        model_attempts.append(attempt_info)
+                        yield {"type": "model_attempt", **attempt_info}
                         if not await self._wait_before_retry(delay, cancel_event):
                             break
                         continue
+                    attempt_info = {
+                        "provider": cand_provider, "model": cand_model,
+                        "attempt": cand_retries + 1, "outcome": "failed", "error_code": code,
+                    }
+                    model_attempts.append(attempt_info)
+                    yield {"type": "model_attempt", **attempt_info}
+                    can_fallback = (
+                        not cancelled()
+                        and not produced
+                        and cand_index + 1 < len(candidates)
+                        and budget.remaining_seconds(time.monotonic()) > 0
+                    )
+                    if can_fallback:
+                        old_provider, old_model = cand_provider, cand_model
+                        cand_index += 1
+                        cand_provider, cand_model = candidates[cand_index]
+                        cand_retries = 0
+                        yield {
+                            "type": "model_fallback", "from_provider": old_provider,
+                            "from_model": old_model, "to_provider": cand_provider,
+                            "to_model": cand_model, "error_code": code,
+                        }
+                        continue
                     msg = getattr(e, "message", None) or str(e)
-                    code = getattr(e, "code", "provider_error")
+                    run_errors.append(code)
                     yield {"type": "error", "code": code, "message": msg}
                     aborted = True
                     break
@@ -613,9 +832,24 @@ class AgentLoop:
                     break
                 budget.tool_calls += 1
                 yield {"type": "tool_call", "id": tc.id, "name": tc.name, "arguments": tc.arguments}
-                result = await self._execute_tool(
-                    tc, session_id=session_id, allowed=allowed, cancel_event=cancel_event, budget=budget,
-                )
+                fenced = self._fence_lookup(tc.id, tc.name)
+                if fenced is not None:
+                    result = ToolResult(
+                        ok=bool(fenced.get("ok")),
+                        output=str(fenced.get("output") or ""),
+                        error=str(fenced.get("error") or ""),
+                        metadata=dict(fenced.get("metadata") or {}),
+                    )
+                else:
+                    result = await self._execute_tool(
+                        tc, session_id=session_id, allowed=allowed, cancel_event=cancel_event, budget=budget,
+                    )
+                    self._fence_record(tc.id, tc.name, result)
+                if self.memory is not None and hasattr(self.memory, "record_tool_call"):
+                    try:
+                        self.memory.record_tool_call(session_id, tc.name, result.ok)
+                    except Exception:
+                        pass
                 ledger.record_tool_result(tc.name, result)
                 yield {
                     "type": "tool_result",
@@ -654,6 +888,115 @@ class AgentLoop:
                 if isinstance(added, int):
                     final_message_id = added
         persist_evidence(final_message_id)
+        evidence_status_final = ledger.compute_status()
+        # ---- optional LLM session summary for cross-session recall ----
+        if self.session_summaries and self.memory is not None and final_content and not cancelled():
+            adder = getattr(self.memory, "add_session_summary", None)
+            if callable(adder):
+                try:
+                    summary_messages = list(history) + [Message(role="assistant", content=final_content)]
+                    session_summary = await llm_summarize(
+                        provider, model, summary_messages[-40:],
+                        timeout=min(15.0, max(1.0, budget.remaining_seconds(time.monotonic()))),
+                        cancel_event=cancel_event,
+                    )
+                    summary_id = adder(
+                        session_id, session_summary, title=user_text.strip().replace("\n", " ")[:80],
+                        message_count=len(summary_messages), model=model, provider=provider_name,
+                    )
+                    yield {"type": "session_summary", "status": "created", "id": summary_id,
+                           "chars": len(session_summary)}
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    yield {"type": "session_summary", "status": "failed", "error": type(exc).__name__}
+        # ---- optional learning loop proposals (never auto-activated) ----
+        if self.learning_loop_enabled and self.memory is not None and not cancelled() and final_content:
+            complex_task = budget.steps >= 2 or budget.tool_calls >= 1
+            successful = evidence_status_final in ("verified", "reported_done") and not run_errors
+            if complex_task and successful:
+                try:
+                    from kai_memory import redact_secrets
+                    lesson = redact_secrets(
+                        f"درس من مهمة ناجحة · Lesson from a successful task: "
+                        f"{user_text.strip()[:160]} -> {final_content.strip()[:300]}"
+                    )[:3500]
+                except Exception:
+                    lesson = f"Lesson: {user_text.strip()[:160]} -> {final_content.strip()[:300]}"
+                propose = getattr(self.memory, "propose_memory", None)
+                if callable(propose):
+                    try:
+                        review = propose(
+                            lesson, kind="lesson", tags="learning-loop", scope="session",
+                            session_id=session_id,
+                            reason="اقتراح تلقائي للمراجعة من حلقة التعلم / Auto learning-loop review proposal",
+                        )
+                        yield {"type": "learning_proposal", "kind": "memory",
+                               "id": (review or {}).get("id"), "status": "deferred"}
+                    except Exception:
+                        pass
+                draft_fn = getattr(self.memory, "propose_skill_draft", None)
+                if callable(draft_fn) and budget.tool_calls >= 1:
+                    try:
+                        draft = draft_fn(
+                            f"learned-{task_class or 'task'}-{run_id[:6]}", kind="new",
+                            description=redact_secrets(f"Learned workflow for: {user_text.strip()[:120]}")[:500],
+                            instructions=(
+                                "# Learned workflow\n\n"
+                                f"## Task\n{user_text.strip()[:1000]}\n\n"
+                                f"## Successful approach\n{final_content.strip()[:3000]}\n\n"
+                                "## Verification\nReview the evidence and verify results before finishing."
+                            ),
+                            tags="learning-loop", source_session_id=session_id, source_run_id=run_id,
+                            reason="اقتراح مهارة للمراجعة من حلقة التعلم / Auto learning-loop skill draft",
+                        )
+                        yield {"type": "learning_proposal", "kind": "skill_draft",
+                               "id": (draft or {}).get("id"), "status": "pending"}
+                    except Exception:
+                        pass
+                if callable(draft_fn) and active_skills:
+                    for skill_name in active_skills[:2]:
+                        try:
+                            draft = draft_fn(
+                                skill_name, base_skill=skill_name, kind="improvement",
+                                description=f"Improvement suggestion for skill '{skill_name}'",
+                                instructions=(
+                                    f"# Suggested improvement for {skill_name}\n\n"
+                                    f"Based on a successful session ({session_id}):\n"
+                                    f"{final_content.strip()[:2000]}"
+                                ),
+                                tags="learning-loop,improvement", source_session_id=session_id,
+                                source_run_id=run_id,
+                                reason="اقتراح تحسين مهارة أثناء الاستخدام / Skill self-improvement proposal",
+                            )
+                            yield {"type": "learning_proposal", "kind": "skill_improvement",
+                                   "skill": skill_name, "id": (draft or {}).get("id"), "status": "pending"}
+                        except Exception:
+                            pass
+        # ---- optional periodic memory nudge ----
+        if self.memory_nudges and self.memory is not None and not cancelled():
+            getter = getattr(self.memory, "get_learning_state", None)
+            setter = getattr(self.memory, "set_learning_state", None)
+            if callable(getter) and callable(setter):
+                try:
+                    raw_last = getter("last_memory_nudge_at", "")
+                    last = float(raw_last) if raw_last else 0.0
+                except Exception:
+                    last = 0.0
+                now_ts = time.time()
+                if not last or now_ts - last >= self.memory_nudge_interval:
+                    try:
+                        setter("last_memory_nudge_at", str(now_ts))
+                    except Exception:
+                        pass
+                    pending_reviews = 0
+                    if hasattr(self.memory, "memory_summary"):
+                        try:
+                            pending_reviews = int((self.memory.memory_summary() or {}).get("pending_reviews") or 0)
+                        except Exception:
+                            pending_reviews = 0
+                    yield {"type": "memory_nudge", "due": True, "pending_reviews": pending_reviews,
+                           "interval_seconds": self.memory_nudge_interval}
         yield evidence_event()
         final_cost = cost_payload()
         record_cost(final_cost)
@@ -669,8 +1012,9 @@ class AgentLoop:
             "task_class": task_class,
             "cost_usd": final_cost["amount_usd"],
             "cost_known": final_cost["known"],
-            "evidence_status": ledger.compute_status(),
+            "evidence_status": evidence_status_final,
             "evidence": ledger.to_entries(),
+            "model_attempts": model_attempts,
         }
 
     async def _execute_tool(

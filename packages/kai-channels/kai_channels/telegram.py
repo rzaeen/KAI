@@ -26,6 +26,7 @@ from kai_telegram import (
 )
 
 from .base import ChannelConfigError, ChannelNotFoundError
+from .pairing import PairingError, PairingStore
 from .store import MAX_BOTS, TOKEN_RE, ChannelConfigStore
 
 logger = logging.getLogger("kai_channels")
@@ -68,6 +69,13 @@ class TelegramAdapter:
         self._extra_clients: dict[str, TelegramClient] = {}
         self._extra_bot_info: dict[str, dict[str, Any]] = {}
         self._extra_errors: dict[str, str] = {}
+        self._pairing_store: PairingStore | None = None
+
+    @property
+    def pairing(self) -> PairingStore:
+        if self._pairing_store is None:
+            self._pairing_store = PairingStore(Path(self.data_dir) / "pairing.db")
+        return self._pairing_store
 
     # -- helpers ------------------------------------------------------------
     def _lock_for_loop(self) -> asyncio.Lock:
@@ -186,7 +194,24 @@ class TelegramAdapter:
             return None
         return self._public_bot(entry, is_default=(bot_id == "default"))
 
-    # -- unauthorized attempts ---------------------------------------------
+    # -- unauthorized attempts / pairing -----------------------------------
+    def _on_pair(self, user_id: int, chat_id: int) -> None:
+        try:
+            self.store.add_allow(user_id=user_id, chat_id=chat_id)
+        except Exception:
+            pass
+        self._clear_pending(user_id=user_id, chat_id=chat_id)
+
+    def issue_pairing(self, user_id: int, chat_id: int | None = None,
+                      ttl_seconds: int = 600) -> dict[str, Any]:
+        return self.pairing.issue(user_id, chat_id, platform="telegram", ttl_seconds=ttl_seconds)
+
+    def list_pairings(self, include_inactive: bool = False) -> list[dict[str, Any]]:
+        return self.pairing.list_codes(platform="telegram", include_inactive=include_inactive)
+
+    def revoke_pairing(self, code_id: int) -> bool:
+        return self.pairing.revoke(code_id)
+
     def _on_unauthorized(self, entry: dict[str, Any]) -> None:
         if not isinstance(entry, dict):
             return
@@ -288,6 +313,8 @@ class TelegramAdapter:
                 bot_profile_id=str(cfg.get("bot_profile_id") or "") or None,
                 bot_key="default",
                 session_prefix="telegram",
+                pairing=self.pairing,
+                on_pair=self._on_pair,
             )
             self._bridge = bridge
             logger.info(
@@ -366,6 +393,8 @@ class TelegramAdapter:
                 bot_profile_id=bot_profile_id,
                 bot_key=bot_id,
                 session_prefix=session_prefix,
+                pairing=self.pairing,
+                on_pair=self._on_pair,
             )
             self._extra_bridges[bot_id] = bridge
             logger.info(

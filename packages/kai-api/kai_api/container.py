@@ -33,7 +33,20 @@ from kai_core import (
 from kai_bots import BotDispatcher, BotService
 from kai_core.types import Usage
 from kai_gateway.app import create_app  # noqa: F401  (re-exported convenience)
-from kai_memory import MemoryStore
+from kai_memory import ApprovalLeaseStore, MemoryStore
+from kai_core.feature_settings import (
+    agent_feature_kwargs,
+    parse_bool,
+    validate_compression_ratio,
+    validate_keep_recent,
+    validate_learning_settings,
+    validate_model_fallback,
+    validate_nudge_interval,
+    validate_subagent_profiles,
+    validate_user_profile_provider,
+)
+from kai_core.effect_fence import fence_from_json
+from .plugins import PluginManager
 from kai_models import ProviderStore, build_provider, build_providers
 from kai_scheduler import Scheduler, SchedulerStore
 from kai_skills import (
@@ -84,6 +97,21 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "memory_recall_tokens": 600,
     "http_allow_private": False,
     "model_prices": {},
+    "context_compression": True,
+    "context_compression_ratio": 0.5,
+    "context_keep_recent": 6,
+    "model_fallback": [],
+    "subagent_profiles": {},
+    "subagent_auto_resume": True,
+    "learning_loop_enabled": False,
+    "memory_nudges": False,
+    "memory_nudge_interval": 86400,
+    "session_summaries": False,
+    "user_profile_provider": {
+        "enabled": False, "base_url": "", "api_key": "",
+        "api_key_env": "KAI_USER_PROFILE_API_KEY", "user_id": "default", "timeout": 5.0,
+    },
+    "terminal_backend": "local",
 }
 
 EDITABLE_SETTINGS = {
@@ -92,7 +120,19 @@ EDITABLE_SETTINGS = {
     "max_tool_calls", "max_tokens", "temperature", "max_output_tokens", "max_context_tokens",
     "revoked_skills_file", "skills_auto_route", "routing_enabled", "routing_chains",
     "memory_recall_tokens", "http_allow_private", "model_prices",
+    "context_compression", "context_compression_ratio", "context_keep_recent",
+    "model_fallback", "subagent_profiles", "subagent_auto_resume",
+    "learning_loop_enabled", "memory_nudges", "memory_nudge_interval",
+    "session_summaries", "user_profile_provider", "terminal_backend",
 }
+
+FEATURE_SETTING_KEYS = {
+    "context_compression", "context_compression_ratio", "context_keep_recent",
+    "model_fallback", "subagent_profiles", "subagent_auto_resume",
+    "learning_loop_enabled", "memory_nudges", "memory_nudge_interval",
+    "session_summaries", "user_profile_provider",
+}
+TERMINAL_BACKENDS = ("local", "docker", "ssh", "modal", "daytona", "vercel", "plugin")
 
 
 def _parse_bool_setting(value: Any) -> bool | None:
@@ -144,7 +184,10 @@ class AppContainer:
         self.task_router = TaskRouter()
 
         self.memory = MemoryStore(self.data_dir / "kai.db")
+        self._approval_leases: ApprovalLeaseStore | None = None
+        self._subagent_tasks: set[asyncio.Task[Any]] = set()
         self.provider_store = ProviderStore(self.data_dir / "providers.json")
+        self.plugins = PluginManager(self.data_dir)
         self.router = ModelRouter()
         self.router.active_provider = str(self.settings.get("active_provider") or "ollama")
         self.router.active_model = str(self.settings.get("active_model") or "")
@@ -221,11 +264,17 @@ class AppContainer:
         self.notify_queues: set[asyncio.Queue[dict[str, Any]]] = set()
         self._start_scheduler = start_scheduler
         self._scheduler_started = False
-        self.recovery_report: dict[str, Any] = {"plans": [], "goals": [], "scheduler_tasks": 0}
+        self.recovery_report: dict[str, Any] = {"plans": [], "goals": [], "scheduler_tasks": 0, "subagents": []}
         # Recover state left behind by a previous process before any runner starts.
         # Read-only CLI inspection commands opt out via recover_state=False.
         if recover_state:
             self._recover_interrupted_state(include_queued=(recover_state is not False and recover_state != "running_only"))
+
+    @property
+    def approval_leases(self) -> ApprovalLeaseStore:
+        if self._approval_leases is None:
+            self._approval_leases = ApprovalLeaseStore(self.data_dir / "kai.db")
+        return self._approval_leases
 
     def _recover_interrupted_state(self, *, include_queued: bool = True) -> dict[str, Any]:
         """Mark orphaned running/queued runs interrupted; never auto-run them."""
@@ -249,10 +298,15 @@ class AppContainer:
                 report["scheduler_tasks"] = int(self.scheduler_store.recover_interrupted(include_queued=include_queued))
         except Exception:
             pass
+        try:
+            report["subagents"] = list(self.plans.recover_interrupted_subagents())
+        except Exception:
+            report["subagents"] = []
         self.recovery_report = {
             "plans": sorted(set(self.recovery_report.get("plans") or []) | set(report["plans"])),
             "goals": sorted(set(self.recovery_report.get("goals") or []) | set(report["goals"])),
             "scheduler_tasks": int(self.recovery_report.get("scheduler_tasks") or 0) + int(report["scheduler_tasks"]),
+            "subagents": sorted(set(self.recovery_report.get("subagents") or []) | set(report.get("subagents") or [])),
         }
         return report
 
@@ -331,6 +385,13 @@ class AppContainer:
                             normalized_prices = validate_model_prices(v)
                             if normalized_prices is not None:
                                 self.settings[k] = normalized_prices
+                        elif k in FEATURE_SETTING_KEYS:
+                            feature = validate_learning_settings({k: v})
+                            if k in feature:
+                                self.settings[k] = feature[k]
+                        elif k == "terminal_backend":
+                            if str(v).strip().lower() in TERMINAL_BACKENDS:
+                                self.settings[k] = str(v).strip().lower()
                         else:
                             self.settings[k] = v
             except Exception:
@@ -340,9 +401,57 @@ class AppContainer:
         import json
         tmp = self._settings_path().with_suffix(".tmp")
         tmp.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except Exception:
+            pass
         os.replace(tmp, self._settings_path())
 
+    def public_settings(self) -> dict[str, Any]:
+        """Settings safe to return over API (nested secrets masked)."""
+        _secret_exact = {
+            "api_key", "api_keys", "token", "secret", "password", "passwd", "pwd",
+            "authorization", "cookie", "credentials", "credential", "telegram_token",
+            "access_token", "refresh_token", "client_secret", "private_key",
+        }
+
+        def _is_secret_key(name: str) -> bool:
+            low = str(name or "").strip().lower().replace("-", "_")
+            if low in _secret_exact:
+                return True
+            if low.endswith(("_api_key", "_secret", "_password", "_passwd", "_token",
+                             "_credential", "_credentials", "_cookie", "_private_key")):
+                return True
+            return low.startswith(("api_key_", "secret_"))
+
+        def mask(value: Any, key: str | None = None) -> Any:
+            if key is not None and _is_secret_key(key):
+                if value in (None, ""):
+                    return ""
+                return "[REDACTED]"
+            if isinstance(value, dict):
+                return {str(k): mask(v, str(k)) for k, v in value.items()}
+            if isinstance(value, list):
+                return [mask(item, None) for item in value]
+            return value
+
+        return mask(copy.deepcopy(self.settings))
+
     def update_settings(self, patch: dict[str, Any]) -> dict[str, Any]:
+        validated_features = validate_learning_settings(patch)
+        patch = dict(patch)
+        for k in list(patch):
+            if k in FEATURE_SETTING_KEYS:
+                if k in validated_features:
+                    patch[k] = validated_features[k]
+                else:
+                    patch.pop(k, None)
+            elif k == "terminal_backend":
+                val = str(patch[k]).strip().lower() if isinstance(patch[k], str) else ""
+                if val in TERMINAL_BACKENDS:
+                    patch[k] = val
+                else:
+                    patch.pop(k, None)
         for k, v in patch.items():
             if k not in EDITABLE_SETTINGS:
                 continue
@@ -430,7 +539,7 @@ class AppContainer:
                 pass
         if "revoked_skills_file" in patch and getattr(self, "skills", None) is not None:
             self.reload_skills()
-        return dict(self.settings)
+        return self.public_settings()
 
     def preview_route(self, text: str) -> dict[str, Any]:
         """Preview task classification and model selection without saving anything."""
@@ -463,6 +572,26 @@ class AppContainer:
             self.router.register(name, prov)
         if self.router.active_provider not in providers and providers:
             self.router.active_provider = "ollama" if "ollama" in providers else next(iter(providers))
+
+    def providers_status(self) -> dict[str, Any]:
+        providers: list[dict[str, Any]] = []
+        for cfg in self.provider_store.all():
+            keys = cfg.key_list() if hasattr(cfg, "key_list") else ([cfg.api_key] if cfg.api_key else [])
+            providers.append({
+                "id": cfg.id,
+                "configured": bool(keys),
+                "key_count": len(keys),
+                "last4": [(k[-4:] if len(k) >= 8 else "••••") for k in keys],
+            })
+        return {"providers": providers}
+
+    def export_trajectories(self, *, compress: bool = False, session_id: str | None = None,
+                            include_subagents: bool = True) -> dict[str, Any]:
+        from kai_agents.trajectories import export_trajectories
+        return export_trajectories(
+            self.data_dir, self.memory, compress=compress, session_id=session_id,
+            include_subagents=include_subagents, subagent_store=self.plans,
+        )
 
     def set_active_model(self, provider: str, model: str) -> None:
         self.router.set_active(provider, model)
@@ -504,8 +633,69 @@ class AppContainer:
             await self.mcp.start_all()
         except Exception:
             pass  # MCP failures must never stop KAI from starting
+        self._schedule_subagent_resumes()
+
+    def _schedule_subagent_resumes(self) -> None:
+        if not bool(self.settings.get("subagent_auto_resume", True)):
+            return
+        try:
+            runs = self.plans.list_subagent_runs(status="interrupted", limit=50)
+        except Exception:
+            return
+        loop = None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        for run in runs:
+            if not run.get("auto_resume"):
+                continue
+            sid = str(run.get("child_session_id") or "")
+            if not sid:
+                continue
+            if any(not t.done() and getattr(t, "_kai_subagent_id", None) == sid for t in self._subagent_tasks):
+                continue
+            task = loop.create_task(self._resume_subagent_quiet(sid))
+            try:
+                task._kai_subagent_id = sid  # type: ignore[attr-defined]
+            except Exception:
+                pass
+            self._subagent_tasks.add(task)
+            task.add_done_callback(self._subagent_tasks.discard)
+
+    async def _resume_subagent_quiet(self, child_session_id: str) -> None:
+        try:
+            await self.resume_subagent(child_session_id)
+        except Exception:
+            pass
+
+    async def resume_subagent(self, child_session_id: str) -> dict[str, Any] | None:
+        """Manually (or from startup) resume a persisted interrupted subagent run."""
+        run = self.plans.get_subagent_run(child_session_id)
+        if run is None:
+            return None
+        if run.get("status") == "completed" and run.get("output"):
+            return run
+        try:
+            await self._run_subagent(
+                run.get("task") or "", child_session_id,
+                profile_name=run.get("profile_name") or None,
+                parent_session_id=run.get("parent_session_id") or "",
+            )
+        except Exception:
+            pass
+        return self.plans.get_subagent_run(child_session_id)
 
     async def shutdown(self) -> None:
+        active_subagents = [t for t in list(self._subagent_tasks) if not t.done()]
+        for task in active_subagents:
+            task.cancel()
+        if active_subagents:
+            try:
+                await asyncio.gather(*active_subagents, return_exceptions=True)
+            except Exception:
+                pass
+        self._subagent_tasks.clear()
         try:
             await self.mcp.close()
         except Exception:
@@ -532,6 +722,11 @@ class AppContainer:
             self.bots.close()
         except Exception:
             pass
+        try:
+            if self._approval_leases is not None:
+                self._approval_leases.close()
+        except Exception:
+            pass
         self.memory.close()
         self.scheduler_store.close()
 
@@ -547,6 +742,7 @@ class AppContainer:
             workspace=str(self.workspace),
             auto_approve=auto_set,
             approval_callback=approval_callback,
+            lease_store=getattr(self, "approval_leases", None),
         )
 
     def make_loop(self, *, approval_callback: Any = None, max_steps: int | None = None,
@@ -646,6 +842,7 @@ class AppContainer:
                 workspace=str(self.workspace),
                 auto_approve=set(settings.get("auto_approve") or []),
                 approval_callback=None,
+                lease_store=getattr(self, "approval_leases", None),
             ),
             context=ContextManager(max_context_tokens=int(settings.get("max_context_tokens", 24000))),
             workspace=str(self.workspace),
@@ -662,6 +859,7 @@ class AppContainer:
             routing_chains=settings.get("routing_chains") if isinstance(settings.get("routing_chains"), dict) else {},
             memory_recall_tokens=int(settings.get("memory_recall_tokens", 600)),
             model_prices=settings.get("model_prices") if isinstance(settings.get("model_prices"), dict) else {},
+            **agent_feature_kwargs(settings),
         )
         content = ""
         errors: list[str] = []
@@ -692,6 +890,7 @@ class AppContainer:
                 workspace=str(self.workspace),
                 auto_approve=set(settings.get("auto_approve") or []),
                 approval_callback=None,
+                lease_store=getattr(self, "approval_leases", None),
             ),
             context=ContextManager(max_context_tokens=int(settings.get("max_context_tokens", 24000))),
             workspace=str(self.workspace),
@@ -708,6 +907,7 @@ class AppContainer:
             routing_chains=settings.get("routing_chains") if isinstance(settings.get("routing_chains"), dict) else {},
             memory_recall_tokens=int(settings.get("memory_recall_tokens", 600)),
             model_prices=settings.get("model_prices") if isinstance(settings.get("model_prices"), dict) else {},
+            **agent_feature_kwargs(settings),
         )
         started = time.monotonic()
         content = ""
@@ -751,7 +951,16 @@ class AppContainer:
             "failure_signature": failure_signature,
         }
 
-    async def _run_subagent(self, task: str, child_session_id: str) -> str:
+    async def _run_subagent(self, task: str, child_session_id: str,
+                            profile_name: str | None = None,
+                            parent_session_id: str = "") -> str:
+        settings = self.settings
+        profiles = validate_subagent_profiles(settings.get("subagent_profiles") or {}) or {}
+        chosen_profile = str(profile_name or "").strip()
+        profile_cfg = dict(profiles.get(chosen_profile) or {}) if chosen_profile else {}
+        if chosen_profile and chosen_profile not in profiles and chosen_profile != "default":
+            # Unknown profiles fall back to safe defaults but stay recorded.
+            profile_cfg = {}
         parent_cb = self._approval_cb_var.get()
         bot_ctx = self._bot_context_var.get()
         if bot_ctx:
@@ -762,41 +971,135 @@ class AppContainer:
                 workspace=workspace,
                 auto_approve=set(bot_ctx.get("auto_approve") or set()),
                 approval_callback=parent_cb,
+                lease_store=getattr(self, "approval_leases", None),
             )
             allowed_roots = list(bot_ctx.get("allowed_roots") or [])
             skill_provider = bot_ctx.get("skill_provider")
-            model_ref = bot_ctx.get("model_ref")
+            default_model_ref = bot_ctx.get("model_ref")
         else:
             workspace = str(self.workspace)
             tools_view = self.tools.without({"delegate_task"})
             permissions = self._permissions(parent_cb)
-            allowed_roots = [str(r) for r in (self.settings.get("allowed_roots") or [])]
+            allowed_roots = [str(r) for r in (settings.get("allowed_roots") or [])]
             skill_provider = None
-            model_ref = self._model_ref(None)
-        # Subagents share the parent's approval callback, cannot delegate further,
-        # inherit the active bot's isolated workspace/tools/skills and have tighter budgets.
-        loop = AgentLoop(
-            router=self.router, tools=tools_view, memory=self.memory,
-            permissions=permissions,
-            context=ContextManager(max_context_tokens=int(self.settings.get("max_context_tokens", 24000))),
-            workspace=workspace,
-            allowed_roots=allowed_roots,
-            max_steps=6, max_seconds=60.0, max_tool_calls=8,
-            max_tokens=30000, temperature=0.4,
-            max_output_tokens=int(self.settings.get("max_output_tokens", 2048)),
-            skill_provider=skill_provider,
-            skills_auto_route=False,
-            memory_recall_tokens=int(self.settings.get("memory_recall_tokens", 600)),
-            model_prices=self.settings.get("model_prices") if isinstance(self.settings.get("model_prices"), dict) else {},
-        )
+            default_model_ref = self._model_ref(None)
+
+        model_ref = default_model_ref
+        cfg_provider = str(profile_cfg.get("provider") or "").strip()
+        cfg_model = str(profile_cfg.get("model") or "").strip()
+        if cfg_provider and cfg_model:
+            model_ref = f"{cfg_provider}:{cfg_model}"
+        elif cfg_model:
+            provider = str(getattr(self.router, "active_provider", "") or "ollama")
+            model_ref = f"{provider}:{cfg_model}"
+        elif cfg_provider:
+            providers = self.router.providers() if hasattr(self.router, "providers") else {}
+            prov_obj = providers.get(cfg_provider)
+            models = getattr(prov_obj, "default_models", None) if prov_obj is not None else None
+            if isinstance(models, (list, tuple)) and models:
+                model_ref = f"{cfg_provider}:{models[0]}"
+
+        max_steps = int(profile_cfg.get("max_steps") or 6)
+        max_seconds = float(profile_cfg.get("max_seconds") or 60.0)
+        max_tool_calls = int(profile_cfg.get("max_tool_calls") or 8)
+        max_tokens = int(profile_cfg.get("max_tokens") or 30000)
+        temperature = float(profile_cfg.get("temperature") if profile_cfg.get("temperature") is not None else 0.4)
+        max_output_tokens = int(profile_cfg.get("max_output_tokens") or settings.get("max_output_tokens", 2048))
+        effective_parent = str(parent_session_id or "")
+        if not effective_parent and "-sub-" in str(child_session_id):
+            effective_parent = str(child_session_id).rsplit("-sub-", 1)[0]
+
+        run = self.plans.get_subagent_run(child_session_id)
+        if run is None:
+            run = self.plans.create_subagent_run(
+                child_session_id, task, parent_session_id=effective_parent,
+                profile_name=chosen_profile or "default", model_ref=model_ref or "",
+                auto_resume=bool(settings.get("subagent_auto_resume", True)),
+            )
+        elif run.get("status") == "completed" and run.get("output"):
+            return str(run.get("output") or "")
+
+        def save_fence(fence_obj: Any) -> None:
+            try:
+                self.plans.save_subagent_fence(child_session_id, fence_obj.to_json())
+            except Exception:
+                pass
+
+        fence = fence_from_json(run.get("effect_fence_json") or "{}", on_change=save_fence)
+        attempts = int(run.get("attempts") or 0)
+        auto_resume_retries = 1 if bool(settings.get("subagent_auto_resume", True)) else 0
+        last_error = ""
         content = ""
-        async for ev in loop.run(child_session_id, task, model_ref=model_ref, agent_mode=True,
-                                 session_source="subagent"):
-            if ev["type"] == "done":
-                content = ev.get("content") or ""
-            elif ev["type"] == "error":
-                raise RuntimeError(ev.get("message") or "subagent failed")
-        return content.strip() or "(no answer)"
+        for attempt in range(auto_resume_retries + 1):
+            attempts += 1
+            self.plans.update_subagent_run(
+                child_session_id, status="running", error="", attempts=attempts,
+                model_ref=model_ref or run.get("model_ref") or "",
+                effect_fence_json=fence.to_json(),
+            )
+            loop = AgentLoop(
+                router=self.router, tools=tools_view, memory=self.memory,
+                permissions=permissions,
+                context=ContextManager(max_context_tokens=int(settings.get("max_context_tokens", 24000))),
+                workspace=workspace,
+                allowed_roots=allowed_roots,
+                max_steps=max_steps, max_seconds=max_seconds, max_tool_calls=max_tool_calls,
+                max_tokens=max_tokens, temperature=temperature,
+                max_output_tokens=max_output_tokens,
+                skill_provider=skill_provider,
+                skills_auto_route=False,
+                memory_recall_tokens=int(settings.get("memory_recall_tokens", 600)),
+                model_prices=settings.get("model_prices") if isinstance(settings.get("model_prices"), dict) else {},
+                effect_fence=fence,
+                **agent_feature_kwargs(settings),
+            )
+            content = ""
+            errors: list[str] = []
+            steps = 0
+            tool_calls = 0
+            try:
+                async for ev in loop.run(
+                    child_session_id, task, model_ref=model_ref, agent_mode=True,
+                    session_source="subagent", persist_user_message=(attempt == 0),
+                ):
+                    kind = ev.get("type")
+                    if kind == "done":
+                        content = str(ev.get("content") or content)
+                        try:
+                            steps = max(steps, int(ev.get("steps") or 0))
+                        except (TypeError, ValueError):
+                            pass
+                    elif kind == "error":
+                        errors.append(str(ev.get("message") or ev.get("code") or "error"))
+                    elif kind == "tool_call":
+                        tool_calls += 1
+            except asyncio.CancelledError:
+                self.plans.update_subagent_run(
+                    child_session_id, status="interrupted", error="interrupted: subagent cancelled",
+                    steps=steps, tool_calls=tool_calls, effect_fence_json=fence.to_json(),
+                )
+                raise
+            except Exception as exc:
+                safe = f"{type(exc).__name__}: {str(exc)[:200]}"
+                errors.append(safe)
+                last_error = safe
+            if not errors:
+                self.plans.update_subagent_run(
+                    child_session_id, status="completed", output=content.strip() or "(no answer)",
+                    error="", steps=steps, tool_calls=tool_calls,
+                    effect_fence_json=fence.to_json(),
+                )
+                return content.strip() or "(no answer)"
+            last_error = "; ".join(errors)[:500]
+            self.plans.update_subagent_run(
+                child_session_id, status="interrupted" if attempt < auto_resume_retries else "failed",
+                output=content, error=last_error, steps=steps, tool_calls=tool_calls,
+                effect_fence_json=fence.to_json(),
+            )
+            if attempt < auto_resume_retries and not (self._auto_approve_var.get() is None and False):
+                await asyncio.sleep(0.01)
+                continue
+        raise RuntimeError(last_error or "subagent failed")
 
     # -- scheduler -----------------------------------------------------------
     async def _scheduler_executor(self, task: Any) -> str:

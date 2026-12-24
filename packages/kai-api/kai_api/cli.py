@@ -17,6 +17,7 @@ from .cli_commands import (
     cmd_connections,
     cmd_gateway,
     cmd_help,
+    cmd_insights,
     cmd_logs,
     cmd_memory,
     cmd_schedule,
@@ -1194,6 +1195,12 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--json", action="store_true", dest="status_json", default=False, help="print clean JSON")
     _add_ui_flags(st)
     st.set_defaults(func=cmd_status)
+
+    ins = sub.add_parser("insights", help="usage/cost/tool analytics for 7, 30 or 90 days")
+    ins.add_argument("--days", type=int, default=7, help="period in days: 7, 30 or 90 (default 7)")
+    ins.add_argument("--json", action="store_true", dest="insights_json", default=False, help="print clean JSON")
+    _add_ui_flags(ins)
+    ins.set_defaults(func=cmd_insights)
 
     su = sub.add_parser("setup", help="check Ollama/models and choose a default model")
     su.add_argument("--check", action="store_true", help="check only; write nothing")

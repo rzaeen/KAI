@@ -59,6 +59,8 @@ class TelegramBridge:
         session_prefix: str | None = None,
         bot_username: str | None = None,
         telegram_bot_id: int | None = None,
+        pairing: Any = None,
+        on_pair: Callable[[int, int], None] | None = None,
     ) -> None:
         self.container = container
         self.config = config
@@ -89,6 +91,10 @@ class TelegramBridge:
         self._bot_username = str(bot_username if bot_username is not None else (config.bot_username or "")).strip().lstrip("@")
         raw_bot_id = telegram_bot_id if telegram_bot_id is not None else config.telegram_bot_id
         self._telegram_bot_id = raw_bot_id if isinstance(raw_bot_id, int) and not isinstance(raw_bot_id, bool) else None
+        self.pairing = pairing
+        self.on_pair = on_pair
+        self._paired_users: set[int] = set()
+        self._paired_chats: set[int] = set()
         self._seen_messages: "OrderedDict[tuple[int, int], float]" = OrderedDict()
         self._rate_events: dict[tuple[int, int], "deque[float]"] = {}
         try:
@@ -336,7 +342,8 @@ class TelegramBridge:
             return False
         if not isinstance(chat_id, int) or isinstance(chat_id, bool):
             return False
-        return user_id in self.config.allowed_users or chat_id in self.config.allowed_chats
+        return (user_id in self.config.allowed_users or chat_id in self.config.allowed_chats
+                or user_id in self._paired_users or chat_id in self._paired_chats)
 
     # -- polling ------------------------------------------------------------
     def _dispatch(self, update: dict[str, Any]) -> None:
@@ -468,10 +475,34 @@ class TelegramBridge:
         thread_id = raw_thread if isinstance(raw_thread, int) and not isinstance(raw_thread, bool) else None
         reply_id = message_id if is_group and isinstance(message_id, int) and not isinstance(message_id, bool) else None
         if not self.is_authorized(user_id, chat_id):
+            raw_pair_text = message.get("text")
+            if (isinstance(raw_pair_text, str) and raw_pair_text.strip().lower().startswith("/pair")
+                    and self.pairing is not None and isinstance(chat_id, int) and chat_id > 0):
+                ok, _info = self.pairing.redeem(raw_pair_text, user_id, chat_id=chat_id, platform="telegram")
+                if ok:
+                    self._paired_users.add(user_id)
+                    self._paired_chats.add(chat_id)
+                    if self.on_pair is not None:
+                        try:
+                            self.on_pair(user_id, chat_id)
+                        except Exception as exc:
+                            logger.warning("telegram: on_pair callback failed (%s)", type(exc).__name__)
+                    await self._send_safe(chat_id, "تم ربط المحادثة بنجاح ✓", thread_id=thread_id,
+                                          reply_to_message_id=reply_id)
+                    return
+                await self._send_safe(chat_id, "رمز الربط غير صالح أو منتهي.", thread_id=thread_id,
+                                      reply_to_message_id=reply_id)
+                return
             # ignore silently; log only ids (never message content) so the owner can
             # find their numeric chat id when setting up the allowlist
             logger.info("telegram: ignored message from unauthorized user=%s chat=%s", user_id, chat_id)
             self._notify_unauthorized("message", user_id, chat_id, sender)
+            if (self.pairing is not None and str(chat_type).lower() not in GROUP_CHAT_TYPES
+                    and isinstance(chat_id, int) and chat_id > 0 and isinstance(user_id, int) and user_id > 0):
+                try:
+                    self.pairing.issue(user_id, chat_id, platform="telegram")
+                except Exception:
+                    pass
             return
         text = message.get("text")
         if not isinstance(text, str) or not text.strip():

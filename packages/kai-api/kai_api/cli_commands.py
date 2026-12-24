@@ -541,6 +541,64 @@ def _mask_string(value: str) -> str:
         return value
 
 
+def cmd_insights(args: argparse.Namespace) -> int:
+    from .container import AppContainer
+    try:
+        days = int(getattr(args, "days", 7))
+    except (TypeError, ValueError):
+        days = 0
+    if days not in (7, 30, 90):
+        msg = "الأيام المدعومة 7 أو 30 أو 90 فقط"
+        if bool(getattr(args, "insights_json", False)):
+            print_json({"error": "days must be 7, 30 or 90"})
+        else:
+            print_error(msg + " · days must be 7, 30 or 90", args)
+        return 2
+    data_dir = _data_dir(args)
+    workspace = _workspace(args, data_dir)
+    container = None
+    try:
+        container = AppContainer(data_dir, workspace, start_scheduler=False, recover_state="running_only")
+        from kai_memory.insights import compute_insights
+        data = compute_insights(container.memory, days)
+    except Exception as exc:
+        if bool(getattr(args, "insights_json", False)):
+            print_json({"error": f"insights failed ({type(exc).__name__})"})
+        else:
+            print_error(f"insights: failed ({type(exc).__name__})", args)
+        return 1
+    finally:
+        if container is not None:
+            for closer in (
+                lambda: container.plans.close(), container.bots.close, container.memory.close,
+                container.scheduler_store.close, lambda: container.approval_leases.close(),
+            ):
+                try:
+                    closer()
+                except Exception:
+                    pass
+    if bool(getattr(args, "insights_json", False)):
+        print_json(data)
+        return 0
+    console = get_console(args)
+    console.print(Text("KAI CLI  ·  التحليلات · Insights", style="kai.heading"))
+    console.print(Text(f"آخر {data['days']} يوماً · last {data['days']} days", style="kai.dim"))
+    console.print()
+    totals = data.get("totals") or {}
+    console.print(Text(
+        f"runs={totals.get('runs', 0)}  tokens={totals.get('tokens', 0)}  "
+        f"known_cost_usd=${float(totals.get('known_cost_usd', 0.0) or 0.0):.6f}  "
+        f"unknown_cost_runs={totals.get('unknown_cost_runs', 0)}",
+        style="kai.value",
+    ))
+    table = make_table(headers=("النموذج · Model", "تشغيلات · Runs", "رموز · Tokens", "تكلفة · Cost USD"))
+    for item in data.get("by_model") or []:
+        table.add_row(str(item.get("model") or ""), str(item.get("runs")), str(item.get("tokens")),
+                      f"{float(item.get('cost_usd', 0.0) or 0.0):.6f}")
+    console.print(table)
+    return 0
+
+
 def cmd_memory(args: argparse.Namespace) -> int:
     action = getattr(args, "memory_action", None) or "stats"
     want_json = bool(getattr(args, "memory_json", False))
@@ -1074,6 +1132,30 @@ def _coerce_setting(key: str, raw: Any) -> Any:
         if normalized is None:
             raise ValueError("model_prices must map model names to valid non-negative input/output prices")
         return normalized
+    if key in ("context_compression", "subagent_auto_resume", "learning_loop_enabled",
+               "memory_nudges", "session_summaries"):
+        return as_bool(text)
+    if key == "context_compression_ratio":
+        return as_float(text, 0.3, 0.8)
+    if key == "context_keep_recent":
+        return as_int(text, 2, 20)
+    if key == "memory_nudge_interval":
+        return as_int(text, 60, 604800)
+    if key == "terminal_backend":
+        value = str(text).strip().lower()
+        if value not in ("local", "docker", "ssh", "modal", "daytona", "vercel", "plugin"):
+            raise ValueError("terminal_backend must be one of: local, docker, ssh, modal, daytona, vercel, plugin")
+        return value
+    if key in ("model_fallback", "subagent_profiles", "user_profile_provider"):
+        if key == "model_fallback":
+            parsed = text if isinstance(text, list) else _parse_json_value(str(text), list, key)
+        else:
+            parsed = text if isinstance(text, dict) else _parse_json_value(str(text), dict, key)
+        from kai_core.feature_settings import validate_learning_settings
+        normalized = validate_learning_settings({key: parsed})
+        if key not in normalized:
+            raise ValueError(f"{key} has an invalid value")
+        return normalized[key]
     raise ValueError(f"setting '{key}' cannot be edited from the CLI")
 
 
