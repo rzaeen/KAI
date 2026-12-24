@@ -341,3 +341,41 @@ describe("Batch B channels and media API contracts", () => {
     }
   });
 });
+
+describe("Wave C plugin, catalog and overwrite API contracts", () => {
+  it("calls plugin install/uninstall, provider catalog and import overwrite endpoints", async () => {
+    localStorage.clear();
+    const calls: { url: string; init: RequestInit }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init: init || {} });
+      return new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    try {
+      await api.providerCatalog();
+      await api.installPlugin("C:\\plugins\\local", false);
+      await api.installPlugin("C:\\plugins\\local", true);
+      await api.uninstallPlugin("local/one");
+      await api.importApply("openclaw", true);
+      await api.importApply("openclaw");
+
+      expect(calls.map((c) => c.url)).toEqual([
+        "/api/providers/catalog",
+        "/api/plugins/install",
+        "/api/plugins/install",
+        "/api/plugins/local%2Fone",
+        "/api/import/apply",
+        "/api/import/apply",
+      ]);
+      expect(calls[1].init.method).toBe("POST");
+      expect(JSON.parse(String(calls[1].init.body))).toEqual({ path: "C:\\plugins\\local", overwrite: false });
+      expect(JSON.parse(String(calls[2].init.body))).toEqual({ path: "C:\\plugins\\local", overwrite: true });
+      expect(calls[3].init.method).toBe("DELETE");
+      expect(JSON.parse(String(calls[4].init.body))).toEqual({ source: "openclaw", confirm: true, overwrite: true });
+      expect(JSON.parse(String(calls[5].init.body))).toEqual({ source: "openclaw", confirm: true });
+    } finally {
+      globalThis.fetch = original;
+      localStorage.clear();
+    }
+  });
+});

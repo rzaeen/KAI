@@ -135,6 +135,7 @@ export default function ImportWizard({ open, onClose, notify, onApplied }: Props
   const [applyLoading, setApplyLoading] = useState(false);
   const [applyError, setApplyError] = useState("");
   const [result, setResult] = useState<ImportApplyResponse | null>(null);
+  const [overwriteInstructions, setOverwriteInstructions] = useState(false);
 
   const openRef = useRef(open);
   openRef.current = open;
@@ -188,6 +189,7 @@ export default function ImportWizard({ open, onClose, notify, onApplied }: Props
     setApplyError("");
     setApplyLoading(false);
     setResult(null);
+    setOverwriteInstructions(false);
     applyLockRef.current = false;
     void loadSources();
     return () => {
@@ -248,7 +250,7 @@ export default function ImportWizard({ open, onClose, notify, onApplied }: Props
     setApplyError("");
     try {
       if (typeof api.importApply !== "function") throw new Error(tRef.current("errorOccurred"));
-      const res = await api.importApply(sourceId);
+      const res = overwriteInstructions ? await api.importApply(sourceId, true) : await api.importApply(sourceId);
       if (!openRef.current) return;
       const normalized: ImportApplyResponse = res && typeof res === "object" ? res : {};
       setResult(normalized);
@@ -274,6 +276,7 @@ export default function ImportWizard({ open, onClose, notify, onApplied }: Props
     setPreviewLoading(false);
     setApplyError("");
     setResult(null);
+    setOverwriteInstructions(false);
     void loadSources();
   };
 
@@ -587,6 +590,21 @@ export default function ImportWizard({ open, onClose, notify, onApplied }: Props
             <div className="import-source-banner">
               <span>{t("importConfirmSource")}:</span>
               <strong dir="auto">{previewSource}</strong>
+            </div>
+            <div className="import-overwrite">
+              <label className="access-check" htmlFor={`${uid}-overwrite`}>
+                <input
+                  id={`${uid}-overwrite`}
+                  type="checkbox"
+                  checked={overwriteInstructions}
+                  disabled={applyLoading}
+                  onChange={(event) => setOverwriteInstructions(event.target.checked)}
+                />
+                <span>{t("importOverwriteLabel")}</span>
+              </label>
+              <p className="import-overwrite-warning" role="note">
+                <Info size={14} aria-hidden="true" /> {t("importOverwriteWarning")}
+              </p>
             </div>
             {hasPreviewDetails(preview.items) && previewItemsGrid(preview.items || {})}
             {previewWarnings.length > 0 && warningsBlock(previewWarnings)}

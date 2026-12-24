@@ -224,6 +224,39 @@ describe("ImportWizard", () => {
     expect(within(dialog).getByText("memory skipped (ValueError)")).toBeInTheDocument();
   });
 
+  it("shows Wave C settings/instructions preview items and sends overwrite only when explicitly enabled", async () => {
+    vi.mocked(api.importSources).mockResolvedValue(sourcesResponse);
+    vi.mocked(api.importPreview).mockResolvedValue({
+      source: "openclaw",
+      memories: [{ content: "a", origin: "notes.md" }],
+      skills: [],
+      settings: { theme: "dark", accent: "cyan" },
+      instructions: ["AGENTS.md"],
+      counts: { memories: 1, skills: 0, settings: 2, instructions: 1, skipped: 0 },
+      warnings: [],
+    } as unknown as ImportPreviewResponse);
+    vi.mocked(api.importApply).mockResolvedValue({ imported: 4, skipped: 0, warnings: [] } as unknown as ImportApplyResponse);
+    renderWizard();
+    const dialog = screen.getByRole("dialog", { name: "معالج الاستيراد" });
+    await within(dialog).findByRole("radio", { name: /OpenClaw/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "معاينة الاختيار" }));
+    expect(await within(dialog).findByRole("button", { name: /متابعة إلى التأكيد/ })).toBeInTheDocument();
+    const grid = dialog.querySelector(".import-count-grid") as HTMLElement;
+    expect(within(grid).getByText("2")).toBeInTheDocument();
+    expect(within(grid).getAllByText("1")).toHaveLength(2);
+    expect(within(grid).getByText("0")).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /متابعة إلى التأكيد/ }));
+    const overwrite = within(dialog).getByLabelText("السماح باستبدال AGENTS.md الموجود");
+    expect(overwrite).not.toBeChecked();
+    expect(within(dialog).getByText(/AGENTS\.md\.bak/)).toBeInTheDocument();
+    fireEvent.click(overwrite);
+    expect(overwrite).toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "تأكيد الاستيراد" }));
+    await waitFor(() => expect(api.importApply).toHaveBeenCalledWith("openclaw", true));
+    expect(await within(dialog).findByText("إجمالي العناصر المستوردة")).toBeInTheDocument();
+  });
+
   it("renders English labels for the wizard", async () => {
     vi.mocked(api.importSources).mockResolvedValue(sourcesResponse);
     render(

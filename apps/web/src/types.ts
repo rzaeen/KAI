@@ -149,6 +149,24 @@ export interface ProvidersStatusResponse {
   providers: ProviderStatus[];
 }
 
+export interface ProviderCatalogEntry {
+  id: string;
+  label: string;
+  kind: string;
+  base_url: string;
+  default_models: string[];
+  docs_url: string;
+  requires_key: boolean;
+  configurable: boolean;
+  notes: string;
+  has_key: boolean;
+  configured: boolean;
+}
+
+export interface ProviderCatalogResponse {
+  providers: ProviderCatalogEntry[];
+}
+
 export interface ProviderKeyResponse {
   provider?: ProviderInfo | Record<string, unknown>;
   status?: ProvidersStatusResponse;
@@ -918,6 +936,17 @@ export interface PluginInfo {
 
 export interface PluginsResponse {
   plugins: PluginInfo[];
+}
+
+export interface PluginInstallResponse {
+  ok: boolean;
+  plugin: PluginInfo;
+}
+
+export interface PluginUninstallResponse {
+  ok: boolean;
+  deleted: boolean;
+  id: string;
 }
 
 export interface PluginMutationResponse {

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { Check, Cpu, Eye, EyeOff, Globe, KeyRound, Pencil, Plus, RefreshCw, Trash2, Wifi } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Cpu, ExternalLink, Eye, EyeOff, Globe, KeyRound, Pencil, Plus, RefreshCw, Trash2, Wifi } from "lucide-react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
-import type { ModelsResponse, ProviderInfo } from "../types";
+import type { ModelsResponse, ProviderCatalogEntry, ProviderInfo } from "../types";
 import { ErrorState, Modal, SkeletonCards, Spinner } from "../components/ui";
 
 type Notify = (msg: string, isError?: boolean) => void;
@@ -24,6 +24,28 @@ export default function ModelsPanel({ notify, onChanged }: { notify: Notify; onC
   const [saving, setSaving] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [activeBusy, setActiveBusy] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<ProviderCatalogEntry[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const catalogReqRef = useRef(0);
+  const hasCatalogApi = typeof api.providerCatalog === "function";
+
+  const loadCatalog = useCallback(async () => {
+    if (typeof api.providerCatalog !== "function") return;
+    const requestId = ++catalogReqRef.current;
+    setCatalogLoading(true);
+    setCatalogError("");
+    try {
+      const res = await api.providerCatalog();
+      if (requestId !== catalogReqRef.current) return;
+      setCatalog(Array.isArray(res?.providers) ? res.providers : []);
+    } catch (e) {
+      if (requestId !== catalogReqRef.current) return;
+      setCatalogError((e as Error).message || t("errorOccurred"));
+    } finally {
+      if (requestId === catalogReqRef.current) setCatalogLoading(false);
+    }
+  }, [t]);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -39,7 +61,11 @@ export default function ModelsPanel({ notify, onChanged }: { notify: Notify; onC
     }
   }, [notify]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    void load();
+    void loadCatalog();
+    return () => { catalogReqRef.current += 1; };
+  }, [load, loadCatalog]);
 
   const useModel = async (provider: string, model: string) => {
     const key = `${provider}:${model}`;
@@ -67,6 +93,38 @@ export default function ModelsPanel({ notify, onChanged }: { notify: Notify; onC
     setShowKey(false);
   };
 
+  const openPreset = (preset: ProviderCatalogEntry) => {
+    const existing = data?.providers.find((p) => p.id === preset.id);
+    if (existing) {
+      openEdit(existing);
+      return;
+    }
+    setForm({
+      id: preset.id,
+      kind: preset.kind || "custom",
+      label: preset.label || preset.id,
+      base_url: preset.base_url || "",
+      api_key: "",
+      models: (preset.default_models || []).join(", "),
+    });
+    setEditingId(null);
+    setShowKey(false);
+  };
+
+  const applyCatalogPreset = (presetId: string) => {
+    if (!presetId) return;
+    const preset = catalog.find((item) => item.id === presetId);
+    if (!preset || !form) return;
+    setForm({
+      ...form,
+      id: preset.id,
+      kind: preset.kind || "custom",
+      label: preset.label || preset.id,
+      base_url: preset.base_url || "",
+      models: form.models || (preset.default_models || []).join(", "),
+    });
+  };
+
   const save = async () => {
     if (!form || !form.id.trim() || !form.base_url.trim() || saving) return;
     setSaving(true);
@@ -78,13 +136,20 @@ export default function ModelsPanel({ notify, onChanged }: { notify: Notify; onC
       });
       notify(t("providerSaved"));
       setForm(null); setEditingId(null);
-      await load(true); onChanged();
+      await load(true);
+      void loadCatalog();
+      onChanged();
     } catch (e) { notify((e as Error).message, true); } finally { setSaving(false); }
   };
 
   const removeProvider = async (id: string) => {
     if (!window.confirm(t("deleteProviderConfirm"))) return;
-    try { await api.deleteProvider(id); await load(true); onChanged(); } catch (e) { notify((e as Error).message, true); }
+    try {
+      await api.deleteProvider(id);
+      await load(true);
+      void loadCatalog();
+      onChanged();
+    } catch (e) { notify((e as Error).message, true); }
   };
 
   const active = data?.active;
@@ -204,6 +269,72 @@ export default function ModelsPanel({ notify, onChanged }: { notify: Notify; onC
                 ))}
               </div>
             )}
+            {hasCatalogApi && (
+              <section className="provider-catalog-section" aria-labelledby="provider-catalog-title">
+                <div className="provider-catalog-head">
+                  <div>
+                    <h2 id="provider-catalog-title" className="section-title" style={{ margin: 0 }}>{t("providerCatalogTitle")}</h2>
+                    <p className="settings-field-hint">{t("providerCatalogHint")}</p>
+                  </div>
+                  <button type="button" className="btn btn-sm" onClick={() => { void loadCatalog(); }} disabled={catalogLoading} aria-label={t("refresh")} title={t("refresh")}>
+                    {catalogLoading ? <Spinner /> : <RefreshCw size={13} aria-hidden="true" />} {t("refresh")}
+                  </button>
+                </div>
+                {catalogLoading && catalog.length === 0 ? (
+                  <div className="plugins-loading-text" role="status"><Spinner /> {t("providerCatalogLoading")}</div>
+                ) : catalogError && catalog.length === 0 ? (
+                  <ErrorState message={catalogError} onRetry={() => { void loadCatalog(); }} />
+                ) : catalog.length === 0 ? (
+                  <div className="empty-state">{t("providerCatalogEmpty")}</div>
+                ) : (
+                  <>
+                    {catalogError && <div style={{ marginBottom: "0.7rem" }}><ErrorState message={catalogError} onRetry={() => { void loadCatalog(); }} /></div>}
+                    <div className="provider-catalog-grid">
+                      {catalog.map((preset) => {
+                        const exists = (data?.providers || []).some((p) => p.id === preset.id);
+                        return (
+                          <article key={preset.id} className="card provider-catalog-card" aria-labelledby={`catalog-${preset.id}-title`}>
+                            <div className="provider-catalog-card-head">
+                              <h3 id={`catalog-${preset.id}-title`} className="provider-catalog-name">{preset.label}</h3>
+                              <span className="badge mono" dir="ltr">{preset.id}</span>
+                              {preset.configured ? (
+                                <span className="badge badge-ok"><Check size={11} aria-hidden="true" /> {t("providerCatalogConfigured")}</span>
+                              ) : preset.requires_key ? (
+                                <span className="badge badge-warn" title={t("apiKey")}><KeyRound size={11} aria-hidden="true" /> {t("providerCatalogNeedsKey")}</span>
+                              ) : (
+                                <span className="badge badge-ok">{t("providerCatalogLocal")}</span>
+                              )}
+                            </div>
+                            <div className="provider-catalog-url mono" dir="ltr">
+                              {preset.base_url || t("providerCatalogBaseUrlMissing")}
+                            </div>
+                            {preset.notes && <p className="provider-catalog-notes" dir="auto">{preset.notes}</p>}
+                            <div className="provider-catalog-actions">
+                              {preset.docs_url && (
+                                <a className="btn btn-sm btn-ghost" href={preset.docs_url} target="_blank" rel="noopener noreferrer">
+                                  <ExternalLink size={13} aria-hidden="true" /> {t("providerCatalogDocs")}
+                                </a>
+                              )}
+                              <div style={{ flex: 1 }} />
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => openPreset(preset)}
+                                disabled={!preset.configurable}
+                                aria-label={`${t("providerCatalogConfigure")}: ${preset.label}`}
+                              >
+                                {exists ? <Pencil size={13} aria-hidden="true" /> : <Plus size={13} aria-hidden="true" />}
+                                {exists ? t("edit") : t("providerCatalogConfigure")}
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </section>
+            )}
             <p style={{ fontSize: "0.78rem", color: "var(--text-faint)", marginTop: "0.9rem" }}>{t("storeKeyNote")}</p>
           </>
         )}
@@ -217,6 +348,22 @@ export default function ModelsPanel({ notify, onChanged }: { notify: Notify; onC
       >
         {form && (
           <div style={{ display: "grid", gap: "0.75rem" }}>
+            {!editingId && catalog.length > 0 && (
+              <div className="field">
+                <label className="label" htmlFor="pv-catalog">{t("providerCatalogSelectLabel")}</label>
+                <select
+                  id="pv-catalog"
+                  className="select"
+                  value=""
+                  onChange={(e) => applyCatalogPreset(e.target.value)}
+                >
+                  <option value="">{t("providerCatalogSelectPlaceholder")}</option>
+                  {catalog.map((preset) => (
+                    <option key={preset.id} value={preset.id}>{preset.label}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="field-row-2" style={{ gap: "0.7rem" }}>
               <div className="field">
                 <label className="label" htmlFor="pv-id">{t("providerId")}</label>

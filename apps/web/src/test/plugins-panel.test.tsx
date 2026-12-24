@@ -10,6 +10,9 @@ vi.mock("../api", () => ({
     plugins: vi.fn(),
     enablePlugin: vi.fn(),
     disablePlugin: vi.fn(),
+    installPlugin: vi.fn(),
+    uninstallPlugin: vi.fn(),
+    upload: vi.fn(),
   },
 }));
 
@@ -42,6 +45,9 @@ beforeEach(() => {
   vi.mocked(api.plugins).mockReset();
   vi.mocked(api.enablePlugin).mockReset();
   vi.mocked(api.disablePlugin).mockReset();
+  vi.mocked(api.installPlugin).mockReset();
+  vi.mocked(api.uninstallPlugin).mockReset();
+  vi.mocked(api.upload).mockReset();
   vi.mocked(api.plugins).mockResolvedValue({ plugins: [alpha, beta] });
 });
 
@@ -52,7 +58,7 @@ afterEach(() => {
 });
 
 describe("PluginsPanel", () => {
-  it("renders plugin state, version, description and persisted last_error without any install button", async () => {
+  it("renders plugin state, version, description and persisted last_error with local install only", async () => {
     renderPanel();
     const dialog = await screen.findByRole("heading", { level: 1, name: "الإضافات" });
     expect(dialog).toBeInTheDocument();
@@ -68,7 +74,9 @@ describe("PluginsPanel", () => {
     expect(within(betaCard).getByText("module failed to load")).toBeInTheDocument();
     expect(within(betaCard).getByText("آخر خطأ")).toBeInTheDocument();
     expect(within(betaCard).getByRole("switch", { name: /تفعيل: Beta Plugin/ })).toHaveAttribute("aria-checked", "false");
-    expect(screen.queryByRole("button", { name: /تثبيت/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "تثبيت إضافة" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /تثبيت من الإنترنت/ })).not.toBeInTheDocument();
+    expect(within(betaCard).getByRole("button", { name: "إزالة الإضافة: Beta Plugin" })).toBeInTheDocument();
   });
 
   it("enables a disabled plugin with a real spinner, updates state and keeps the server last_error when returned", async () => {
@@ -167,4 +175,96 @@ describe("PluginsPanel", () => {
     expect(within(alphaCard).getByText("Enabled")).toBeInTheDocument();
     expect(within(alphaCard).getByRole("switch", { name: /Disable: Alpha Plugin/ })).toBeInTheDocument();
   });
+  it("installs a plugin only from a local folder/ZIP path, rejects remote URLs and shows raw errors", async () => {
+    const gamma: PluginInfo = {
+      id: "gamma", name: "Gamma Plugin", version: "1.0.0", description: "Local install.", enabled: false, last_error: null,
+    };
+    vi.mocked(api.installPlugin).mockResolvedValue({ ok: true, plugin: gamma });
+    renderPanel();
+    await screen.findByRole("heading", { name: "Alpha Plugin" });
+
+    fireEvent.click(screen.getByRole("button", { name: "تثبيت إضافة" }));
+    let dialog = screen.getByRole("dialog", { name: "تثبيت إضافة من مسار محلي" });
+    expect(within(dialog).getByText(/لا يُنزَّل أي شيء من الإنترنت/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+    expect(within(dialog).getByText("أدخل مساراً محلياً.")).toBeInTheDocument();
+    expect(api.installPlugin).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText("مسار المجلد أو ZIP"), { target: { value: "https://example.com/plugin.zip" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+    expect(within(dialog).getByText("لا يُقبل رابط إنترنت؛ يجب أن يكون مساراً محلياً.")).toBeInTheDocument();
+    expect(api.installPlugin).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText("مسار المجلد أو ZIP"), { target: { value: "C:\\plugins\\gamma" } });
+    fireEvent.click(within(dialog).getByLabelText("استبدال إضافة موجودة بنفس المعرّف"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+    await waitFor(() => expect(api.installPlugin).toHaveBeenCalledWith("C:\\plugins\\gamma", true));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByRole("heading", { name: "Gamma Plugin" })).toBeInTheDocument();
+    expect(notify).toHaveBeenCalledWith("تم تثبيت الإضافة.");
+
+    vi.mocked(api.installPlugin).mockRejectedValueOnce(new Error("invalid plugin manifest: name is required"));
+    fireEvent.click(screen.getByRole("button", { name: "تثبيت إضافة" }));
+    dialog = screen.getByRole("dialog", { name: "تثبيت إضافة من مسار محلي" });
+    fireEvent.change(within(dialog).getByLabelText("مسار المجلد أو ZIP"), { target: { value: "/tmp/bad-plugin" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+    expect(await within(dialog).findByText("invalid plugin manifest: name is required")).toBeInTheDocument();
+    expect(within(dialog).getByText("تعذّر تثبيت الإضافة")).toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
+  });
+
+  it("installs from an uploaded ZIP file by uploading it first and rejecting non-ZIP or empty selection", async () => {
+    const zipped: PluginInfo = {
+      id: "zipped", name: "Zipped Plugin", version: "2.0.0", description: "From zip.", enabled: false, last_error: null,
+    };
+    const file = new File([new Uint8Array([80, 75, 3, 4])], "zipped.zip", { type: "application/zip" });
+    vi.mocked(api.upload).mockResolvedValue({ name: "zipped.zip", path: "E:\\ws\\uploads\\zipped.zip", relative_path: "uploads/zipped.zip", size: 4 });
+    vi.mocked(api.installPlugin).mockResolvedValue({ ok: true, plugin: zipped });
+    renderPanel();
+    await screen.findByRole("heading", { name: "Alpha Plugin" });
+    fireEvent.click(screen.getByRole("button", { name: "تثبيت إضافة" }));
+    const dialog = screen.getByRole("dialog", { name: "تثبيت إضافة من مسار محلي" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "رفع ملف ZIP" }));
+    expect(within(dialog).queryByLabelText("مسار المجلد أو ZIP")).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+    expect(within(dialog).getByText("اختر ملف ZIP أولاً.")).toBeInTheDocument();
+    expect(api.upload).not.toHaveBeenCalled();
+
+    const badFile = new File(["hello"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(within(dialog).getByLabelText("ملف الإضافة (ZIP)"), { target: { files: [badFile] } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+    expect(within(dialog).getByText("اختر ملف ZIP صالحاً (الامتداد .zip).")).toBeInTheDocument();
+    expect(api.upload).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText("ملف الإضافة (ZIP)"), { target: { files: [file] } });
+    expect(within(dialog).getByText(/uploads/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+    await waitFor(() => expect(api.upload).toHaveBeenCalledWith(file));
+    await waitFor(() => expect(api.installPlugin).toHaveBeenCalledWith("E:\\ws\\uploads\\zipped.zip", false));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await screen.findByRole("heading", { name: "Zipped Plugin" })).toBeInTheDocument();
+    expect(notify).toHaveBeenCalledWith("تم تثبيت الإضافة.");
+  });
+
+  it("uninstalls a plugin only after an in-UI confirmation and keeps raw errors in the dialog", async () => {
+    vi.mocked(api.uninstallPlugin).mockRejectedValueOnce(new Error("plugin is in use"));
+    renderPanel();
+    const alphaCard = await waitFor(() => pluginCard("Alpha Plugin"));
+    fireEvent.click(within(alphaCard).getByRole("button", { name: "إزالة الإضافة: Alpha Plugin" }));
+    let dialog = screen.getByRole("dialog", { name: "إزالة الإضافة؟" });
+    expect(within(dialog).getByText(/ستُزال ملفات الإضافة من مجلد الإضافات نهائياً/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Alpha Plugin")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "إزالة الإضافة" }));
+    expect(await within(dialog).findByText("plugin is in use")).toBeInTheDocument();
+    expect(within(dialog).getByText("تعذّر إزالة الإضافة")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Alpha Plugin" })).toBeInTheDocument();
+
+    vi.mocked(api.uninstallPlugin).mockResolvedValueOnce({ ok: true, deleted: true, id: "alpha" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "إزالة الإضافة" }));
+    await waitFor(() => expect(api.uninstallPlugin).toHaveBeenCalledWith("alpha"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByRole("heading", { name: "Alpha Plugin" })).not.toBeInTheDocument();
+    expect(notify).toHaveBeenCalledWith("أُزيلت الإضافة.");
+  });
+
 });

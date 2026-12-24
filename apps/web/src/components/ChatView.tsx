@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import {
   AlertCircle, AlertTriangle, ArrowDown, Bot, Check, CheckCircle2, ChevronDown, ChevronUp, Copy, CornerDownRight,
   FileText, FolderTree, GitBranch, GraduationCap, Info, Loader2, Paperclip, Play, RotateCcw, Send, ShieldAlert,
-  ShieldCheck, Sparkles, Square, Trash2, Wrench, X, XCircle, Code2,
+  ShieldCheck, Sparkles, Square, Trash2, WifiOff, Wrench, X, XCircle, Code2,
 } from "lucide-react";
 import { useI18n } from "../i18n";
 import type {
@@ -30,6 +30,8 @@ interface Props {
   messages: UIMessage[];
   live: LiveState;
   connected: boolean;
+  /** عند انقطاع الشبكة: يبقى الإدخال محفوظاً لكن يُعطَّل الإرسال برسالة واضحة. */
+  offline?: boolean;
   running: boolean;
   approvals: ApprovalRequest[];
   agentMode: boolean;
@@ -272,6 +274,7 @@ function LoadingMessages() {
 export default function ChatView(props: Props) {
   const { t } = useI18n();
   const { messages, live, running, approvals, agentMode } = props;
+  const offline = Boolean(props.offline);
   const [text, setText] = useState(() => props.draft ?? "");
   const [attaching, setAttaching] = useState(false);
   const [exporting, setExporting] = useState<SessionExportFormat | null>(null);
@@ -351,6 +354,7 @@ export default function ChatView(props: Props) {
   const submit = () => {
     const value = text.trim();
     if (!value) return;
+    if (offline) return;
     // حالة الانشغال معروفة: لا نُسقط الكلمات، بل نصطفّها للدور التالي
     if (running) {
       if (props.connected && props.onEnqueue) {
@@ -376,6 +380,7 @@ export default function ChatView(props: Props) {
   useEffect(() => {
     const held = heldEnterRef.current;
     if (!held) return;
+    if (offline) { heldEnterRef.current = null; return; }
     const stillMeant = held.scope === scope && held.text === textRef.current.trim();
     if (!stillMeant) {
       heldEnterRef.current = null;
@@ -518,7 +523,7 @@ export default function ChatView(props: Props) {
             <p className="welcome-sub">{t("welcomeSubtitle")}</p>
             <div className="suggestion-grid">
               {suggestions.map((s) => (
-                <button key={s.label} type="button" className="suggestion" disabled={!props.connected || running} onClick={() => props.onSuggestion(s.label)}>
+                <button key={s.label} type="button" className="suggestion" disabled={!props.connected || offline || running} onClick={() => props.onSuggestion(s.label)}>
                   {s.icon}
                   <span>{s.label}</span>
                 </button>
@@ -632,7 +637,7 @@ export default function ChatView(props: Props) {
                         <div style={{ fontWeight: 700 }}>{t("errorOccurred")}</div>
                         <div style={{ color: "var(--text-muted)", overflowWrap: "anywhere" }}>{live.error}</div>
                       </div>
-                      <button type="button" className="btn btn-sm" onClick={props.onRetry} disabled={!props.connected || running}>
+                      <button type="button" className="btn btn-sm" onClick={props.onRetry} disabled={!props.connected || offline || running}>
                         <RotateCcw size={13} aria-hidden="true" /> {t("retry")}
                       </button>
                     </div>
@@ -700,7 +705,7 @@ export default function ChatView(props: Props) {
                     <span className="queue-text" dir="auto" title={item.text}>{item.text}</span>
                     {item.automatic && <span className="queue-auto">{t("queueAutomaticNote")}</span>}
                   </div>
-                  {!running && props.connected && props.onSendQueued && (
+                  {!running && props.connected && !offline && props.onSendQueued && (
                     <button type="button" className="btn btn-ghost btn-icon btn-xs" onClick={() => props.onSendQueued?.(item.id)} aria-label={t("sendQueuedNow")} title={t("sendQueuedNow")}>
                       <Send size={13} aria-hidden="true" />
                     </button>
@@ -751,7 +756,7 @@ export default function ChatView(props: Props) {
               title={t("attachHint")}
               aria-label={t("attach")}
               aria-busy={attaching}
-              disabled={attaching || !props.connected}
+              disabled={attaching || !props.connected || offline}
               onClick={() => fileRef.current?.click()}
             >
               {attaching ? <Loader2 size={17} className="spin" aria-hidden="true" /> : <Paperclip size={17} aria-hidden="true" />}
@@ -763,13 +768,23 @@ export default function ChatView(props: Props) {
                 <Square size={14} aria-hidden="true" /> {t("stop")}
               </button>
             ) : (
-              <button type="button" className="btn btn-primary btn-sm composer-send" onClick={submit} disabled={!text.trim() || !props.connected}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm composer-send"
+                onClick={submit}
+                disabled={!text.trim() || !props.connected || offline}
+                title={offline ? t("pwaOfflineSendBlocked") : undefined}
+              >
                 <Send size={15} aria-hidden="true" /> {t("send")}
               </button>
             )}
           </div>
         </div>
-        {!props.connected && (
+        {offline ? (
+          <p className="composer-hint offline-composer-hint" role="status">
+            <WifiOff size={13} aria-hidden="true" /> {t("pwaOfflineSendBlocked")}
+          </p>
+        ) : !props.connected && (
           <p className="composer-hint" role="status">{t("reconnecting")}</p>
         )}
       </div>

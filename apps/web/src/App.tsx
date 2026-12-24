@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, BarChart3, Blocks, BookOpen, Bot, Brain, CalendarClock, Code2, Cpu, FileText, FolderInput, GraduationCap, History, Image as ImageIcon, Keyboard, Languages, Link2, Menu,
   MessageSquarePlus, MessagesSquare, Moon, Palette, PanelLeftClose, PanelLeftOpen, RefreshCw, Search,
-  Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Upload, Workflow, Wrench, X,
+  Settings as SettingsIcon, ShieldCheck, Sparkles, Sun, Upload, WifiOff, Workflow, Wrench, X,
 } from "lucide-react";
 import { api, wsUrl } from "./api";
 import { useI18n, type Lang } from "./i18n";
@@ -41,6 +41,8 @@ import ImportWizard from "./panels/ImportWizard";
 import LearningPanel from "./panels/LearningPanel";
 import AccessPanel from "./panels/AccessPanel";
 import MediaPanel from "./panels/MediaPanel";
+import PwaInstallControl, { OfflineBadge } from "./components/PwaInstallControl";
+import { useOnlineStatus } from "./lib/pwa";
 
 const EMPTY_LIVE: LiveState = { sessionId: null, content: "", tools: [], error: "", status: "idle", usage: null };
 const MOBILE_QUERY = "(max-width: 860px)";
@@ -61,6 +63,7 @@ async function readFileText(file: File): Promise<string> {
 
 export default function App() {
   const { t, lang, setLang } = useI18n();
+  const online = useOnlineStatus();
   const [view, setView] = useState<View>("chat");
   const [connected, setConnected] = useState<boolean | null>(null);
   const [wsReady, setWsReady] = useState(false);
@@ -124,6 +127,8 @@ export default function App() {
   const sessionsRef = useRef<SessionInfo[]>([]);
   const importFileInputRef = useRef<HTMLInputElement>(null);
   const importInFlightRef = useRef(false);
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
   sessionRef.current = sessionId;
   runningRef.current = running;
   liveRef.current = live;
@@ -524,6 +529,10 @@ export default function App() {
   const sendMessage = useCallback((raw: string): boolean => {
     const text = raw.trim();
     if (!text) return false;
+    if (!onlineRef.current) {
+      notify(t("pwaOfflineSendBlocked"), true);
+      return false;
+    }
     if (runningRef.current) return false;
     const openWs = wsRef.current;
     if (!openWs || openWs.readyState !== WebSocket.OPEN) {
@@ -576,7 +585,7 @@ export default function App() {
 
   // إرسال تلقائي لأول رسالة في الطابور بعد انتهاء الدور الحالي (يتوقف عند الإيقاف أو الخطأ)
   useEffect(() => {
-    if (running || connected !== true || !wsReady || loadingSession || queuePaused) return;
+    if (!online || running || connected !== true || !wsReady || loadingSession || queuePaused) return;
     if (live.status === "error" || live.status === "thinking" || live.status === "tool") return;
     const list = queues[scope] || [];
     if (list.length === 0) return;
@@ -586,7 +595,7 @@ export default function App() {
     if (!accepted) {
       updateScopeQueue(scope, (cur) => [next, ...cur.filter((q) => q.id !== next.id)]);
     }
-  }, [connected, live.status, loadingSession, queuePaused, queues, running, scope, sendMessage, updateScopeQueue, wsReady]);
+  }, [connected, live.status, loadingSession, online, queuePaused, queues, running, scope, sendMessage, updateScopeQueue, wsReady]);
 
   const sendQueuedNow = useCallback((id: string) => {
     const s = sessionRef.current ? scopeKey(sessionRef.current) : NEW_SCOPE;
@@ -1032,6 +1041,7 @@ export default function App() {
       <div className="app-shell" style={{ alignItems: "center", justifyContent: "center", padding: "1rem" }}>
         <div className="card" style={{ maxWidth: 420, textAlign: "center", display: "grid", gap: "0.7rem", justifyItems: "center" }}>
           <AlertTriangle size={34} color="var(--warn)" aria-hidden="true" />
+          {!online && <OfflineBadge />}
           <strong style={{ fontSize: "1.05rem" }}>{t("notConnected")}</strong>
           <p style={{ color: "var(--text-muted)", fontSize: "0.85rem", margin: 0 }}>{API_HINT}</p>
           <button type="button" className="btn btn-primary" onClick={bootstrap}><RefreshCw size={15} aria-hidden="true" /> {t("reload")}</button>
@@ -1104,25 +1114,37 @@ export default function App() {
             <span className="topbar-title" title={title}>{title}</span>
           </div>
           <div style={{ flex: 1 }} />
+          <PwaInstallControl />
           <div
             className="topbar-status"
             role="status"
             aria-live="polite"
-            title={wsReady ? t("connectedTo") : t("connecting")}
+            title={!online ? t("pwaOffline") : wsReady ? t("connectedTo") : t("connecting")}
           >
-            <span className={`status-dot ${running ? "busy" : wsReady ? "ok" : "err"}`} aria-hidden="true" />
-            <span className="status-label">{statusText}</span>
+            {!online ? (
+              <OfflineBadge />
+            ) : (
+              <>
+                <span className={`status-dot ${running ? "busy" : wsReady ? "ok" : "err"}`} aria-hidden="true" />
+                <span className="status-label">{statusText}</span>
+              </>
+            )}
           </div>
         </header>
 
-        {connected === true && !wsReady && (
+        {!online && (
+          <div className="connection-banner offline-banner" role="status">
+            <WifiOff size={14} aria-hidden="true" /> {t("pwaOfflineHint")}
+          </div>
+        )}
+        {online && connected === true && !wsReady && (
           <div className="connection-banner" role="status">{t("reconnecting")}</div>
         )}
 
         <div className={`app-stage stage-${view}`}>
         {view === "chat" && (
           <ChatView
-            messages={messages} live={live} connected={connected === true && wsReady} running={running}
+            messages={messages} live={live} connected={connected === true && wsReady} offline={!online} running={running}
             approvals={approvals} agentMode={agentMode} statusText={statusText} loading={loadingSession}
             onSend={sendMessage} onStop={stopRun} onRetry={retry} onApproval={answerApproval}
             onAttach={attach} onSuggestion={(txt) => { sendMessage(txt); }} onToggleAgent={toggleAgent}

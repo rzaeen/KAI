@@ -1,0 +1,19 @@
+{
+  "name": "KAI — كاي",
+  "short_name": "KAI",
+  "description": "وكيل ذكي عربي أولاً، مفتوح المصدر — KAI AI agent, Arabic-first and open source.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#05070B",
+  "theme_color": "#05070B",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
