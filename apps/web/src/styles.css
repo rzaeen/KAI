@@ -2496,3 +2496,11 @@ button:disabled:not(.input):not(.select) { opacity: 0.55; }
   .design-icon-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
   .design-button-grid { gap: 0.75rem; }
 }
+
+/* ---------- MCP transport (stdio / HTTP) ---------- */
+.mcp-transport-select { width: auto; min-width: 160px; max-width: 220px; }
+.mcp-transport-badge { gap: 0.3rem; font-family: var(--kai-font-mono); font-size: 0.7rem; }
+.mcp-url code { unicode-bidi: isolate; }
+@media (max-width: 620px) {
+  .mcp-transport-select { width: 100%; max-width: none; }
+}

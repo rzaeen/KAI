@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
-  AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Clock, KeyRound, Loader2, Pencil, Plus,
+  AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Clock, Globe, KeyRound, Loader2, Pencil, Plus,
   PlugZap, PowerOff, RefreshCw, Save, Server, ShieldAlert, ShieldCheck, Terminal, Trash2, Unplug,
   Wifi, Wrench, type LucideIcon,
 } from "lucide-react";
 import { api } from "../api";
 import { useI18n, type Key } from "../i18n";
-import type { McpServer, McpServerPayload, ToolInfo } from "../types";
+import type { McpServer, McpServerPayload, McpTransport, ToolInfo } from "../types";
 import { ErrorState, Modal, SkeletonCards } from "../components/ui";
 import IconTile from "../components/IconTile";
 
 type Notify = (msg: string, isError?: boolean) => void;
 type PendingAction = "toggle" | "test" | "delete";
 type McpStatus = "connected" | "disconnected" | "disabled" | "error";
-type McpField = "id" | "command" | "args" | "env" | "timeout";
+type McpField = "id" | "transport" | "command" | "args" | "env" | "url" | "headers" | "timeout";
+type McpFormTransport = "stdio" | "http";
 
 interface McpTestOutcome {
   ok: boolean;
@@ -24,11 +25,23 @@ interface McpTestOutcome {
 interface McpFormState {
   id: string;
   name: string;
+  transport: McpFormTransport;
   command: string;
   argsText: string;
   envText: string;
+  url: string;
+  headersText: string;
   timeout: string;
   enabled: boolean;
+}
+
+interface NormalizedMcpServer extends McpServer {
+  transport: McpTransport;
+  command: string;
+  args: string[];
+  url: string;
+  env_keys: string[];
+  header_keys: string[];
 }
 
 interface ValidatedMcpForm {
@@ -36,9 +49,12 @@ interface ValidatedMcpForm {
   errors: string[];
   fieldErrors: Partial<Record<McpField, boolean>>;
   id: string;
+  transport: McpFormTransport;
   command: string;
   args: string[];
   env?: Record<string, string>;
+  url: string;
+  headers?: Record<string, string>;
   timeout: number;
 }
 
@@ -46,6 +62,11 @@ const MCP_ID_RE = /^[a-z0-9._-]{1,40}$/;
 const MCP_MAX_ARGS = 50;
 const MCP_MAX_ENV = 64;
 const MCP_ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const MCP_MAX_URL = 2048;
+const MCP_MAX_HEADERS = 64;
+const MCP_MAX_HEADER_KEY = 128;
+const MCP_MAX_HEADER_VALUE = 4096;
+const MCP_HEADER_NAME_RE = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 const MCP_TIMEOUT_MIN = 1;
 const MCP_TIMEOUT_MAX = 120;
 const DEFAULT_TIMEOUT = 30;
@@ -64,11 +85,29 @@ function normalizeNameList(value: unknown): string[] {
     .filter((item) => item.length > 0);
 }
 
-function normalizeServer(raw: McpServer): McpServer {
+function inferTransport(raw: McpServer): McpTransport {
+  const candidate = typeof raw.transport === "string" ? raw.transport.trim().toLowerCase() : "";
+  if (candidate === "stdio" || candidate === "http" || candidate === "auto") return candidate;
+  const hasUrl = typeof raw.url === "string" && raw.url.trim().length > 0;
+  const hasCommand = typeof raw.command === "string" && raw.command.trim().length > 0;
+  return hasUrl && !hasCommand ? "http" : "stdio";
+}
+
+function effectiveTransport(server: Pick<McpServer, "transport" | "url" | "command">): McpFormTransport {
+  const transport = server.transport;
+  if (transport === "http") return "http";
+  if (transport === "auto") return server.url && !server.command ? "http" : "stdio";
+  return "stdio";
+}
+
+function normalizeServer(raw: McpServer): NormalizedMcpServer {
   const id = String(raw.id ?? "");
   const tools = normalizeNameList(raw.tools);
   const envKeys = normalizeNameList(raw.env_keys);
+  const headerKeys = normalizeNameList(raw.header_keys);
   const args = Array.isArray(raw.args) ? raw.args.map((item) => String(item)) : [];
+  const command = typeof raw.command === "string" ? raw.command : "";
+  const url = typeof raw.url === "string" ? raw.url : "";
   const count = typeof raw.tools_count === "number" && Number.isFinite(raw.tools_count)
     ? raw.tools_count
     : tools.length;
@@ -77,19 +116,22 @@ function normalizeServer(raw: McpServer): McpServer {
     ...raw,
     id,
     name: raw.name || id,
-    command: raw.command || "",
+    transport: inferTransport(raw),
+    command,
     args,
+    url,
     enabled: raw.enabled !== false,
     connected: raw.connected === true,
     tools_count: Math.max(0, count),
     tools,
     env_keys: envKeys,
+    header_keys: headerKeys,
     last_error: raw.last_error ?? null,
     timeout,
   };
 }
 
-function normalizeServers(value: unknown): McpServer[] {
+function normalizeServers(value: unknown): NormalizedMcpServer[] {
   return Array.isArray(value) ? (value as McpServer[]).map(normalizeServer) : [];
 }
 
@@ -104,9 +146,12 @@ function emptyForm(): McpFormState {
   return {
     id: "",
     name: "",
+    transport: "stdio",
     command: "",
     argsText: "",
     envText: "",
+    url: "",
+    headersText: "",
     timeout: String(DEFAULT_TIMEOUT),
     enabled: true,
   };
@@ -218,6 +263,75 @@ function parseEnvText(
   return { env: count > 0 ? env : undefined, count, errors };
 }
 
+function parseHeadersText(
+  input: string,
+  t: (key: Key) => string,
+): { headers?: Record<string, string>; count: number; errors: string[] } {
+  const headers: Record<string, string> = {};
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  let countEntries = 0;
+  const lines = input.split(/\r?\n/);
+  lines.forEach((rawLine, index) => {
+    const line = rawLine.trim();
+    if (!line) return;
+    const lineLabel = `${t("mcpEnvLinePrefix")} ${index + 1}`;
+    const eq = line.indexOf("=");
+    if (eq < 1) {
+      errors.push(`${lineLabel}: ${t("mcpHeaderInvalidFormat")}`);
+      return;
+    }
+    const key = line.slice(0, eq).trim();
+    const value = line.slice(eq + 1).trim();
+    if (!key || key.length > MCP_MAX_HEADER_KEY || !MCP_HEADER_NAME_RE.test(key)) {
+      errors.push(`${lineLabel}: ${t("mcpHeaderInvalidKey")}`);
+      return;
+    }
+    const lower = key.toLowerCase();
+    if (seen.has(lower)) {
+      errors.push(`${lineLabel}: ${t("mcpHeaderDuplicateKey")} ${key}`);
+      return;
+    }
+    if (value.length > MCP_MAX_HEADER_VALUE || /[\r\n\x00]/.test(value)) {
+      // لا تُعرض قيمة الترويسة في رسالة الخطأ أبداً.
+      errors.push(`${lineLabel}: ${t("mcpHeaderInvalidValue")}`);
+      return;
+    }
+    seen.add(lower);
+    countEntries += 1;
+    if (countEntries > MCP_MAX_HEADERS) {
+      if (!errors.includes(t("mcpHeaderLimit"))) errors.push(t("mcpHeaderLimit"));
+      return;
+    }
+    headers[key] = value;
+  });
+  const count = Object.keys(headers).length;
+  return { headers: count > 0 ? headers : undefined, count, errors };
+}
+
+function validateHttpUrl(
+  input: string,
+  t: (key: Key) => string,
+): { url: string; errors: string[] } {
+  const url = input.trim();
+  if (!url) return { url: "", errors: [t("mcpUrlRequired")] };
+  if (url.length > MCP_MAX_URL || /[\x00-\x1f\x7f]/.test(url)) {
+    return { url, errors: [t("mcpUrlInvalid")] };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { url, errors: [t("mcpUrlInvalid")] };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { url, errors: [t("mcpUrlScheme")] };
+  }
+  if (!parsed.hostname) return { url, errors: [t("mcpUrlInvalid")] };
+  if (parsed.username || parsed.password) return { url, errors: [t("mcpUrlCredentials")] };
+  return { url, errors: [] };
+}
+
 function validateMcpForm(
   form: McpFormState,
   isEdit: boolean,
@@ -235,24 +349,49 @@ function validateMcpForm(
       fieldErrors.id = true;
     }
   }
-  const command = form.command.trim();
-  if (!command) {
-    errors.push(t("mcpCommandRequired"));
-    fieldErrors.command = true;
+  const transport: McpFormTransport = form.transport === "http" ? "http" : "stdio";
+  let command = "";
+  let args: string[] = [];
+  let env: Record<string, string> | undefined;
+  let url = "";
+  let headers: Record<string, string> | undefined;
+
+  if (transport === "stdio") {
+    command = form.command.trim();
+    if (!command) {
+      errors.push(t("mcpCommandRequired"));
+      fieldErrors.command = true;
+    }
+    const parsedArgs = parseArgsText(form.argsText);
+    if (parsedArgs.unclosedQuote) {
+      errors.push(t("mcpArgsUnclosedQuote"));
+      fieldErrors.args = true;
+    } else if (parsedArgs.args.length > MCP_MAX_ARGS) {
+      errors.push(t("mcpArgsLimit"));
+      fieldErrors.args = true;
+    }
+    args = parsedArgs.args;
+    const parsedEnv = parseEnvText(form.envText, t);
+    if (parsedEnv.errors.length > 0) {
+      errors.push(...parsedEnv.errors);
+      fieldErrors.env = true;
+    }
+    env = parsedEnv.env;
+  } else {
+    const parsedUrl = validateHttpUrl(form.url, t);
+    if (parsedUrl.errors.length > 0) {
+      errors.push(...parsedUrl.errors);
+      fieldErrors.url = true;
+    }
+    url = parsedUrl.url;
+    const parsedHeaders = parseHeadersText(form.headersText, t);
+    if (parsedHeaders.errors.length > 0) {
+      errors.push(...parsedHeaders.errors);
+      fieldErrors.headers = true;
+    }
+    headers = parsedHeaders.headers;
   }
-  const parsedArgs = parseArgsText(form.argsText);
-  if (parsedArgs.unclosedQuote) {
-    errors.push(t("mcpArgsUnclosedQuote"));
-    fieldErrors.args = true;
-  } else if (parsedArgs.args.length > MCP_MAX_ARGS) {
-    errors.push(t("mcpArgsLimit"));
-    fieldErrors.args = true;
-  }
-  const parsedEnv = parseEnvText(form.envText, t);
-  if (parsedEnv.errors.length > 0) {
-    errors.push(...parsedEnv.errors);
-    fieldErrors.env = true;
-  }
+
   const timeoutRaw = form.timeout.trim();
   let timeout = Number.NaN;
   if (!timeoutRaw) {
@@ -272,9 +411,12 @@ function validateMcpForm(
     errors,
     fieldErrors,
     id,
+    transport,
     command,
-    args: parsedArgs.args,
-    env: parsedEnv.env,
+    args,
+    env,
+    url,
+    headers,
     timeout,
   };
 }
@@ -282,13 +424,13 @@ function validateMcpForm(
 function McpServerCard({
   server, pending, testResult, onToggle, onTest, onEdit, onDelete,
 }: {
-  server: McpServer;
+  server: NormalizedMcpServer;
   pending?: PendingAction;
   testResult?: McpTestOutcome;
-  onToggle: (server: McpServer) => void;
-  onTest: (server: McpServer) => void;
-  onEdit: (server: McpServer) => void;
-  onDelete: (server: McpServer) => void;
+  onToggle: (server: NormalizedMcpServer) => void;
+  onTest: (server: NormalizedMcpServer) => void;
+  onEdit: (server: NormalizedMcpServer) => void;
+  onDelete: (server: NormalizedMcpServer) => void;
 }) {
   const { t } = useI18n();
   const toolsListId = useId();
@@ -296,6 +438,12 @@ function McpServerCard({
   const displayName = (server.name || "").trim() || server.id;
   const tools = server.tools ?? [];
   const envKeys = server.env_keys ?? [];
+  const headerKeys = server.header_keys ?? [];
+  const transport = effectiveTransport(server);
+  const transportLabel = server.transport === "auto"
+    ? t("mcpTransportAuto")
+    : transport === "http" ? t("mcpTransportHttp") : t("mcpTransportStdio");
+  const TransportIcon = transport === "http" ? Globe : Terminal;
   const toolsCount = server.tools_count ?? tools.length;
   const timeout = server.timeout ?? DEFAULT_TIMEOUT;
   const status = mcpStatusOf(server);
@@ -322,6 +470,9 @@ function McpServerCard({
         <div className="mcp-server-head-main">
           <div className="mcp-server-title-row">
             <h3 className="mcp-server-name" dir="auto">{displayName}</h3>
+            <span className="badge mcp-transport-badge" data-transport={server.transport}>
+              <TransportIcon size={14} aria-hidden="true" /> {transportLabel}
+            </span>
             <span className={`badge ${meta.badge}`.trim()}>
               <StatusIcon size={14} aria-hidden="true" /> {meta.label}
             </span>
@@ -343,10 +494,17 @@ function McpServerCard({
         </div>
       </div>
 
-      <div className="mcp-command" dir="ltr">
-        <Terminal size={16} aria-hidden="true" />
-        <code>{[server.command, ...server.args].filter(Boolean).join(" ")}</code>
-      </div>
+      {transport === "http" ? (
+        <div className="mcp-command mcp-url" dir="ltr">
+          <Globe size={16} aria-hidden="true" />
+          <code>{server.url || "—"}</code>
+        </div>
+      ) : (
+        <div className="mcp-command" dir="ltr">
+          <Terminal size={16} aria-hidden="true" />
+          <code>{[server.command, ...server.args].filter(Boolean).join(" ")}</code>
+        </div>
+      )}
 
       <div className="mcp-meta-row">
         <span className="badge">
@@ -367,18 +525,37 @@ function McpServerCard({
         </div>
       )}
 
-      <div className="mcp-env-row">
-        <KeyRound size={16} aria-hidden="true" />
-        <span className="mcp-env-label">{t("mcpEnvKeysLabel")}:</span>
-        {envKeys.length > 0 ? (
-          envKeys.map((key) => (
-            <span key={key} className="badge mono" dir="ltr">{key}</span>
-          ))
-        ) : (
-          <span className="mcp-env-none">{t("mcpEnvKeysNone")}</span>
-        )}
-      </div>
-      <p className="mcp-env-hint">{t("mcpEnvKeysOnlyHint")}</p>
+      {transport === "http" ? (
+        <>
+          <div className="mcp-env-row mcp-header-row">
+            <KeyRound size={16} aria-hidden="true" />
+            <span className="mcp-env-label">{t("mcpHeaderKeysLabel")}:</span>
+            {headerKeys.length > 0 ? (
+              headerKeys.map((key) => (
+                <span key={key} className="badge mono" dir="ltr">{key}</span>
+              ))
+            ) : (
+              <span className="mcp-env-none">{t("mcpHeaderKeysNone")}</span>
+            )}
+          </div>
+          <p className="mcp-env-hint">{t("mcpHeaderKeysOnlyHint")}</p>
+        </>
+      ) : (
+        <>
+          <div className="mcp-env-row">
+            <KeyRound size={16} aria-hidden="true" />
+            <span className="mcp-env-label">{t("mcpEnvKeysLabel")}:</span>
+            {envKeys.length > 0 ? (
+              envKeys.map((key) => (
+                <span key={key} className="badge mono" dir="ltr">{key}</span>
+              ))
+            ) : (
+              <span className="mcp-env-none">{t("mcpEnvKeysNone")}</span>
+            )}
+          </div>
+          <p className="mcp-env-hint">{t("mcpEnvKeysOnlyHint")}</p>
+        </>
+      )}
 
       <div className="mcp-tools-wrap">
         <button
@@ -483,8 +660,14 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
   const commandFieldId = `${formUid}-command`;
   const argsFieldId = `${formUid}-args`;
   const argsHintId = `${formUid}-args-hint`;
+  const transportFieldId = `${formUid}-transport`;
+  const transportHintId = `${formUid}-transport-hint`;
   const envFieldId = `${formUid}-env`;
   const envHintId = `${formUid}-env-hint`;
+  const urlFieldId = `${formUid}-url`;
+  const urlHintId = `${formUid}-url-hint`;
+  const headersFieldId = `${formUid}-headers`;
+  const headersHintId = `${formUid}-headers-hint`;
   const timeoutFieldId = `${formUid}-timeout`;
   const timeoutHintId = `${formUid}-timeout-hint`;
   const enabledLabelId = `${formUid}-enabled-label`;
@@ -495,7 +678,7 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
   const [loadError, setLoadError] = useState("");
   const [open, setOpen] = useState<string | null>(null);
 
-  const [servers, setServers] = useState<McpServer[]>([]);
+  const [servers, setServers] = useState<NormalizedMcpServer[]>([]);
   const [serversLoading, setServersLoading] = useState(true);
   const [serversError, setServersError] = useState("");
   const [reloading, setReloading] = useState(false);
@@ -505,7 +688,7 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
   const [testResults, setTestResults] = useState<Record<string, McpTestOutcome>>({});
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editServer, setEditServer] = useState<McpServer | null>(null);
+  const [editServer, setEditServer] = useState<NormalizedMcpServer | null>(null);
   const [form, setForm] = useState<McpFormState>(() => emptyForm());
   const [formErrors, setFormErrors] = useState<string[]>([]);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<McpField, boolean>>>({});
@@ -514,7 +697,7 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
   const formBusyRef = useRef(false);
   const [formTestResult, setFormTestResult] = useState<McpTestOutcome | null>(null);
 
-  const [deleteTarget, setDeleteTarget] = useState<McpServer | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<NormalizedMcpServer | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const deleteBusyRef = useRef(false);
@@ -587,15 +770,18 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
     });
   };
 
-  const toggleServer = async (server: McpServer) => {
+  const toggleServer = async (server: NormalizedMcpServer) => {
     if (actionLocksRef.current.has(server.id)) return;
     actionLocksRef.current.add(server.id);
     setPendingActions((prev) => ({ ...prev, [server.id]: "toggle" }));
     const nextEnabled = !server.enabled;
+    const transport = effectiveTransport(server);
     const payload: McpServerPayload = {
       name: server.name || server.id,
-      command: server.command,
-      args: server.args ?? [],
+      transport,
+      ...(transport === "http"
+        ? { url: server.url }
+        : { command: server.command, args: server.args ?? [] }),
       enabled: nextEnabled,
       timeout: server.timeout ?? DEFAULT_TIMEOUT,
     };
@@ -616,7 +802,7 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
     }
   };
 
-  const testServer = async (server: McpServer) => {
+  const testServer = async (server: NormalizedMcpServer) => {
     const lockKey = `${server.id}:test`;
     if (actionLocksRef.current.has(server.id) || actionLocksRef.current.has(lockKey)) return;
     actionLocksRef.current.add(server.id);
@@ -651,14 +837,17 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
     setDialogOpen(true);
   };
 
-  const openEditDialog = (server: McpServer) => {
+  const openEditDialog = (server: NormalizedMcpServer) => {
     setEditServer(server);
     setForm({
       id: server.id,
       name: server.name || "",
+      transport: effectiveTransport(server),
       command: server.command || "",
       argsText: formatArgsText(server.args ?? []),
       envText: "",
+      url: server.url || "",
+      headersText: "",
       timeout: String(server.timeout ?? DEFAULT_TIMEOUT),
       enabled: server.enabled !== false,
     });
@@ -681,12 +870,27 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
       command: "command",
       argsText: "args",
       envText: "env",
+      url: "url",
+      headersText: "headers",
       timeout: "timeout",
     };
     const field = errorKey[key];
     if (field) {
       setFieldErrors((prev) => ({ ...prev, [field]: false }));
     }
+    setFormServerError("");
+    setFormTestResult(null);
+  };
+
+  const changeTransport = (next: McpFormTransport) => {
+    if (next === form.transport) return;
+    setForm((prev) => (
+      next === "http"
+        ? { ...prev, transport: "http", command: "", argsText: "", envText: "" }
+        : { ...prev, transport: "stdio", url: "", headersText: "" }
+    ));
+    setFormErrors([]);
+    setFieldErrors({});
     setFormServerError("");
     setFormTestResult(null);
   };
@@ -700,30 +904,42 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
     setFieldErrors(validated.fieldErrors);
     if (!validated.ok) return;
     const serverId = isEdit ? editServer.id : validated.id;
+    const transport = validated.transport;
     const payload: McpServerPayload = {
       name: form.name.trim() || serverId,
-      command: validated.command,
-      args: validated.args,
+      transport,
+      ...(transport === "http"
+        ? { url: validated.url }
+        : { command: validated.command, args: validated.args }),
       enabled: form.enabled,
       timeout: validated.timeout,
     };
-    if (validated.env) payload.env = validated.env;
+    if (transport === "stdio" && validated.env) payload.env = validated.env;
+    if (transport === "http" && validated.headers) payload.headers = validated.headers;
 
     formBusyRef.current = true;
     setFormBusy("save");
     setFormServerError("");
     try {
       const res = await api.saveMcpServer(serverId, payload);
-      const fallback: McpServer = {
+      const previousTransport = editServer ? effectiveTransport(editServer) : null;
+      const fallback: NormalizedMcpServer = {
         id: serverId,
         name: payload.name || serverId,
-        command: payload.command,
-        args: payload.args ?? [],
+        transport,
+        command: transport === "stdio" ? (payload.command ?? "") : "",
+        args: transport === "stdio" ? (payload.args ?? []) : [],
+        url: transport === "http" ? (payload.url ?? "") : "",
         enabled: payload.enabled !== false,
         connected: false,
         tools_count: 0,
         tools: [],
-        env_keys: payload.env ? Object.keys(payload.env) : (editServer?.env_keys ?? []),
+        env_keys: transport === "stdio"
+          ? (payload.env ? Object.keys(payload.env) : (previousTransport === "stdio" ? (editServer?.env_keys ?? []) : []))
+          : [],
+        header_keys: transport === "http"
+          ? (payload.headers ? Object.keys(payload.headers) : (previousTransport === "http" ? (editServer?.header_keys ?? []) : []))
+          : [],
         last_error: null,
         timeout: payload.timeout ?? DEFAULT_TIMEOUT,
       };
@@ -769,7 +985,7 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
     }
   };
 
-  const openDeleteDialog = (server: McpServer) => {
+  const openDeleteDialog = (server: NormalizedMcpServer) => {
     setDeleteTarget(server);
     setDeleteError("");
   };
@@ -812,6 +1028,7 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
   const permLabel = (permission: string) => permission === "read" ? t("permRead") : permission === "write" ? t("permWrite") : permission === "execute" ? t("permExecute") : t("permDangerous");
   const isEditDialog = editServer !== null;
   const savedEnvKeys = editServer?.env_keys ?? [];
+  const savedHeaderKeys = editServer?.header_keys ?? [];
   const dialogBusy = formBusy !== null;
   const describedBy = (hintId: string, invalid?: boolean) => (
     formErrors.length > 0 && invalid ? `${hintId} ${errorsId}` : hintId
@@ -995,6 +1212,24 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
             </div>
 
             <div className="field mcp-field-full">
+              <label className="label" htmlFor={transportFieldId}>{t("mcpTransportLabel")}</label>
+              <select
+                id={transportFieldId}
+                className="select mcp-transport-select"
+                value={form.transport}
+                disabled={dialogBusy}
+                aria-describedby={transportHintId}
+                onChange={(event) => changeTransport(event.target.value as McpFormTransport)}
+              >
+                <option value="stdio">{t("mcpTransportStdio")}</option>
+                <option value="http">{t("mcpTransportHttp")}</option>
+              </select>
+              <div id={transportHintId} className="field-hint">{t("mcpTransportHint")}</div>
+            </div>
+
+            {form.transport === "stdio" && (
+              <>
+            <div className="field mcp-field-full">
               <label className="label" htmlFor={commandFieldId}>{t("mcpCommandLabel")}</label>
               <input
                 id={commandFieldId}
@@ -1031,6 +1266,65 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
               <div id={argsHintId} className="field-hint">{t("mcpArgsHint")}</div>
             </div>
 
+              </>
+            )}
+
+            {form.transport === "http" && (
+              <>
+                <div className="field mcp-field-full">
+                  <label className="label" htmlFor={urlFieldId}>{t("mcpUrlLabel")}</label>
+                  <input
+                    id={urlFieldId}
+                    className="input mono"
+                    dir="ltr"
+                    type="url"
+                    value={form.url}
+                    onChange={(event) => updateField("url", event.target.value)}
+                    placeholder={t("mcpUrlPlaceholder")}
+                    maxLength={MCP_MAX_URL}
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={dialogBusy}
+                    aria-required="true"
+                    aria-invalid={fieldErrors.url ? true : undefined}
+                    aria-describedby={describedBy(urlHintId, fieldErrors.url)}
+                  />
+                  <div id={urlHintId} className="field-hint">{t("mcpUrlHint")}</div>
+                </div>
+
+                <div className="field mcp-field-full">
+                  <label className="label" htmlFor={headersFieldId}>{t("mcpHeadersLabel")}</label>
+                  <textarea
+                    id={headersFieldId}
+                    className="textarea mono"
+                    dir="ltr"
+                    rows={3}
+                    value={form.headersText}
+                    onChange={(event) => updateField("headersText", event.target.value)}
+                    placeholder={isEditDialog ? t("mcpHeadersPlaceholderEdit") : t("mcpHeadersPlaceholderCreate")}
+                    spellCheck={false}
+                    autoComplete="off"
+                    disabled={dialogBusy}
+                    aria-invalid={fieldErrors.headers ? true : undefined}
+                    aria-describedby={describedBy(headersHintId, fieldErrors.headers)}
+                  />
+                  {isEditDialog && savedHeaderKeys.length > 0 && (
+                    <div className="mcp-env-saved" aria-label={t("mcpHeadersKeysSavedLabel")}>
+                      <span className="badge badge-ok">
+                        <ShieldCheck size={14} aria-hidden="true" /> {t("mcpHeadersSavedBadge")}
+                      </span>
+                      {savedHeaderKeys.map((key) => (
+                        <span key={key} className="badge mono" dir="ltr">{key}</span>
+                      ))}
+                    </div>
+                  )}
+                  <div id={headersHintId} className="field-hint">
+                    {t("mcpHeadersHint")}{isEditDialog ? ` ${t("mcpHeadersEditHint")}` : ""}
+                  </div>
+                </div>
+              </>
+            )}
+
             <div className="field mcp-timeout-field">
               <label className="label" htmlFor={timeoutFieldId}>{t("mcpTimeoutLabel")}</label>
               <input
@@ -1051,6 +1345,8 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
               <div id={timeoutHintId} className="field-hint">{t("mcpTimeoutHint")}</div>
             </div>
 
+            {form.transport === "stdio" && (
+              <>
             <div className="field mcp-field-full">
               <label className="label" htmlFor={envFieldId}>{t("mcpEnvLabel")}</label>
               <textarea
@@ -1081,6 +1377,9 @@ export default function ToolsPanel({ notify }: { notify: Notify }) {
                 {t("mcpEnvHint")}{isEditDialog ? ` ${t("mcpEnvEditHint")}` : ""}
               </div>
             </div>
+
+              </>
+            )}
 
             <div className="mcp-field-full">
               <div className="setting-toggle-row mcp-enabled-row">

@@ -523,8 +523,10 @@ class MemoryStore:
             self._conn.commit()
             return cur.rowcount > 0
 
-    def search_memories(self, query: str, limit: int = 5, kind: str | None = None) -> list[dict[str, Any]]:
+    def search_memories(self, query: str, limit: int = 5, kind: str | None = None,
+                        scope: str | None = None) -> list[dict[str, Any]]:
         q = _fts_query(query)
+        scope_value = normalize_memory_scope(scope) if scope is not None and str(scope).strip() else None
         if not q:
             return []
         terms = re.findall(r"\w+", query or "", flags=re.UNICODE)
@@ -536,6 +538,9 @@ class MemoryStore:
                 if kind:
                     sql += " AND m.kind = ?"
                     params.append(kind)
+                if scope_value is not None:
+                    sql += " AND m.scope = ?"
+                    params.append(scope_value)
                 sql += " ORDER BY rank LIMIT ?"
                 params.append(limit)
                 rows = self._conn.execute(sql, params).fetchall()
@@ -554,6 +559,9 @@ class MemoryStore:
                     if kind:
                         sql += " AND kind=?"
                         params.append(kind)
+                    if scope_value is not None:
+                        sql += " AND scope=?"
+                        params.append(scope_value)
                     sql += " ORDER BY updated_at DESC LIMIT ?"
                     params.append(limit)
                     rows = self._conn.execute(sql, params).fetchall()

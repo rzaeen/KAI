@@ -4,6 +4,7 @@ from .builtin import (
     BrowserTool, FileManagerTool, GitTool, HttpRequestTool,
     PythonRunnerTool, SkillViewTool, SkillsListTool, SystemInfoTool, TerminalTool, WebSearchTool,
 )
+from .mcp_memory_server import MemoryRpcServer, run_memory_server
 from .mcp import (
     McpClient,
     McpConfigError,
@@ -46,6 +47,6 @@ def create_default_registry(
 
 __all__ = ["ToolRegistry", "create_default_registry", "McpClient", "McpConfigStore", "McpManager", "McpTool",
            "McpError", "McpConfigError", "McpLimitError", "McpNotFound", "McpTimeoutError",
-           "McpProtocolError", "McpRpcError"] + [c.__name__ for c in (
+           "McpProtocolError", "McpRpcError", "MemoryRpcServer", "run_memory_server"] + [c.__name__ for c in (
     FileManagerTool, TerminalTool, PythonRunnerTool, GitTool, SystemInfoTool, WebSearchTool,
     HttpRequestTool, BrowserTool, SkillsListTool, SkillViewTool)]

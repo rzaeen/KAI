@@ -469,25 +469,35 @@ export interface ToolInfo {
   parameters: Record<string, unknown>;
 }
 
+export type McpTransport = "stdio" | "http" | "auto";
+
 export interface McpServer {
   id: string;
   name: string;
-  command: string;
-  args: string[];
+  /** نقل الخادم: stdio محلي أو http (Streamable HTTP) أو auto (يحسمه الخادم). */
+  transport?: McpTransport | string;
+  command?: string | null;
+  args?: string[] | null;
+  url?: string | null;
   enabled: boolean;
   connected: boolean;
   tools_count?: number;
   tools?: string[];
   env_keys?: string[];
+  /** أسماء ترويسات HTTP المحفوظة فقط؛ القيم سرية ولا يعيدها الخادم. */
+  header_keys?: string[];
   last_error?: string | null;
   timeout?: number;
 }
 
 export interface McpServerPayload {
   name?: string;
-  command: string;
+  transport?: McpTransport;
+  command?: string;
   args?: string[];
   env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
   enabled?: boolean;
   timeout?: number;
 }

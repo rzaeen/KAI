@@ -49,6 +49,13 @@ const localServer: McpServer = {
   last_error: null, timeout: 10,
 };
 
+const httpServer: McpServer = {
+  id: "remote", name: "خادم HTTP", transport: "http", command: null, args: [],
+  url: "https://mcp.example.com/mcp", header_keys: ["Authorization", "X-Api-Key"], env_keys: [],
+  enabled: true, connected: true, tools_count: 1, tools: ["fetch"],
+  last_error: null, timeout: 20,
+};
+
 const serversSeed = [filesServer, weatherServer, brokenServer, localServer];
 
 function deferred<T>() {
@@ -238,6 +245,7 @@ describe("ToolsPanel MCP servers", () => {
     await waitFor(() => {
       expect(api.saveMcpServer).toHaveBeenCalledWith("files-local", {
         name: "خادم محلي",
+        transport: "stdio",
         command: "npx",
         args: ["-y", "@modelcontextprotocol/server-filesystem", "/work dir"],
         env: { API_KEY: "super-secret-value", HOST: "https://x.test?a=b" },
@@ -277,6 +285,7 @@ describe("ToolsPanel MCP servers", () => {
     fireEvent.click(d.getByRole("button", { name: "حفظ" }));
     await waitFor(() => expect(api.saveMcpServer).toHaveBeenCalledWith("win", {
       name: "خادم ويندوز",
+      transport: "stdio",
       command: "node",
       args: windowsArgs,
       enabled: true,
@@ -339,6 +348,7 @@ describe("ToolsPanel MCP servers", () => {
 
     await waitFor(() => expect(api.saveMcpServer).toHaveBeenCalledWith("files", {
       name: "خادم محدّث",
+      transport: "stdio",
       command: "npx",
       args: ["-y", "@modelcontextprotocol/server-filesystem", "/work dir"],
       enabled: true,
@@ -426,6 +436,7 @@ describe("ToolsPanel MCP servers", () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(api.saveMcpServer).toHaveBeenCalledWith("files", {
       name: "خادم الملفات",
+      transport: "stdio",
       command: "npx",
       args: ["-y", "@modelcontextprotocol/server-filesystem", "/work dir"],
       enabled: false,
@@ -495,4 +506,219 @@ describe("ToolsPanel MCP servers", () => {
     await waitFor(() => expect(vi.mocked(api.tools).mock.calls.length).toBeGreaterThan(toolsCallsBefore));
     expect(notify).toHaveBeenCalledWith("تم حذف خادم MCP.");
   });
+  it("shows the HTTP transport badge, URL, header keys only and never leaks header values", async () => {
+    const leakyHttp = {
+      ...httpServer,
+      headers: { Authorization: "Bearer top-secret-header-value", "X-Api-Key": "another-secret-value" },
+    } as unknown as McpServer;
+    mockLoad([filesServer, leakyHttp], toolsSeed);
+    renderPanel();
+    await waitForServers(["خادم الملفات", "خادم HTTP"]);
+
+    const httpCard = serverCard("خادم HTTP");
+    const badge = httpCard.querySelector(".mcp-transport-badge");
+    expect(badge).toHaveTextContent("HTTP");
+    expect(badge?.querySelector("svg")).not.toBeNull();
+    expect(httpCard.querySelector(".mcp-url code")?.textContent).toBe("https://mcp.example.com/mcp");
+    expect(within(httpCard).getByText("Authorization")).toBeInTheDocument();
+    expect(within(httpCard).getByText("X-Api-Key")).toBeInTheDocument();
+    expect(within(httpCard).getByText(/الأسماء فقط/)).toBeInTheDocument();
+    expect(within(httpCard).queryByText(/مفاتيح env المحفوظة/)).not.toBeInTheDocument();
+    expect(within(httpCard).queryByText(/top-secret-header-value/)).not.toBeInTheDocument();
+    expect(within(httpCard).queryByText(/another-secret-value/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/top-secret-header-value/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/another-secret-value/)).not.toBeInTheDocument();
+
+    const stdioCard = serverCard("خادم الملفات");
+    expect(stdioCard.querySelector(".mcp-transport-badge")).toHaveTextContent("stdio");
+    expect(stdioCard.querySelector(".mcp-command code")?.textContent).toContain("npx");
+    expect(stdioCard.querySelector(".mcp-url")).toBeNull();
+    expect(within(stdioCard).getByText("API_KEY")).toBeInTheDocument();
+    expect(within(stdioCard).queryByText(/مفاتيح الترويسات المحفوظة/)).not.toBeInTheDocument();
+
+    // Toggling HTTP preserves headers (by omitting them) and sends URL without stdio fields.
+    vi.mocked(api.saveMcpServer).mockResolvedValueOnce({ server: { ...httpServer, enabled: false, connected: false } });
+    fireEvent.click(within(httpCard).getByRole("switch", { name: "تفعيل الخادم: خادم HTTP" }));
+    await waitFor(() => expect(api.saveMcpServer).toHaveBeenCalledWith("remote", {
+      name: "خادم HTTP",
+      transport: "http",
+      url: "https://mcp.example.com/mcp",
+      enabled: false,
+      timeout: 20,
+    }));
+    const togglePayload = vi.mocked(api.saveMcpServer).mock.calls[0][1];
+    expect("headers" in togglePayload).toBe(false);
+    expect("command" in togglePayload).toBe(false);
+    expect("args" in togglePayload).toBe(false);
+    expect("env" in togglePayload).toBe(false);
+  });
+
+  it("switches transports and clears the irrelevant fields locally", async () => {
+    mockLoad([], toolsSeed);
+    renderPanel();
+    await screen.findByText("لا توجد خوادم MCP");
+    fireEvent.click(screen.getByRole("button", { name: "إضافة خادم" }));
+    const dialog = screen.getByRole("dialog", { name: "إضافة خادم MCP" });
+    const d = within(dialog);
+
+    fireEvent.change(d.getByLabelText("الأمر (command)"), { target: { value: "node" } });
+    fireEvent.change(d.getByLabelText("الوسائط (args)"), { target: { value: "server.js" } });
+    fireEvent.change(d.getByLabelText("متغيرات البيئة (env)"), { target: { value: "API_KEY=value" } });
+    fireEvent.change(d.getByLabelText("نوع النقل"), { target: { value: "http" } });
+    expect(d.queryByLabelText("الأمر (command)")).not.toBeInTheDocument();
+    expect(d.queryByLabelText("الوسائط (args)")).not.toBeInTheDocument();
+    expect(d.queryByLabelText("متغيرات البيئة (env)")).not.toBeInTheDocument();
+    expect(d.getByLabelText("عنوان URL")).toBeInTheDocument();
+    expect(d.getByLabelText("ترويسات HTTP (headers)")).toBeInTheDocument();
+
+    fireEvent.change(d.getByLabelText("عنوان URL"), { target: { value: "https://clear.example.test/mcp" } });
+    fireEvent.change(d.getByLabelText("ترويسات HTTP (headers)"), { target: { value: "X-Key=val" } });
+    fireEvent.change(d.getByLabelText("نوع النقل"), { target: { value: "stdio" } });
+    expect(d.queryByLabelText("عنوان URL")).not.toBeInTheDocument();
+    expect(d.queryByLabelText("ترويسات HTTP (headers)")).not.toBeInTheDocument();
+    expect((d.getByLabelText("الأمر (command)") as HTMLInputElement).value).toBe("");
+    expect((d.getByLabelText("الوسائط (args)") as HTMLTextAreaElement).value).toBe("");
+    expect((d.getByLabelText("متغيرات البيئة (env)") as HTMLTextAreaElement).value).toBe("");
+
+    fireEvent.change(d.getByLabelText("نوع النقل"), { target: { value: "http" } });
+    expect((d.getByLabelText("عنوان URL") as HTMLInputElement).value).toBe("");
+    expect((d.getByLabelText("ترويسات HTTP (headers)") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("validates HTTP fields locally, sends URL and headers without stdio fields, and keeps header values secret", async () => {
+    mockLoad([], toolsSeed);
+    const longValue = "a".repeat(4097);
+    vi.mocked(api.saveMcpServer).mockResolvedValue({
+      server: {
+        ...httpServer, id: "remote-http", name: "خادم بعيد", url: "https://mcp.example.com/mcp",
+        header_keys: ["Authorization", "X-Trace"], timeout: 25, connected: false, tools_count: 0, tools: [],
+      },
+    });
+    renderPanel();
+    await screen.findByText("لا توجد خوادم MCP");
+    fireEvent.click(screen.getByRole("button", { name: "إضافة خادم" }));
+    const dialog = screen.getByRole("dialog", { name: "إضافة خادم MCP" });
+    const d = within(dialog);
+    fireEvent.change(d.getByLabelText("نوع النقل"), { target: { value: "http" } });
+
+    fireEvent.click(d.getByRole("button", { name: "حفظ" }));
+    expect(d.getByText("معرّف الخادم مطلوب.")).toBeInTheDocument();
+    expect(d.getByText("رابط الخادم مطلوب.")).toBeInTheDocument();
+    expect(d.queryByText("الأمر مطلوب.")).not.toBeInTheDocument();
+    expect(api.saveMcpServer).not.toHaveBeenCalled();
+
+    fireEvent.change(d.getByLabelText("المعرّف (id)"), { target: { value: "remote-http" } });
+    fireEvent.change(d.getByLabelText("الاسم"), { target: { value: "خادم بعيد" } });
+    fireEvent.change(d.getByLabelText("عنوان URL"), { target: { value: "ftp://example.test/mcp" } });
+    fireEvent.change(d.getByLabelText("ترويسات HTTP (headers)"), {
+      target: { value: `BADLINE\nBad Header=value\nX-Dup=1\nx-dup=2\nX-Long=${longValue}` },
+    });
+    fireEvent.change(d.getByLabelText("المهلة"), { target: { value: "0" } });
+    fireEvent.click(d.getByRole("button", { name: "حفظ" }));
+    expect(d.getByText("يجب أن يبدأ الرابط بـ http:// أو https://.")).toBeInTheDocument();
+    expect(d.getByText("السطر 1: يجب أن تكون الصيغة KEY=VALUE.")).toBeInTheDocument();
+    expect(d.getByText(/السطر 2: اسم الترويسة غير صالح/)).toBeInTheDocument();
+    expect(d.getByText("السطر 4: ترويسة مكررة. x-dup")).toBeInTheDocument();
+    expect(d.getByText(/السطر 5: قيمة الترويسة طويلة جداً/)).toBeInTheDocument();
+    expect(d.getByText("المهلة يجب أن تكون رقماً صحيحاً بين 1 و120.")).toBeInTheDocument();
+    expect(api.saveMcpServer).not.toHaveBeenCalled();
+    // Values are never echoed inside validation error text.
+    const errorItems = Array.from(dialog.querySelectorAll(".plan-error-list li")).map((li) => li.textContent || "");
+    expect(errorItems.some((text) => text.includes(longValue))).toBe(false);
+
+    fireEvent.change(d.getByLabelText("عنوان URL"), { target: { value: "https://user:url-secret@example.test/mcp" } });
+    fireEvent.click(d.getByRole("button", { name: "حفظ" }));
+    expect(d.getByText("لا تضع اسم مستخدم أو كلمة مرور في الرابط؛ استخدم الترويسات.")).toBeInTheDocument();
+    expect(Array.from(dialog.querySelectorAll(".plan-error-list li")).some((li) => (li.textContent || "").includes("url-secret"))).toBe(false);
+
+    fireEvent.change(d.getByLabelText("عنوان URL"), { target: { value: "https://mcp.example.com/mcp" } });
+    fireEvent.change(d.getByLabelText("ترويسات HTTP (headers)"), {
+      target: { value: "Authorization=Bearer super-secret-header\nX-Trace=abc=def" },
+    });
+    fireEvent.change(d.getByLabelText("المهلة"), { target: { value: "25" } });
+    fireEvent.click(d.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(api.saveMcpServer).toHaveBeenCalledWith("remote-http", {
+      name: "خادم بعيد",
+      transport: "http",
+      url: "https://mcp.example.com/mcp",
+      headers: { Authorization: "Bearer super-secret-header", "X-Trace": "abc=def" },
+      enabled: true,
+      timeout: 25,
+    }));
+    const payload = vi.mocked(api.saveMcpServer).mock.calls[0][1];
+    expect("command" in payload).toBe(false);
+    expect("args" in payload).toBe(false);
+    expect("env" in payload).toBe(false);
+    expect(await within(serverCard("خادم بعيد")).findByText("Authorization")).toBeInTheDocument();
+    expect(within(serverCard("خادم بعيد")).getByText("X-Trace")).toBeInTheDocument();
+    expect(screen.queryByText(/super-secret-header/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/abc=def/)).not.toBeInTheDocument();
+  });
+
+  it("edits an HTTP server without headers by omitting headers, keeps saved key badges only, and sends replacements when typed", async () => {
+    const leakyHttp = {
+      ...httpServer,
+      headers: { Authorization: "Bearer old-secret-value", "X-Api-Key": "old-key-value" },
+    } as unknown as McpServer;
+    mockLoad([leakyHttp], toolsSeed);
+    vi.mocked(api.saveMcpServer).mockResolvedValue({
+      server: {
+        ...httpServer, name: "خادم HTTP محدّث", url: "https://mcp2.example.com/mcp", timeout: 45,
+      },
+    });
+    renderPanel();
+    await screen.findByText("خادم HTTP");
+    fireEvent.click(within(serverCard("خادم HTTP")).getByRole("button", { name: "تعديل: خادم HTTP" }));
+    const dialog = screen.getByRole("dialog", { name: "تعديل خادم MCP" });
+    const d = within(dialog);
+
+    expect((d.getByLabelText("نوع النقل") as HTMLSelectElement).value).toBe("http");
+    expect(d.queryByLabelText("الأمر (command)")).not.toBeInTheDocument();
+    expect(d.queryByLabelText("متغيرات البيئة (env)")).not.toBeInTheDocument();
+    expect((d.getByLabelText("عنوان URL") as HTMLInputElement).value).toBe("https://mcp.example.com/mcp");
+    const headersInput = d.getByLabelText("ترويسات HTTP (headers)") as HTMLTextAreaElement;
+    expect(headersInput.value).toBe("");
+    expect(headersInput).toHaveAttribute("placeholder", "اتركه فارغاً للإبقاء على الترويسات المحفوظة");
+    expect(d.getByText("المفاتيح محفوظة")).toBeInTheDocument();
+    expect(d.getByText("Authorization")).toBeInTheDocument();
+    expect(d.getByText("X-Api-Key")).toBeInTheDocument();
+    expect(screen.queryByText(/old-secret-value/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/old-key-value/)).not.toBeInTheDocument();
+
+    fireEvent.change(d.getByLabelText("الاسم"), { target: { value: "خادم HTTP محدّث" } });
+    fireEvent.change(d.getByLabelText("عنوان URL"), { target: { value: "https://mcp2.example.com/mcp" } });
+    fireEvent.change(d.getByLabelText("المهلة"), { target: { value: "45" } });
+    fireEvent.click(d.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(api.saveMcpServer).toHaveBeenCalledWith("remote", {
+      name: "خادم HTTP محدّث",
+      transport: "http",
+      url: "https://mcp2.example.com/mcp",
+      enabled: true,
+      timeout: 45,
+    }));
+    const payload = vi.mocked(api.saveMcpServer).mock.calls[0][1];
+    expect("headers" in payload).toBe(false);
+    expect("command" in payload).toBe(false);
+    expect("args" in payload).toBe(false);
+    expect("env" in payload).toBe(false);
+
+    vi.mocked(api.saveMcpServer).mockResolvedValueOnce({
+      server: { ...httpServer, name: "خادم HTTP محدّث", header_keys: ["X-New-Header"] },
+    });
+    fireEvent.click(within(serverCard("خادم HTTP محدّث")).getByRole("button", { name: "تعديل: خادم HTTP محدّث" }));
+    const dialog2 = screen.getByRole("dialog", { name: "تعديل خادم MCP" });
+    const d2 = within(dialog2);
+    fireEvent.change(d2.getByLabelText("ترويسات HTTP (headers)"), {
+      target: { value: "X-New-Header=new-secret-value" },
+    });
+    fireEvent.click(d2.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(api.saveMcpServer).toHaveBeenLastCalledWith("remote", expect.objectContaining({
+      transport: "http",
+      headers: { "X-New-Header": "new-secret-value" },
+    })));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByText(/new-secret-value/)).not.toBeInTheDocument();
+    expect(await screen.findByText("X-New-Header")).toBeInTheDocument();
+  });
+
 });

@@ -10,6 +10,7 @@ import re
 import time
 import uuid
 from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -179,6 +180,41 @@ class ConnectionAllowBody(BaseModel):
     chat_id: int | None = None
 
 
+class TelegramBotCreateBody(BaseModel):
+    id: str | None = None
+    name: str | None = None
+    token: Any = None
+    allowed_users: list[int] | None = None
+    allowed_chats: list[int] | None = None
+    enabled: bool | None = False
+    poll_timeout: float | None = None
+    approval_timeout: float | None = None
+    bot_profile_id: str | None = None
+    bot_id: str | None = None
+    bot_profile: str | None = None
+    session_prefix: str | None = None
+    session: str | None = None
+
+
+class TelegramBotUpdateBody(BaseModel):
+    name: str | None = None
+    token: Any = None
+    allowed_users: list[int] | None = None
+    allowed_chats: list[int] | None = None
+    enabled: bool | None = None
+    poll_timeout: float | None = None
+    approval_timeout: float | None = None
+    bot_profile_id: str | None = None
+    bot_id: str | None = None
+    bot_profile: str | None = None
+    session_prefix: str | None = None
+    session: str | None = None
+
+
+class TelegramBotTestBody(BaseModel):
+    token: Any = None
+
+
 class RoutePreviewBody(BaseModel):
     text: str = Field(min_length=1)
 
@@ -213,8 +249,20 @@ class TaskBody(BaseModel):
     name: str = "Task"
     prompt: str = Field(min_length=1)
     schedule_type: str
-    schedule_expr: str
+    schedule_expr: str = ""
     notify: bool = True
+    webhook_enabled: bool = False
+    webhook: bool | None = None
+
+
+class TaskUpdateBody(BaseModel):
+    name: str | None = None
+    prompt: str | None = None
+    schedule_type: str | None = None
+    schedule_expr: str | None = None
+    notify: bool | None = None
+    webhook_enabled: bool | None = None
+    webhook: bool | None = None
 
 
 class SettingsBody(BaseModel):
@@ -306,6 +354,47 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             raise HTTPException(status_code=401, detail="unauthorized")
 
     auth = [Depends(require_auth)]
+
+    from kai_scheduler.webhooks import (
+        WEBHOOK_RATE_LIMIT, WEBHOOK_TOKEN_MIN_LENGTH, WebhookRateLimiter,
+        compare_webhook_hash, generate_webhook_token, hash_webhook_token, webhook_last4,
+    )
+
+    webhook_limiter = WebhookRateLimiter()
+    MAX_WEBHOOK_BODY_BYTES = 64 * 1024
+    MAX_WEBHOOK_MESSAGE_CHARS = 4000
+
+    def _issue_task_webhook(task: Any) -> tuple[Any, str]:
+        token = generate_webhook_token()
+        updated = container.scheduler_store.set_webhook_token(
+            task.id, hash_webhook_token(token), webhook_last4(token), enabled=True,
+        )
+        return updated or task, token
+
+    def _webhook_reply(task: Any, token: str | None = None) -> dict[str, Any]:
+        body: dict[str, Any] = {"task": task.to_dict()}
+        if token:
+            body["webhook_token"] = token
+            body["webhook_url"] = f"/api/webhooks/{token}"
+        return body
+
+    def _safe_webhook_run(record: dict[str, Any], token: str) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        try:
+            from kai_memory import redact_secrets
+        except Exception:  # pragma: no cover
+            def redact_secrets(value: str) -> str:
+                return value
+        for key in ("id", "task_id", "task_name", "status", "output", "error", "started_at", "finished_at"):
+            value = record.get(key)
+            if isinstance(value, str):
+                if token:
+                    value = value.replace(token, "[REDACTED]")
+                value = redact_secrets(value)
+                if len(value) > 20000:
+                    value = value[:20000]
+            out[key] = value
+        return out
 
     # ---------------- health / system ----------------
     @app.get("/api/health")
@@ -611,8 +700,14 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             raise _memory_error(exc)
 
     @app.get("/api/memories/search", dependencies=auth)
-    def search_memories(q: str = Query(min_length=1), limit: int = 10) -> dict[str, Any]:
-        return {"results": container.memory.search_memories(q, limit=max(1, min(limit, 50)))}
+    def search_memories(q: str = Query(min_length=1), limit: int = 10,
+                        scope: str | None = None) -> dict[str, Any]:
+        try:
+            return {"results": container.memory.search_memories(
+                q, limit=max(1, min(limit, 50)), scope=scope,
+            )}
+        except ValueError as exc:
+            raise _memory_error(exc)
 
     @app.post("/api/memories/proposals", dependencies=auth)
     def propose_memory(body: MemoryProposalBody) -> dict[str, Any]:
@@ -924,6 +1019,78 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
             raise _channel_error(exc)
         return {**status, "connection": status, "deleted": True}
 
+    # ---------------- Telegram multi-bot management ----------------
+    def _telegram_bot_adapter():
+        channels = _require_channels()
+        adapter = getattr(channels, "telegram", None)
+        if adapter is None or not hasattr(adapter, "list_bots"):
+            raise HTTPException(status_code=400, detail="Telegram multi-bot support is not available")
+        return adapter
+
+    @app.get("/api/telegram/bots", dependencies=auth)
+    def list_telegram_bots() -> dict[str, Any]:
+        adapter = _telegram_bot_adapter()
+        try:
+            return {"bots": adapter.list_bots()}
+        except Exception as exc:
+            raise _channel_error(exc)
+
+    def _telegram_bot_or_404(adapter: Any, bot_id: str) -> dict[str, Any]:
+        status = adapter.bot_status(bot_id)
+        if status is None:
+            raise HTTPException(status_code=404, detail=f"bot '{bot_id}' not found")
+        return status
+
+    @app.get("/api/telegram/bots/{bot_id}", dependencies=auth)
+    def get_telegram_bot(bot_id: str) -> dict[str, Any]:
+        adapter = _telegram_bot_adapter()
+        try:
+            return {"bot": _telegram_bot_or_404(adapter, bot_id)}
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _channel_error(exc)
+
+    @app.post("/api/telegram/bots", dependencies=auth)
+    async def create_telegram_bot(body: TelegramBotCreateBody) -> dict[str, Any]:
+        adapter = _telegram_bot_adapter()
+        patch = body.model_dump(exclude_none=True)
+        if not patch.get("enabled"):
+            patch["enabled"] = bool(patch.get("enabled", False))
+        try:
+            bot = await adapter.create_bot(patch)
+        except Exception as exc:
+            raise _channel_error(exc)
+        return {"bot": bot}
+
+    @app.put("/api/telegram/bots/{bot_id}", dependencies=auth)
+    @app.patch("/api/telegram/bots/{bot_id}", dependencies=auth)
+    async def update_telegram_bot(bot_id: str, body: TelegramBotUpdateBody) -> dict[str, Any]:
+        adapter = _telegram_bot_adapter()
+        patch = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
+        try:
+            bot = await adapter.update_bot(bot_id, patch)
+        except Exception as exc:
+            raise _channel_error(exc)
+        return {"bot": bot}
+
+    @app.delete("/api/telegram/bots/{bot_id}", dependencies=auth)
+    async def delete_telegram_bot(bot_id: str) -> dict[str, Any]:
+        adapter = _telegram_bot_adapter()
+        try:
+            return await adapter.delete_bot(bot_id)
+        except Exception as exc:
+            raise _channel_error(exc)
+
+    @app.post("/api/telegram/bots/{bot_id}/test", dependencies=auth)
+    async def test_telegram_bot(bot_id: str, body: TelegramBotTestBody | None = None) -> dict[str, Any]:
+        adapter = _telegram_bot_adapter()
+        token = body.token if body is not None else None
+        try:
+            return await adapter.test_bot(bot_id, token)
+        except Exception as exc:
+            raise _channel_error(exc)
+
     # ---------------- tools ----------------
     @app.get("/api/tools", dependencies=auth)
     def list_tools() -> dict[str, Any]:
@@ -1136,11 +1303,103 @@ def create_app(container: Any, *, token: str | None = None, web_dist: str | Path
 
     @app.post("/api/tasks", dependencies=auth)
     def create_task(body: TaskBody) -> dict[str, Any]:
+        want_webhook = bool(body.webhook_enabled or body.webhook or body.schedule_type == "webhook")
         try:
-            task = container.scheduler_store.create_task(body.name, body.prompt, body.schedule_type, body.schedule_expr, notify=body.notify)
+            task = container.scheduler_store.create_task(
+                body.name, body.prompt, body.schedule_type, body.schedule_expr or "",
+                notify=body.notify, webhook_enabled=want_webhook,
+            )
+            token: str | None = None
+            if want_webhook:
+                task, token = _issue_task_webhook(task)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
-        return {"task": task.to_dict()}
+        return _webhook_reply(task, token)
+
+    @app.put("/api/tasks/{task_id}", dependencies=auth)
+    @app.patch("/api/tasks/{task_id}", dependencies=auth)
+    async def update_task_endpoint(task_id: int, body: TaskUpdateBody) -> dict[str, Any]:
+        existing = container.scheduler_store.get_task(task_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        fields = body.model_dump(exclude_unset=True)
+        if "webhook" in fields:
+            hook_alias = fields.pop("webhook")
+            if "webhook_enabled" not in fields and hook_alias is not None:
+                fields["webhook_enabled"] = bool(hook_alias)
+        fields = {k: v for k, v in fields.items() if v is not None or k in ("webhook_enabled",)}
+        if not fields:
+            return {"task": existing.to_dict()}
+        try:
+            task = container.scheduler_store.update_task(task_id, **fields)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        token: str | None = None
+        if task.webhook_enabled and not task.webhook_token_hash:
+            task, token = _issue_task_webhook(task)
+        return _webhook_reply(task, token)
+
+    @app.post("/api/tasks/{task_id}/webhook/rotate", dependencies=auth)
+    def rotate_task_webhook(task_id: int) -> dict[str, Any]:
+        task = container.scheduler_store.get_task(task_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="task not found")
+        task, token = _issue_task_webhook(task)
+        return _webhook_reply(task, token)
+
+    @app.post("/api/webhooks/{token}")
+    async def trigger_webhook(token: str, request: Request) -> dict[str, Any]:
+        # Public endpoint: authenticated only by the high-entropy per-task token.
+        if not isinstance(token, str) or len(token) < WEBHOOK_TOKEN_MIN_LENGTH or len(token) > 256:
+            raise HTTPException(status_code=404, detail="webhook not found")
+        task = container.scheduler_store.find_task_by_webhook_token(token)
+        if task is None or not task.webhook_enabled or not task.webhook_token_hash:
+            raise HTTPException(status_code=404, detail="webhook not found")
+        if not compare_webhook_hash(task.webhook_token_hash, hash_webhook_token(token)):
+            raise HTTPException(status_code=404, detail="webhook not found")
+        token_hash = hash_webhook_token(token)
+        allowed, retry_after = webhook_limiter.check(token_hash)
+        if not allowed:
+            raise HTTPException(
+                status_code=429, detail="rate limit exceeded",
+                headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+            )
+        raw_len = request.headers.get("content-length")
+        if raw_len:
+            try:
+                if int(raw_len) > MAX_WEBHOOK_BODY_BYTES:
+                    raise HTTPException(status_code=400, detail="payload too large")
+            except ValueError:
+                pass
+        raw = await request.body()
+        if len(raw) > MAX_WEBHOOK_BODY_BYTES:
+            raise HTTPException(status_code=400, detail="payload too large")
+        message: str | None = None
+        if raw.strip():
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except Exception:
+                raise HTTPException(status_code=400, detail="invalid JSON payload")
+            if not isinstance(payload, dict):
+                raise HTTPException(status_code=400, detail="JSON payload must be an object")
+            if "message" in payload and payload["message"] is not None:
+                if not isinstance(payload["message"], str):
+                    raise HTTPException(status_code=400, detail="message must be a string")
+                if len(payload["message"]) > MAX_WEBHOOK_MESSAGE_CHARS:
+                    raise HTTPException(status_code=400, detail="message is too long (max 4000 characters)")
+                message = payload["message"]
+        task_for_run = task
+        if message and message.strip():
+            task_for_run = replace(task, prompt=f"{task.prompt}\n\nرسالة Webhook:\n{message}")
+        try:
+            record = await container.scheduler.run_task(task_for_run)
+        except RuntimeError:
+            raise HTTPException(status_code=409, detail="task is already running")
+        except Exception:
+            raise HTTPException(status_code=500, detail="task execution failed")
+        return {"ok": True, "run": _safe_webhook_run(record, token)}
 
     @app.post("/api/tasks/{task_id}/pause", dependencies=auth)
     def pause_task(task_id: int) -> dict[str, Any]:

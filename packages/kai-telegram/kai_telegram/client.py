@@ -127,10 +127,17 @@ class TelegramClient:
         return [u for u in result if isinstance(u, dict)]
 
     async def send_message(self, chat_id: int, text: str, *,
-                           reply_markup: dict[str, Any] | None = None) -> dict[str, Any]:
+                           reply_markup: dict[str, Any] | None = None,
+                           message_thread_id: int | None = None,
+                           reply_to_message_id: int | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {"chat_id": int(chat_id), "text": text}
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
+        if isinstance(message_thread_id, int) and not isinstance(message_thread_id, bool):
+            payload["message_thread_id"] = int(message_thread_id)
+        if isinstance(reply_to_message_id, int) and not isinstance(reply_to_message_id, bool):
+            payload["reply_to_message_id"] = int(reply_to_message_id)
+            payload["allow_sending_without_reply"] = True
         result = await self._call("sendMessage", payload)
         return result if isinstance(result, dict) else {}
 

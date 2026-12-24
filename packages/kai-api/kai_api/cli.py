@@ -224,6 +224,147 @@ def cmd_chat(args: argparse.Namespace) -> int:
     return asyncio.run(main())
 
 
+def cmd_telegram_bots(args: argparse.Namespace) -> int:
+    """Manage multiple Telegram bots without ever printing stored tokens."""
+    from .container import AppContainer
+
+    container = AppContainer(args.data_dir, args.workspace, start_scheduler=False, start_channels=False)
+    action = getattr(args, "telegram_bots_action", None) or "list"
+    want_json = bool(getattr(args, "telegram_bots_json", False))
+    rc = 0
+
+    def emit_error(exc: Exception) -> int:
+        message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
+        print(f"telegram bots: {message}", file=sys.stderr)
+        return 1
+
+    async def run() -> int:
+        nonlocal rc
+        try:
+            channels = getattr(container, "channels", None)
+            adapter = getattr(channels, "telegram", None) if channels is not None else None
+            if adapter is None:
+                print("telegram bots: channel layer is not available", file=sys.stderr)
+                return 1
+            try:
+                if action == "list":
+                    bots = adapter.list_bots()
+                    if want_json:
+                        print(json.dumps({"bots": bots}, ensure_ascii=False, indent=2))
+                    else:
+                        print(f"Telegram bots ({len(bots)}):")
+                        for bot in bots:
+                            state = "running" if bot.get("running") else "stopped"
+                            flag = "enabled" if bot.get("enabled") else "disabled"
+                            print(f"  {bot['id']}\t{bot.get('name', bot['id'])}\t{flag}\t{state}\t"
+                                  f"token_set={bot.get('token_set')}\tlast4={bot.get('last4') or '-'}")
+                            if bot.get("last_error"):
+                                print(f"      error: {bot['last_error']}")
+                elif action in ("add", "create"):
+                    fields: dict[str, Any] = {}
+                    bot_id = getattr(args, "bot_id", None) or getattr(args, "telegram_bot_id", None)
+                    if bot_id:
+                        fields["id"] = bot_id
+                    for key, arg_name in (
+                        ("name", "name"), ("token", "token"), ("enabled", "enabled"),
+                        ("poll_timeout", "poll_timeout"), ("approval_timeout", "approval_timeout"),
+                        ("session_prefix", "session_prefix"),
+                    ):
+                        value = getattr(args, arg_name, None)
+                        if value is not None:
+                            fields[key] = value
+                    profile = getattr(args, "bot_profile_id", None)
+                    if profile is not None:
+                        fields["bot_profile_id"] = profile
+                    if getattr(args, "allowed_user", None) is not None:
+                        fields["allowed_users"] = list(args.allowed_user)
+                    if getattr(args, "allowed_chat", None) is not None:
+                        fields["allowed_chats"] = list(args.allowed_chat)
+                    bot = await adapter.create_bot(fields)
+                    if want_json:
+                        print(json.dumps({"bot": bot}, ensure_ascii=False, indent=2))
+                    else:
+                        print(f"Created Telegram bot '{bot['id']}' (token_set={bot['token_set']}, last4={bot['last4'] or '-'})")
+                elif action == "show":
+                    bot = adapter.bot_status(args.bot_id)
+                    if bot is None:
+                        print(f"telegram bots: bot '{args.bot_id}' not found", file=sys.stderr)
+                        return 1
+                    if want_json:
+                        print(json.dumps({"bot": bot}, ensure_ascii=False, indent=2))
+                    else:
+                        print(f"{bot['id']}\t{bot.get('name', bot['id'])}\tenabled={bot.get('enabled')}\t"
+                              f"running={bot.get('running')}\ttoken_set={bot.get('token_set')}\tlast4={bot.get('last4') or '-'}")
+                elif action in ("update", "edit"):
+                    patch: dict[str, Any] = {}
+                    for key, arg_name in (
+                        ("name", "name"), ("token", "token"), ("enabled", "enabled"),
+                        ("poll_timeout", "poll_timeout"), ("approval_timeout", "approval_timeout"),
+                        ("session_prefix", "session_prefix"),
+                    ):
+                        value = getattr(args, arg_name, None)
+                        if value is not None:
+                            patch[key] = value
+                    profile = getattr(args, "bot_profile_id", None)
+                    if profile is not None:
+                        patch["bot_profile_id"] = profile
+                    if getattr(args, "allowed_user", None) is not None:
+                        patch["allowed_users"] = list(args.allowed_user)
+                    if getattr(args, "allowed_chat", None) is not None:
+                        patch["allowed_chats"] = list(args.allowed_chat)
+                    bot = await adapter.update_bot(args.bot_id, patch)
+                    if want_json:
+                        print(json.dumps({"bot": bot}, ensure_ascii=False, indent=2))
+                    else:
+                        print(f"Updated Telegram bot '{bot['id']}' (token_set={bot['token_set']}, last4={bot['last4'] or '-'})")
+                elif action in ("delete", "remove"):
+                    deleted = await adapter.delete_bot(args.bot_id)
+                    if want_json:
+                        print(json.dumps(deleted, ensure_ascii=False, indent=2))
+                    elif deleted.get("deleted"):
+                        print(f"Deleted Telegram bot '{args.bot_id}'")
+                    else:
+                        print(f"telegram bots: bot '{args.bot_id}' not found", file=sys.stderr)
+                        rc = 1
+                elif action == "test":
+                    result = await adapter.test_bot(args.bot_id, getattr(args, "token", None))
+                    if want_json:
+                        print(json.dumps(result, ensure_ascii=False, indent=2))
+                    else:
+                        print(f"Test '{args.bot_id}': {'OK' if result.get('ok') else 'FAILED'}")
+                        if result.get("bot_username"):
+                            print(f"Bot: @{result['bot_username']} ({result.get('bot_name') or ''})")
+                        if result.get("error"):
+                            print(f"Error: {result['error']}", file=sys.stderr)
+                    if not result.get("ok"):
+                        rc = 1
+                else:
+                    print("unknown telegram bots action", file=sys.stderr)
+                    return 2
+            except Exception as exc:
+                return emit_error(exc)
+            return rc
+        finally:
+            try:
+                await adapter.stop()
+            except Exception:
+                pass
+
+    try:
+        return asyncio.run(run())
+    finally:
+        try:
+            container.plans.close()
+        except Exception:
+            pass
+        try:
+            container.bots.close()
+            container.memory.close()
+            container.scheduler_store.close()
+        except Exception:
+            pass
+
+
 def cmd_telegram(args: argparse.Namespace) -> int:
     """Run the native Telegram bridge (long polling). The token is never printed."""
     try:
@@ -790,6 +931,23 @@ def cmd_mcp(args: argparse.Namespace) -> int:
             pass
 
 
+def cmd_mcp_memory(args: argparse.Namespace) -> int:
+    """Run the native KAI memory MCP server on stdin/stdout (for MCP config)."""
+    try:
+        from kai_tools.mcp_memory_server import resolve_data_dir, run_memory_server
+    except ImportError:
+        print("kai-tools is not installed. Install it with: pip install -e packages/kai-tools", file=sys.stderr)
+        return 2
+    chosen = getattr(args, "mcp_memory_data_dir", None) or args.data_dir
+    try:
+        return int(run_memory_server(data_dir=chosen or resolve_data_dir(None)))
+    except KeyboardInterrupt:
+        return 0
+    except Exception as exc:
+        print(f"mcp-memory: failed to start ({type(exc).__name__})", file=sys.stderr)
+        return 1
+
+
 def cmd_goal(args: argparse.Namespace) -> int:
     from .container import AppContainer
     from kai_agents import GoalNotFound, GoalValidationError
@@ -971,6 +1129,49 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--once", action="store_true", help="poll one batch of updates, handle them, then exit")
     t.set_defaults(func=cmd_telegram)
 
+    t_sub = t.add_subparsers(dest="telegram_action")
+    t_bots = t_sub.add_parser("bots", help="manage multiple Telegram bots (default bot + extra bots)")
+    t_bots.add_argument("--json", action="store_true", dest="telegram_bots_json", default=False)
+    t_bots_sub = t_bots.add_subparsers(dest="telegram_bots_action")
+
+    def _add_tb_fields(parser: argparse.ArgumentParser, *, for_create: bool) -> None:
+        if for_create:
+            parser.add_argument("bot_id", nargs="?", default=None, help="bot id (optional; generated when omitted)")
+            parser.add_argument("--id", dest="telegram_bot_id", default=None, help="bot id")
+        parser.add_argument("--name", default=None)
+        parser.add_argument("--token", default=None, help="bot token (never printed back)")
+        parser.add_argument("--allowed-user", action="append", type=int, default=None)
+        parser.add_argument("--allowed-chat", action="append", type=int, default=None)
+        parser.add_argument("--poll-timeout", type=float, default=None)
+        parser.add_argument("--approval-timeout", type=float, default=None)
+        parser.add_argument("--bot-profile", dest="bot_profile_id", default=None, help="linked KAI bot id or slug")
+        parser.add_argument("--session-prefix", dest="session_prefix", default=None)
+        group = parser.add_mutually_exclusive_group()
+        group.add_argument("--enable", dest="enabled", action="store_true", default=None)
+        group.add_argument("--disable", dest="enabled", action="store_false", default=None)
+        parser.add_argument("--json", action="store_true", dest="telegram_bots_json", default=argparse.SUPPRESS)
+
+    tb_list = t_bots_sub.add_parser("list", help="list registered Telegram bots (no tokens)")
+    tb_list.add_argument("--json", action="store_true", dest="telegram_bots_json", default=argparse.SUPPRESS)
+    tb_add = t_bots_sub.add_parser("add", aliases=["create"], help="register a Telegram bot")
+    _add_tb_fields(tb_add, for_create=True)
+    tb_show = t_bots_sub.add_parser("show", help="show one Telegram bot (no token)")
+    tb_show.add_argument("bot_id")
+    tb_show.add_argument("--json", action="store_true", dest="telegram_bots_json", default=argparse.SUPPRESS)
+    tb_upd = t_bots_sub.add_parser("update", aliases=["edit"], help="update a Telegram bot (empty token keeps it)")
+    tb_upd.add_argument("bot_id")
+    _add_tb_fields(tb_upd, for_create=False)
+    tb_del = t_bots_sub.add_parser("delete", aliases=["remove"], help="delete a Telegram bot")
+    tb_del.add_argument("bot_id")
+    tb_del.add_argument("--json", action="store_true", dest="telegram_bots_json", default=argparse.SUPPRESS)
+    tb_test = t_bots_sub.add_parser("test", help="test a Telegram bot token with getMe")
+    tb_test.add_argument("bot_id")
+    tb_test.add_argument("--token", default=None, help="optional token to test without saving")
+    tb_test.add_argument("--json", action="store_true", dest="telegram_bots_json", default=argparse.SUPPRESS)
+    for _tp in (tb_list, tb_add, tb_show, tb_upd, tb_del, tb_test):
+        _tp.set_defaults(func=cmd_telegram_bots)
+    t_bots.set_defaults(func=cmd_telegram_bots)
+
     sk = sub.add_parser("skills", help="manage skills: list, show, install, update, enable, disable, uninstall, catalog")
     sk.add_argument("--json", action="store_true", dest="skills_json", default=False)
     ska = sk.add_subparsers(dest="skills_action")
@@ -1071,6 +1272,14 @@ def build_parser() -> argparse.ArgumentParser:
     gl_show.add_argument("goal_id", help="goal id")
     gl_show.add_argument("--json", action="store_true", dest="goal_json", default=argparse.SUPPRESS)
     gl.set_defaults(func=cmd_goal)
+
+    mm = sub.add_parser(
+        "mcp-memory",
+        help="run the native KAI memory MCP server on stdin/stdout (JSON-RPC 2.0)",
+    )
+    mm.add_argument("--data-dir", default=None, dest="mcp_memory_data_dir",
+                    help="KAI data directory (default: --data-dir, KAI_DATA_DIR, %%APPDATA%%\\KAI or ~/.kai)")
+    mm.set_defaults(func=cmd_mcp_memory)
 
     s = sub.add_parser("serve", help="run the gateway and desktop web UI")
     s.add_argument("--host", default="127.0.0.1")

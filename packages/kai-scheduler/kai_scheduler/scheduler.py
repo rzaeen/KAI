@@ -123,7 +123,11 @@ class Scheduler:
         return record
 
     def _finalize(self, task: TaskRow, *, prior_status: str, finished: float, status: str) -> None:
-        if task.schedule_type == "once":
+        if task.schedule_type == "webhook":
+            # Webhook tasks stay callable; a manual pause stays paused.
+            new_state = "paused" if prior_status == "paused" else "active"
+            next_run = None
+        elif task.schedule_type == "once":
             new_state = "completed" if status == "success" else "failed"
             next_run = None
         elif prior_status == "paused":

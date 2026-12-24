@@ -47,6 +47,12 @@ class TelegramConfig:
     allowed_chats: frozenset[int] = frozenset()
     poll_timeout: float = 30.0
     approval_timeout: float = 300.0
+    # Optional multi-bot identity and group/rate settings (defaults preserve legacy behaviour).
+    bot_username: str = ""
+    telegram_bot_id: int | None = None
+    bot_profile_id: str | None = None
+    rate_limit: int = 20
+    rate_window: float = 60.0
 
     def __repr__(self) -> str:
         return (

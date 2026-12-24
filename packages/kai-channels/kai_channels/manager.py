@@ -90,7 +90,7 @@ class ChannelManager:
     async def start_all(self) -> None:
         for adapter in self.registry.available():
             try:
-                if getattr(adapter, "enabled", False) and not getattr(adapter, "running", False):
+                if getattr(adapter, "enabled", False) or getattr(adapter, "any_enabled", False):
                     await adapter.start()
             except Exception as exc:  # a failing channel must never crash the server
                 sanitizer = getattr(adapter, "_sanitize_error", None)

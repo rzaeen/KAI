@@ -10,6 +10,8 @@ from typing import Any
 
 from croniter import croniter
 
+from .webhooks import compare_webhook_hash, hash_webhook_token
+
 
 def compute_next(kind: str, expr: str, *, after: float | None = None) -> float | None:
     """Return the next run timestamp for 'once' (unix ts), 'interval' (seconds) or 'cron'."""
@@ -34,12 +36,22 @@ def compute_next(kind: str, expr: str, *, after: float | None = None) -> float |
             return float(itr.get_next(float))
         except Exception:
             return None
+    if kind == "webhook":
+        return None
     return None
 
 
 def validate_schedule(kind: str, expr: str) -> str | None:
-    if kind not in ("once", "interval", "cron"):
-        return "schedule_type must be once, interval or cron"
+    if kind not in ("once", "interval", "cron", "webhook"):
+        return "schedule_type must be once, interval, cron or webhook"
+    if kind == "webhook":
+        if expr is None:
+            return None
+        if not isinstance(expr, str):
+            return "for 'webhook' schedule_expr must be a string (usually empty)"
+        if len(expr) > 256:
+            return "webhook schedule_expr is too long"
+        return None
     if kind == "once":
         try:
             float(expr)
@@ -74,6 +86,9 @@ class TaskRow:
     last_run_at: float | None
     run_count: int
     notify: int
+    webhook_enabled: int = 0
+    webhook_token_hash: str = ""
+    webhook_token_last4: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -82,6 +97,8 @@ class TaskRow:
             "next_run_at": self.next_run_at, "status": self.status,
             "created_at": self.created_at, "last_run_at": self.last_run_at,
             "run_count": self.run_count, "notify": bool(self.notify),
+            "webhook_enabled": bool(self.webhook_enabled),
+            "has_webhook": bool(self.webhook_token_hash),
         }
 
 
@@ -106,7 +123,10 @@ class SchedulerStore:
                     created_at REAL NOT NULL,
                     last_run_at REAL,
                     run_count INTEGER NOT NULL DEFAULT 0,
-                    notify INTEGER NOT NULL DEFAULT 1
+                    notify INTEGER NOT NULL DEFAULT 1,
+                    webhook_enabled INTEGER NOT NULL DEFAULT 0,
+                    webhook_token_hash TEXT NOT NULL DEFAULT '',
+                    webhook_token_last4 TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS runs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -120,6 +140,14 @@ class SchedulerStore:
                 );
                 """
             )
+            task_cols = {row["name"] for row in self._conn.execute("PRAGMA table_info(tasks)").fetchall()}
+            for col, ddl in (
+                ("webhook_enabled", "INTEGER NOT NULL DEFAULT 0"),
+                ("webhook_token_hash", "TEXT NOT NULL DEFAULT ''"),
+                ("webhook_token_last4", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col not in task_cols:
+                    self._conn.execute(f"ALTER TABLE tasks ADD COLUMN {col} {ddl}")
             self._conn.commit()
 
     def close(self) -> None:
@@ -127,20 +155,33 @@ class SchedulerStore:
             self._conn.close()
 
     # -- tasks ---------------------------------------------------------------
-    def create_task(self, name: str, prompt: str, schedule_type: str, schedule_expr: str, *, notify: bool = True, now: float | None = None) -> TaskRow:
+    def create_task(self, name: str, prompt: str, schedule_type: str, schedule_expr: str, *,
+                    notify: bool = True, now: float | None = None,
+                    webhook_enabled: bool = False, webhook_token_hash: str = "",
+                    webhook_token_last4: str = "") -> TaskRow:
         err = validate_schedule(schedule_type, schedule_expr)
         if err:
             raise ValueError(err)
         if not prompt.strip():
             raise ValueError("prompt is required")
+        if len(prompt.strip()) > 20000:
+            raise ValueError("prompt is too long (max 20000 characters)")
         now = now or time.time()
         next_run = compute_next(schedule_type, schedule_expr, after=now)
         if schedule_type == "once" and next_run is None:
             raise ValueError("the run time must be in the future")
+        if schedule_type == "webhook":
+            next_run = None
+        hook_enabled = bool(webhook_enabled) or schedule_type == "webhook"
+        hook_hash = str(webhook_token_hash or "") if hook_enabled else ""
+        hook_last4 = str(webhook_token_last4 or "") if hook_hash else ""
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO tasks(name, prompt, schedule_type, schedule_expr, next_run_at, status, created_at, notify) VALUES (?,?,?,?,?,?,?,?)",
-                (name.strip() or "Task", prompt.strip(), schedule_type, str(schedule_expr), next_run, "active", now, int(notify)),
+                """INSERT INTO tasks(name, prompt, schedule_type, schedule_expr, next_run_at, status,
+                                     created_at, notify, webhook_enabled, webhook_token_hash, webhook_token_last4)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                (name.strip() or "Task", prompt.strip(), schedule_type, str(schedule_expr or ""), next_run,
+                 "active", now, int(notify), int(hook_enabled), hook_hash, hook_last4),
             )
             self._conn.commit()
             return self.get_task(int(cur.lastrowid))  # type: ignore[return-value]
@@ -154,6 +195,131 @@ class SchedulerStore:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM tasks ORDER BY created_at DESC").fetchall()
             return [TaskRow(**dict(r)) for r in rows]
+
+    def update_task(self, task_id: int, **fields: Any) -> TaskRow | None:
+        """Update editable task fields; unknown keys are rejected by callers.
+
+        Supports name, prompt, schedule_type, schedule_expr, notify, webhook_enabled,
+        webhook_token_hash, webhook_token_last4. Token fields are never exposed.
+        """
+        task = self.get_task(task_id)
+        if task is None:
+            return None
+        name = task.name
+        prompt = task.prompt
+        schedule_type = task.schedule_type
+        schedule_expr = task.schedule_expr
+        notify = task.notify
+        webhook_enabled = int(task.webhook_enabled)
+        token_hash = task.webhook_token_hash
+        token_last4 = task.webhook_token_last4
+        recompute = False
+        if "name" in fields and fields["name"] is not None:
+            if not isinstance(fields["name"], str):
+                raise ValueError("name must be a string")
+            name = fields["name"].strip()[:200] or "Task"
+        if "prompt" in fields and fields["prompt"] is not None:
+            if not isinstance(fields["prompt"], str) or not fields["prompt"].strip():
+                raise ValueError("prompt is required")
+            if len(fields["prompt"].strip()) > 20000:
+                raise ValueError("prompt is too long (max 20000 characters)")
+            prompt = fields["prompt"].strip()
+        if "schedule_type" in fields and fields["schedule_type"] is not None:
+            if not isinstance(fields["schedule_type"], str):
+                raise ValueError("schedule_type must be a string")
+            if fields["schedule_type"] != schedule_type:
+                recompute = True
+            schedule_type = fields["schedule_type"].strip()
+            if schedule_type == "webhook":
+                webhook_enabled = 1
+                if "schedule_expr" not in fields or fields.get("schedule_expr") is None:
+                    schedule_expr = ""
+        if "schedule_expr" in fields and fields["schedule_expr"] is not None:
+            if not isinstance(fields["schedule_expr"], str):
+                raise ValueError("schedule_expr must be a string")
+            if fields["schedule_expr"] != schedule_expr:
+                recompute = True
+            schedule_expr = fields["schedule_expr"]
+        if "notify" in fields and fields["notify"] is not None:
+            if not isinstance(fields["notify"], (bool, int)):
+                raise ValueError("notify must be a boolean")
+            notify = int(bool(fields["notify"]))
+        if "webhook_enabled" in fields and fields["webhook_enabled"] is not None:
+            if not isinstance(fields["webhook_enabled"], bool):
+                raise ValueError("webhook_enabled must be a boolean")
+            webhook_enabled = int(fields["webhook_enabled"])
+            if not webhook_enabled:
+                token_hash = ""
+                token_last4 = ""
+        if "webhook_token_hash" in fields and fields["webhook_token_hash"] is not None:
+            token_hash = str(fields["webhook_token_hash"])
+            token_last4 = str(fields.get("webhook_token_last4") or "")
+            if token_hash:
+                webhook_enabled = 1
+        err = validate_schedule(schedule_type, schedule_expr)
+        if err:
+            raise ValueError(err)
+        next_run = task.next_run_at
+        if recompute or schedule_type == "webhook":
+            if schedule_type == "webhook":
+                next_run = None
+            else:
+                next_run = compute_next(schedule_type, schedule_expr, after=time.time())
+                if schedule_type == "once" and next_run is None:
+                    raise ValueError("the run time must be in the future")
+        with self._lock:
+            self._conn.execute(
+                """UPDATE tasks SET name=?, prompt=?, schedule_type=?, schedule_expr=?, next_run_at=?,
+                                    notify=?, webhook_enabled=?, webhook_token_hash=?, webhook_token_last4=?
+                   WHERE id=?""",
+                (name, prompt, schedule_type, schedule_expr, next_run, int(notify), int(webhook_enabled),
+                 token_hash, token_last4, task_id),
+            )
+            self._conn.commit()
+        return self.get_task(task_id)
+
+    def set_webhook_token(self, task_id: int, token_hash: str, token_last4: str = "",
+                          *, enabled: bool = True) -> TaskRow | None:
+        if not self.get_task(task_id):
+            return None
+        with self._lock:
+            self._conn.execute(
+                "UPDATE tasks SET webhook_enabled=?, webhook_token_hash=?, webhook_token_last4=? WHERE id=?",
+                (int(bool(enabled)), str(token_hash or ""), str(token_last4 or ""), task_id),
+            )
+            self._conn.commit()
+        return self.get_task(task_id)
+
+    def clear_webhook_token(self, task_id: int) -> TaskRow | None:
+        if not self.get_task(task_id):
+            return None
+        with self._lock:
+            self._conn.execute(
+                """UPDATE tasks SET webhook_enabled=0, webhook_token_hash='', webhook_token_last4=''
+                   WHERE id=?""",
+                (task_id,),
+            )
+            self._conn.commit()
+        return self.get_task(task_id)
+
+    def find_task_by_webhook_token(self, token: str) -> TaskRow | None:
+        """Constant-time verification across all stored webhook hashes."""
+        if not isinstance(token, str) or not token:
+            return None
+        candidate = hash_webhook_token(token)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM tasks WHERE webhook_token_hash <> '' ORDER BY id"
+            ).fetchall()
+        found: TaskRow | None = None
+        for row in rows:
+            stored = str(row["webhook_token_hash"] or "")
+            matched = compare_webhook_hash(stored, candidate)
+            if matched and found is None:
+                found = TaskRow(**dict(row))
+        return found
+
+    get_task_by_webhook_hash = find_task_by_webhook_token
 
     def claim_task(self, task_id: int, *, allow_states: tuple[str, ...] = ("active",)) -> bool:
         """Atomically move a task to 'running' and clear its next run (at-most-once).
@@ -191,7 +357,7 @@ class SchedulerStore:
                         (now, t.id),
                     )
                 else:
-                    nxt = compute_next(t.schedule_type, t.schedule_expr, after=now)
+                    nxt = None if t.schedule_type == "webhook" else compute_next(t.schedule_type, t.schedule_expr, after=now)
                     self._conn.execute(
                         "UPDATE tasks SET status='active', next_run_at=?, last_run_at=?, run_count=run_count+1 WHERE id=?",
                         (nxt, now, t.id),
@@ -224,9 +390,12 @@ class SchedulerStore:
             return None
         if task.status not in ("paused", "failed"):
             return task
-        nxt = task.next_run_at if (task.next_run_at and task.next_run_at > now) else compute_next(task.schedule_type, task.schedule_expr, after=now)
-        if nxt is None and task.schedule_type == "once":
-            raise ValueError("one-shot task time has passed; create a new task")
+        if task.schedule_type == "webhook":
+            nxt = None
+        else:
+            nxt = task.next_run_at if (task.next_run_at and task.next_run_at > now) else compute_next(task.schedule_type, task.schedule_expr, after=now)
+            if nxt is None and task.schedule_type == "once":
+                raise ValueError("one-shot task time has passed; create a new task")
         with self._lock:
             self._conn.execute("UPDATE tasks SET status='active', next_run_at=? WHERE id=?", (nxt, task_id))
             self._conn.commit()
